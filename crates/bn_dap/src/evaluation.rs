@@ -47,7 +47,7 @@ pub(super) fn evaluate(session: &SharedSession, request: &Value) -> Result<Value
     let (lock, condvar) = &**session;
     let gone = || refusal("debug.not_paused");
     let mut state = lock.lock().map_err(|_| gone())?;
-    if !state.paused || state.frame.is_none() {
+    if !state.paused {
         return Err(gone());
     }
     let frame = argument("frameId")
@@ -58,6 +58,9 @@ pub(super) fn evaluate(session: &SharedSession, request: &Value) -> Result<Value
         let calls_out = usize::from(frame != views::TOP_FRAME);
         (state.stopped_thread(), calls_out)
     });
+    if other.is_none() && state.frame.is_none() {
+        return Err(refusal("debug.thread_waiting"));
+    }
     let after_error = other.is_none() && state.exception.is_some();
     if other.is_some() {
         match state.read_frame(frame, |_, standing| standing) {

@@ -273,18 +273,11 @@ pub(crate) fn boxed_library_handle_class(module: &Module, ty: &Type) -> Option<S
             name,
         } => is_provider_handle(module, (*mod_id).into(), name)
             .then(|| format!("#{}.{name}", mod_id.0)),
+        // A name without a module is a type of the program, even when an
+        // imported library declares a handle of the same name.
         Type::Named(name) | Type::TypeName(name) => {
-            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
-                && let Ok(id) = id_str.parse::<u32>()
-                && is_provider_handle(module, bn_ir::ModuleId(id), base)
-            {
-                return Some(name.clone());
-            }
-            let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
-            tables.sort_by_key(|(id, _)| id.0);
-            tables
-                .into_iter()
-                .find_map(|(id, table)| table.handle(name).map(|_| format!("#{}.{name}", id.0)))
+            let (id, base) = bn_ir::ownership::parse_qualified_module_name(name)?;
+            is_provider_handle(module, id, base).then(|| name.clone())
         }
         Type::Alternative(members) if members.len() == 2 && members.contains(&Type::Null) => {
             members
@@ -315,17 +308,8 @@ pub(crate) fn is_interface_type(module: &Module, ty: &Type) -> bool {
 pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::Named(name) | Type::TypeName(name) => {
-            if let Some((id_str, base)) = name.strip_prefix('#').and_then(|r| r.split_once('.'))
-                && let Ok(id) = id_str.parse::<u32>()
-            {
-                return is_provider_handle(module, bn_ir::ModuleId(id), base);
-            }
-            if module
-                .library_bindings
-                .values()
-                .any(|table| table.handle(name).is_some())
-            {
-                return true;
+            if let Some((id, base)) = bn_ir::ownership::parse_qualified_module_name(name) {
+                return is_provider_handle(module, id, base);
             }
             if name == "FS.File" || name == "Task" {
                 return true;

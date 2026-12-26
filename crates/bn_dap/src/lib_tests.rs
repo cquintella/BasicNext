@@ -276,21 +276,9 @@ fn dap_stepping_next_step_in_step_out_and_pause() {
     assert_eq!(func, "Start");
     assert_eq!(depth, 0);
 
-    // 6. Test pause command. The pause is requested before the resume: one
-    // statement is left, so a request sent after it could arrive once the
-    // program has ended, and nothing would ever pause.
+    // 6. A pause of a stopped program does nothing: the last statement runs
+    // and the program ends (tests/pause.rs pauses running ones).
     request_pause(&session);
-    resume_session(&session, None);
-    // Should stop due to pause
-    let (lock, condvar) = &*session;
-    let mut state = lock.lock().unwrap();
-    while !state.paused {
-        state = condvar.wait(state).unwrap();
-    }
-    assert!(state.paused);
-    drop(state);
-
-    // 7. Resume to finish
     resume_session(&session, None);
     let exit_code = worker.join().unwrap().unwrap();
     assert_eq!(exit_code, 0);

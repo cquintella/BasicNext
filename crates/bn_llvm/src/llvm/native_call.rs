@@ -29,28 +29,19 @@ use bn_ir::binding::{AbiType, MemberBinding, NativeBinding, Receiver, ResultConv
 
 /// Resolves a callee name to its [`NativeBinding`] from the module's loaded
 /// library descriptors. Returns `None` if the callee is not a library member
-/// or the library ships no native binding for it.
+/// or the library ships no native binding for it. A library member always
+/// carries its module (`#<id>.Member`): a name without one is the program's
+/// own, whatever the libraries it imports declare.
 #[must_use]
 pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a NativeBinding> {
-    if let Some(rest) = name.strip_prefix('#') {
-        let (module_id, member) = rest.split_once('.')?;
-        let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
-        module.standard_library_of(module_id)?;
-        match module.library_bindings.get(&module_id)?.member(member)? {
-            MemberBinding::Native(binding) => Some(binding),
-            MemberBinding::Body => None,
-        }
-    } else {
-        // In module order, so a member two libraries name resolves the same
-        // way on every compile.
-        let mut tables = module.library_bindings.iter().collect::<Vec<_>>();
-        tables.sort_by_key(|(module, _)| module.0);
-        for (_, table) in tables {
-            if let Some(MemberBinding::Native(binding)) = table.member(name) {
-                return Some(binding);
-            }
-        }
-        None
+    let (module_id, member) = name
+        .strip_prefix(bn_ir::names::MODULE_PREFIX)?
+        .split_once('.')?;
+    let module_id = bn_ir::ModuleId(module_id.parse().ok()?);
+    module.standard_library_of(module_id)?;
+    match module.library_bindings.get(&module_id)?.member(member)? {
+        MemberBinding::Native(binding) => Some(binding),
+        MemberBinding::Body => None,
     }
 }
 

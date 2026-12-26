@@ -51,6 +51,7 @@ fn function(
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span: span(),
     }
 }

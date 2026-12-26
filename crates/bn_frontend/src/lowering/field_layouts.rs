@@ -84,36 +84,15 @@ fn resolve_member_field(
     name: &str,
     span: Span,
 ) -> Result<FieldRef, Diagnostic> {
-    if let Some((field, _)) = references.get(&(owner.to_owned(), name.to_owned())) {
-        return Ok(field.clone());
-    }
-
-    // Imported member targets may carry a source-level owner name without the
-    // module qualifier. Recover it only when the complete module graph has one
-    // matching layout; ambiguity remains a lowering error.
-    let suffix = format!(".{owner}");
-    let mut candidates =
-        references
-            .iter()
-            .filter_map(|((candidate_owner, candidate_name), (field, _))| {
-                (candidate_name == name
-                    && candidate_owner.starts_with('#')
-                    && candidate_owner.ends_with(&suffix))
-                .then_some(field)
-            });
-    let Some(field) = candidates.next() else {
-        return Err(ir_error(
-            format!("unresolved record field access {owner}.{name}"),
-            span,
-        ));
-    };
-    if candidates.next().is_some() {
-        return Err(ir_error(
-            format!("ambiguous imported record field access {owner}.{name}"),
-            span,
-        ));
-    }
-    Ok(field.clone())
+    references
+        .get(&(owner.to_owned(), name.to_owned()))
+        .map(|(field, _)| field.clone())
+        .ok_or_else(|| {
+            ir_error(
+                format!("unresolved record field access {owner}.{name}"),
+                span,
+            )
+        })
 }
 
 fn resolve_field_path(

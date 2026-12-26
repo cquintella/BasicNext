@@ -500,7 +500,6 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	prose	type tests are lowe
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	loop target is missing
-crates/bn_frontend/src/lowering/field_layouts.rs	prose	ambiguous imported record field access {owner}.{name}
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	field ID does not fit
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	missing record layout declaration
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	nested field is not a record type
@@ -545,7 +544,6 @@ crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT32
 crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT64
 crates/bn_frontend/src/lowering/helpers.rs	prose	HOST.{name} cannot be lowered
 crates/bn_frontend/src/lowering/helpers.rs	prose	type information is missing for IR lowering
-crates/bn_frontend/src/lowering/lowering_callable.rs	prose	destructor has no receiver
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	implicit SUPER call has no receiver
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_CYCLE
@@ -1086,7 +1084,6 @@ crates/bn_interp/src/executor.rs	prose	value conversion
 crates/bn_interp/src/executor/arc_verifier.rs	prose	ARC verifier: {}{} has strong count {} but the program holds {references} strong reference(s)
 crates/bn_interp/src/executor/calls.rs	identifier	HOST.
 crates/bn_interp/src/executor/calls.rs	prose	function dispatch
-crates/bn_interp/src/executor/class_initialization.rs	prose	STATIC initialization of {class} reentered
 crates/bn_interp/src/executor/debug_view.rs	prose	id {}, strong {}, generation {}
 crates/bn_interp/src/executor/debug_view.rs	prose	→ dead (NULL)
 crates/bn_interp/src/executor/fields.rs	prose	field assignment
@@ -1140,7 +1137,6 @@ crates/bn_interp/src/executor/instructions.rs	prose	Phi must be resolved by the 
 crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
 crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
 crates/bn_interp/src/executor/instructions.rs	prose	TakeMember needs an object
-crates/bn_interp/src/executor/instructions.rs	prose	assigned vector length differs from the declared length
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
@@ -1379,8 +1375,6 @@ crates/bn_llvm/src/llvm/access_emission.rs	identifier	HOST.Exec.Result
 crates/bn_llvm/src/llvm/alternatives.rs	prose	validated narrowed type
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Random
 crates/bn_llvm/src/llvm/analysis.rs	identifier	HOST.Random.Seed
-crates/bn_llvm/src/llvm/analysis.rs	prose	INPUT result stored more than once
-crates/bn_llvm/src/llvm/analysis.rs	prose	INPUT result without a variable owner
 crates/bn_llvm/src/llvm/analysis.rs	prose	an alternative with a STRUCT member
 crates/bn_llvm/src/llvm/analysis.rs	prose	stores of this type
 crates/bn_llvm/src/llvm/analysis_calls.rs	identifier	HOST.Random.Random

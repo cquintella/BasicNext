@@ -31,6 +31,7 @@ fn a_synthetic_value_is_above_every_defined_value() {
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span: crate::traps::unknown_span(),
     };
     assert_eq!(first_unused_value(&function, [ValueId(3)].into_iter()), 42);

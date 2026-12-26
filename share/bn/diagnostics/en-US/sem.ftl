@@ -152,6 +152,11 @@ INVALID_RELEASE_TARGET = {$message}
     .code = INVALID_RELEASE_TARGET
     .cause = RELEASE ends one binding of a pointer or CLASS reference
     .help = RELEASE a local binding that holds a pointer or an object
+field-not-initialized = {$detail}
+    .title = Field without a value
+    .code = FIELD_NOT_INITIALIZED
+    .cause = a field without a default gets its first value from = or from the CONSTRUCTOR, on every path
+    .help = assign the field with SELF.field = value before this point, on every path, or give it a value where it is declared
 INVALID_SUPER = {$message}
     .title = Invalid SUPER use
     .code = INVALID_SUPER

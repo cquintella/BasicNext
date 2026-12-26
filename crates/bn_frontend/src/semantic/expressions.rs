@@ -473,9 +473,13 @@ impl Analyzer {
                 left,
                 right,
             } => {
+                if operator == "AND" || operator == "OR" {
+                    self.mark_usable(left, operator == "AND");
+                }
                 let left_type = self.expression(left, locals)?;
                 if operator == "IS" {
                     self.validate_is_test(&left_type, right, expression.span)?;
+                    self.declare_tested_name(&left_type, right, locals)?;
                     Ok(Type::Boolean)
                 } else if (operator == "AND" || operator == "OR") && left_type == Type::Boolean {
                     // The right operand sees a narrowed binding (0.7.md, "`IS` narrowing").
@@ -681,9 +685,12 @@ impl Analyzer {
             }
             let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
+                // The model holds the hierarchy of this module only: an imported
+                // owner may have the name of a class here.
                 let resolved_owner = target
                     .owner
                     .as_deref()
+                    .filter(|_| target.module.is_none())
                     .and_then(|owner| self.member_owner(owner, name));
                 if let Some(owner) = resolved_owner {
                     target.owner = Some(owner);

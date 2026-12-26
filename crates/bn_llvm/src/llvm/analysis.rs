@@ -28,7 +28,6 @@ pub(crate) fn analyze_function<'a>(
     let mut uses_arc = !function.weak_symbols.is_empty();
     let mut intrinsics = BTreeSet::new();
     let mut def_counts = HashMap::<ValueId, usize>::new();
-    let mut input_values = HashSet::new();
     let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
     let mut previous_field_vector_storage = HashSet::new();
@@ -323,7 +322,6 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::Input { destination, .. } => {
                     input_count += 1;
-                    input_values.insert(*destination);
                     values.insert(*destination, Type::String);
                 }
                 Instruction::Length {
@@ -406,7 +404,9 @@ pub(crate) fn analyze_function<'a>(
                 Instruction::Release { .. } => {
                     uses_heap = true;
                 }
-                Instruction::EnsureClass { .. } | Instruction::EndBinding { .. } => {}
+                Instruction::EnsureClass { .. }
+                | Instruction::EndBinding { .. }
+                | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
                     // A parameter used only as an indexed assignment has no
                     // Load from which to recover its container type. The
@@ -523,7 +523,6 @@ pub(crate) fn analyze_function<'a>(
         ));
     }
 
-    let mut input_targets = std::collections::HashSet::new();
     let mut dynamic_vector_targets = std::collections::HashSet::new();
     let mut value_uses = HashMap::<ValueId, usize>::new();
     for block in &function.blocks {
@@ -531,26 +530,17 @@ pub(crate) fn analyze_function<'a>(
             for used in bn_ir::instruction_uses(instruction) {
                 *value_uses.entry(used).or_insert(0) += 1;
             }
-            if let Instruction::Store { value, ty, .. } = instruction {
-                if input_values.contains(value) && !input_targets.insert(*value) {
-                    return Err(unsupported_instruction(
-                        module,
-                        function,
-                        instruction,
-                        "INPUT result stored more than once",
-                    ));
-                }
-                if vectors::is_dynamic_vector(ty)
-                    && (!dynamic_vector_defaults.contains(value)
-                        || !dynamic_vector_targets.insert(*value))
-                {
-                    return Err(unsupported_instruction(
-                        module,
-                        function,
-                        instruction,
-                        bn_catalog::text("llvm", "msg.dynamic_vector_copy_or_alias"),
-                    ));
-                }
+            if let Instruction::Store { value, ty, .. } = instruction
+                && vectors::is_dynamic_vector(ty)
+                && (!dynamic_vector_defaults.contains(value)
+                    || !dynamic_vector_targets.insert(*value))
+            {
+                return Err(unsupported_instruction(
+                    module,
+                    function,
+                    instruction,
+                    bn_catalog::text("llvm", "msg.dynamic_vector_copy_or_alias"),
+                ));
             }
         }
         if let bn_ir::Terminator::Return {
@@ -618,20 +608,6 @@ pub(crate) fn analyze_function<'a>(
                 consumable_string_concats.insert(*destination);
             }
         }
-    }
-    if input_targets.len() != input_values.len() {
-        let instruction = function
-            .blocks
-            .iter()
-            .flat_map(|block| &block.instructions)
-            .find(|instruction| matches!(instruction, Instruction::Input { destination, .. } if !input_targets.contains(destination)))
-            .expect("unowned INPUT result must have an instruction");
-        return Err(unsupported_instruction(
-            module,
-            function,
-            instruction,
-            "INPUT result without a variable owner",
-        ));
     }
     if symbols
         .values()

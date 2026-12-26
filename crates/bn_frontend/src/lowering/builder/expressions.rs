@@ -320,7 +320,10 @@ impl Builder<'_> {
                         expression.span,
                     )
                 })?;
-                let left = self.expression(left)?;
+                if let Some(tested) = crate::tested_names::tested_name(right) {
+                    return self.named_test(destination, tested, left, right, expression.span);
+                }
+                let left = self.operand(left, std::slice::from_ref(right), false)?;
                 let right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
                 } else {
@@ -337,10 +340,7 @@ impl Builder<'_> {
             }
             ExpressionKind::AsyncCoreSubmit { target, arguments } => {
                 let task = self.expression(target)?;
-                let mut args = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    args.push(self.expression(argument)?);
-                }
+                let args = self.operands(arguments, false)?;
                 Instruction::DispatchSubmit {
                     destination,
                     callee: None,
@@ -377,10 +377,7 @@ impl Builder<'_> {
                         .clone()
                         .ok_or_else(|| ir_error("SUPER call has no receiver", expression.span))?;
                     let receiver = self.load(receiver, receiver_type, expression.span);
-                    let mut values = Vec::new();
-                    for argument in arguments {
-                        values.push(self.expression(argument)?);
-                    }
+                    let values = self.operands(arguments, true)?;
                     self.emit_super_construction(&owner, receiver, values, expression.span);
                     self.emit_derived_fields(receiver, expression.span);
                     Instruction::Constant {
@@ -495,10 +492,7 @@ impl Builder<'_> {
                 span: expression.span,
             },
             ExpressionKind::Vector { values } => {
-                let mut elements = values
-                    .iter()
-                    .map(|value| self.expression(value))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut elements = self.operands(values, false)?;
                 // The vector takes an owned reference for each element.
                 elements = elements
                     .into_iter()
@@ -523,7 +517,7 @@ impl Builder<'_> {
                     });
                     value
                 } else {
-                    self.expression(object)?
+                    self.operand(object, std::slice::from_ref(index), false)?
                 };
                 Instruction::Index {
                     destination,
@@ -595,14 +589,7 @@ impl Builder<'_> {
                             };
                         let _ = self.expression(object)?;
                         if user_class_name(&object_type).is_some() {
-                            let class =
-                                if owner.is_empty() || !matches!(object_type, Type::TypeName(_)) {
-                                    static_class_name(&object_type, &self.prefix)
-                                } else if is_user_class_name(&owner) {
-                                    format!("{}{}", self.prefix, owner)
-                                } else {
-                                    owner
-                                };
+                            let class = self.static_class(expression, &object_type);
                             self.ensure_class(&class, expression.span);
                         }
                         Instruction::Constant {
@@ -620,14 +607,7 @@ impl Builder<'_> {
                             span: expression.span,
                         }
                     } else if is_namespace_type(&object_type) {
-                        let class = if owner.is_empty() || !matches!(object_type, Type::TypeName(_))
-                        {
-                            static_class_name(&object_type, &self.prefix)
-                        } else if is_user_class_name(&owner) {
-                            format!("{}{}", self.prefix, owner)
-                        } else {
-                            owner
-                        };
+                        let class = self.static_class(expression, &object_type);
                         self.ensure_class(&class, expression.span);
                         let _ = self.expression(object)?;
                         Instruction::LoadStatic {
@@ -648,7 +628,7 @@ impl Builder<'_> {
                             member: Box::new(bn_ir::MemberRef {
                                 field: None,
                                 name: name.clone(),
-                                owner,
+                                owner: self.resolved_member_owner(expression),
                             }),
                         }
                     }
@@ -679,7 +659,7 @@ impl Builder<'_> {
         // The place is evaluated once: read and written through it (0.7.md,
         // "Evaluation order").
         let ty = expression_type(self.model, target)?;
-        let place = self.resolve_place(target)?;
+        let place = self.resolve_place(target, false)?;
         let old = self.read_place_as(&place, target)?;
         let one = self.value();
         self.emit(Instruction::Constant {
@@ -768,7 +748,7 @@ impl Builder<'_> {
 
     pub(super) fn type_test(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
         let value = match &expression.kind {
-            ExpressionKind::TypeTest { type_ref } => {
+            ExpressionKind::TypeTest { type_ref, .. } => {
                 let written = type_ref
                     .alternatives
                     .first()
@@ -785,16 +765,11 @@ impl Builder<'_> {
                         resolved.type_name.clone()
                     }
                     // An imported type is tested by identity, whatever the import
-                    // alias: a library handle (`Log.Logger`, a provider module) by
-                    // its own name, a BN class (`Str.Tokenizer`) by
-                    // `#<module>.<Name>`, the identity its objects and the class
-                    // model carry.
+                    // alias: `#<module>.<Name>`, which its objects, its handles
+                    // and the class model carry. A type of the program may have
+                    // the same name.
                     Some(resolved) if let Type::ImportedNamed { module, name } = &resolved.ty => {
-                        if self.model.standard_modules.contains(module) {
-                            name.clone()
-                        } else {
-                            format!("#{}.{name}", module.0)
-                        }
+                        format!("{}{}.{name}", bn_ir::names::MODULE_PREFIX, module.0)
                     }
                     // `POINTER TO Log.Logger` is a pointer whose element is
                     // the imported type. The test keeps `POINTER TO` and uses
@@ -816,9 +791,17 @@ impl Builder<'_> {
             ExpressionKind::Name { name } | ExpressionKind::Literal(Literal::TypeName(name)) => {
                 name.clone()
             }
-            ExpressionKind::Literal(Literal::Null) => "NULL".into(),
-            ExpressionKind::Literal(Literal::NotAvailable) => "NA".into(),
-            ExpressionKind::Literal(Literal::EndOfFile) => "EOF".into(),
+            ExpressionKind::Literal(Literal::Null) => {
+                bn_types::test_word::TestWord::Null.spelling().into()
+            }
+            ExpressionKind::Literal(Literal::NotAvailable) => {
+                bn_types::test_word::TestWord::NotAvailable
+                    .spelling()
+                    .into()
+            }
+            ExpressionKind::Literal(Literal::EndOfFile) => {
+                bn_types::test_word::TestWord::EndOfFile.spelling().into()
+            }
             ExpressionKind::Literal(Literal::Special(value)) => value.clone(),
             ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
                 let ExpressionKind::Literal(Literal::Special(value)) = &operand.kind else {

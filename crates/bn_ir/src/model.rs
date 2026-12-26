@@ -126,7 +126,7 @@ impl fmt::Display for BinaryOp {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct BlockId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -355,6 +355,18 @@ pub struct Function {
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
     pub symbol_names: HashMap<SymbolId, String>,
+    /// Where the statements that lower to no instruction are, by block: only
+    /// the debugger reads it.
+    pub jumps: HashMap<BlockId, Jump>,
+    pub span: Span,
+}
+
+/// A `RETURN` without a value, an `EXIT` or a `CONTINUE`: the one statement of
+/// its block that begins before instruction `before` (the first release it
+/// leads to, or the end of the block).
+#[derive(Clone, Copy, Debug)]
+pub struct Jump {
+    pub before: usize,
     pub span: Span,
 }
 
@@ -416,6 +428,15 @@ pub enum Instruction {
         object: ValueId,
         member: Box<MemberRef>,
         ty: Type,
+        span: Span,
+    },
+    /// From here `object` answers as `class`, one of its classes: a method call
+    /// and `IS` see that class. A constructor uses it while fields its class
+    /// declares have no value (0.7.md, "First value in the constructor"); the
+    /// end of the constructor gives the object back the class it had before.
+    RunAs {
+        object: ValueId,
+        class: Box<str>,
         span: Span,
     },
     /// `RELEASE x`: ends the binding, whatever its type. A later use is
@@ -633,6 +654,7 @@ impl Instruction {
             | Self::Retain { span, .. }
             | Self::Take { span, .. }
             | Self::EndBinding { span, .. }
+            | Self::RunAs { span, .. }
             | Self::TakeMember { span, .. }
             | Self::Store { span, .. }
             | Self::Copy { span, .. }
@@ -699,6 +721,7 @@ impl Instruction {
             | Self::LoadStatic { ty, .. }
             | Self::StoreStatic { ty, .. } => Some(ty),
             Self::EndBinding { .. }
+            | Self::RunAs { .. }
             | Self::Length { .. }
             | Self::SizeOf { .. }
             | Self::Print { .. }

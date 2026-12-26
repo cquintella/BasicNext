@@ -232,6 +232,46 @@ impl SessionState {
         self.stopped.unwrap_or(START)
     }
 
+    /// Stops the program in `thread` and tells the client `reason` and, for a
+    /// condition that failed, `why`.
+    pub(super) fn stop_in(&mut self, thread: u64, reason: &str, why: Option<String>) {
+        self.stopped = Some(thread);
+        self.numbers = Numbers::default();
+        self.started = true;
+        self.step = None;
+        self.pause_requested = false;
+        self.paused = true;
+        let mut body = json!({
+            "reason": reason, "threadId": thread, "allThreadsStopped": true
+        });
+        if let Some(why) = why {
+            body["text"] = json!(why);
+        }
+        self.events
+            .push(json!({"type": "event", "event": "stopped", "body": body}));
+    }
+
+    /// Stops the program for a pause no thread would come to: each one waits,
+    /// and stays at its wait. The first thread is the one it stops in.
+    pub(super) fn pause_waiting(&mut self) {
+        let waits = |thread: &Thread| thread.standing == Standing::Waiting;
+        if self.pause_requested
+            && !self.paused
+            && !self.terminate
+            && self.frame.is_none()
+            && self.runs.values().all(waits)
+            && let Some(&first) = self.runs.keys().next()
+        {
+            self.stop_in(first, "pause", None);
+        }
+    }
+
+    /// Whether the session has the stack of `thread`: it stopped the program
+    /// before a statement, not at a wait.
+    fn holds(&self, thread: u64) -> bool {
+        thread == self.stopped_thread() && self.frame.is_some()
+    }
+
     /// What `read` finds in frame `number`, `None` when there is no such frame.
     pub(super) fn read_frame<R>(
         &self,
@@ -257,7 +297,7 @@ impl SessionState {
         thread: u64,
         read: impl FnOnce(&DebugFrame) -> R,
     ) -> Option<R> {
-        if thread == self.stopped_thread() {
+        if self.holds(thread) {
             return self.frame.as_ref().map(read);
         }
         self.runs
@@ -277,7 +317,7 @@ impl SessionState {
         read: impl FnOnce(&Self, &mut dyn Iterator<Item = &DebugFrame>, usize, u64) -> R,
     ) -> Option<R> {
         let taken = usize::from(self.frame.is_some()) + self.callers.len();
-        if thread == self.stopped_thread() {
+        if self.holds(thread) {
             let mut frames = innermost_first(self.frame.as_ref(), &self.callers);
             return Some(read(self, &mut frames, taken, 1));
         }
@@ -285,7 +325,8 @@ impl SessionState {
         let mut stack = shared.lock();
         stack.show_waiting();
         let depth = usize::from(stack.frame.is_some()) + stack.callers.len();
-        let first = self.numbers.innermost(thread, depth, taken);
+        // 1 stays the frame the program stopped in, also when it has none.
+        let first = self.numbers.innermost(thread, depth, taken.max(1));
         let mut frames = innermost_first(stack.frame.as_ref(), &stack.callers);
         Some(read(self, &mut frames, depth, first))
     }

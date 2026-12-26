@@ -103,11 +103,15 @@ impl Builder<'_> {
                     // The place first, then the value (0.7.md, "Evaluation
                     // order"); the write uses that one place.
                     let target_type = expression_type(self.model, target)?;
-                    let place = self.resolve_place(target)?;
+                    let mut place = self.resolve_place(target, self.may_run_code(value))?;
+                    self.keep_place(&mut place, value);
                     self.check_destructor_assignment(&place, value)?;
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
                     self.assign_place(place, result, &target_type, *span)?;
+                    if self.model.completing_targets.contains(&target.id) {
+                        self.complete_fields(*span)?;
+                    }
                 }
             }
             Statement::Print {
@@ -115,10 +119,7 @@ impl Builder<'_> {
                 stream,
                 span,
             } => {
-                let values = values
-                    .iter()
-                    .map(|value| self.expression(value))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let values = self.operands(values, false)?;
                 self.emit(Instruction::Print {
                     values,
                     stream: *stream,
@@ -162,6 +163,9 @@ impl Builder<'_> {
                 self.expression(expression)?;
             }
             Statement::Return { value, span } => {
+                if value.is_none() {
+                    self.mark_jump(*span);
+                }
                 let mut value = value
                     .as_ref()
                     .map(|value| self.expression(value))
@@ -202,6 +206,7 @@ impl Builder<'_> {
             } => self.repeat_statement(body, condition)?,
             Statement::For { header, body, span } => self.for_statement(header, body, *span)?,
             Statement::Control { kind, target, span } => {
+                self.mark_jump(*span);
                 let targets = self
                     .loops
                     .iter()
@@ -248,8 +253,12 @@ impl Builder<'_> {
         else {
             panic!("the parser writes a compound assignment with a binary value");
         };
-        let place = self.resolve_place(target)?;
-        let current = self.read_place_as(&place, read)?;
+        let mut place = self.resolve_place(target, self.may_run_code(right))?;
+        self.keep_place(&mut place, right);
+        let mut current = self.read_place_as(&place, read)?;
+        if self.may_run_code(right) {
+            current = self.keep(current, read.span);
+        }
         let operand = self.expression(right)?;
         let result = self.value();
         let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
@@ -276,7 +285,7 @@ impl Builder<'_> {
         value: ValueId,
         span: Span,
     ) -> Result<(), Diagnostic> {
-        let place = self.resolve_place(target)?;
+        let place = self.resolve_place(target, false)?;
         let target_type = expression_type(self.model, target)?;
         self.assign_place(place, value, &target_type, span)
     }
@@ -287,7 +296,7 @@ impl Builder<'_> {
     /// of another type hands its content to `Release`, which closes a native
     /// handle and does nothing to a primary.
     fn release_statement(&mut self, value: &Expression, span: Span) -> Result<(), Diagnostic> {
-        let AssignPlace::Binding { symbol, indices } = self.assignment_place(value)? else {
+        let AssignPlace::Binding { symbol, indices } = self.assignment_place(value, false)? else {
             return Err(ir_error("RELEASE target is not a binding", span));
         };
         if !indices.is_empty() {
@@ -365,22 +374,45 @@ impl Builder<'_> {
         otherwise: Option<&AstBlock>,
     ) -> Result<(), Diagnostic> {
         let join = self.block();
+        let depth = self.scopes.len();
+        // The names the conditions leave to the branches that follow.
+        self.scopes.push(Vec::new());
         for branch in branches {
             let body = self.block();
             let next = self.block();
             let condition = self.expression(&branch.condition)?;
+            let tested = self.take_tested();
             self.terminate(Terminator::Branch {
                 condition,
                 then_block: body,
                 else_block: next,
             });
             self.current = body;
+            self.scopes.push(Vec::new());
+            self.keep_usable(&branch.condition, true, &tested);
             self.scoped_statements(&branch.body.statements)?;
+            if !self.terminated() {
+                self.release_scopes(depth);
+            }
+            self.scopes.pop();
             self.jump_if_open(join);
             self.current = next;
+            self.keep_usable(&branch.condition, false, &tested);
         }
         if let Some(otherwise) = otherwise {
             self.scoped_statements(&otherwise.statements)?;
+        }
+        if crate::tested_names::only_untaken_path_continues(branches, otherwise.is_some()) {
+            // The rest of the enclosing block can use them.
+            let kept = self.scopes.pop().unwrap_or_default();
+            if let Some(enclosing) = self.scopes.last_mut() {
+                enclosing.extend(kept);
+            }
+        } else {
+            if !self.terminated() {
+                self.release_scopes(depth);
+            }
+            self.scopes.pop();
         }
         self.jump_if_open(join);
         self.current = join;
@@ -400,23 +432,33 @@ impl Builder<'_> {
         });
         self.current = condition_block;
         let value = self.expression(condition)?;
+        let tested = self.take_tested();
         self.terminate(Terminator::Branch {
             condition: value,
             then_block: body_block,
             else_block: exit,
         });
         self.current = body_block;
+        let depth = self.scopes.len();
         self.loops.push(LoopTargets {
             kind: "WHILE",
             exit,
             continue_at: condition_block,
-            scope_depth: self.scopes.len(),
+            scope_depth: depth,
             held_depth: self.held.len(),
         });
+        self.scopes.push(Vec::new());
+        self.keep_usable(condition, true, &tested);
         self.scoped_statements(&body.statements)?;
+        if !self.terminated() {
+            self.release_scopes(depth);
+        }
+        self.scopes.pop();
         self.loops.pop();
         self.jump_if_open(condition_block);
         self.current = exit;
+        // After the loop nothing uses the names of its condition.
+        self.release_tested(tested);
         Ok(())
     }
 
@@ -555,7 +597,7 @@ impl Builder<'_> {
             }
             ForHeader::Each { iterable, .. } => {
                 let symbol = self.symbol(binding_span)?;
-                let vector = self.expression(iterable)?;
+                let vector = self.iterated(iterable, body)?;
                 let vector_ty = expression_type(self.model, iterable)?;
                 let element_type = type_at(self.model, binding_span)?;
                 let exit = self.block();
@@ -693,6 +735,9 @@ impl Builder<'_> {
                 span,
             },
         );
+        if let Some(jump) = self.jumps.get_mut(&block) {
+            jump.before += 1;
+        }
     }
 
     /// Binds one scalar element, runs the body, and reports whether any path

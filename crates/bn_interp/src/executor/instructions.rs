@@ -57,6 +57,11 @@ impl Executor<'_, '_> {
                     .ok_or_else(|| super::super::name_not_found(name, "object member", *span))?;
                 set(values, *destination, taken);
             }
+            Instruction::RunAs {
+                object,
+                class,
+                span,
+            } => self.run_as(value(values, *object, *span)?, class),
             Instruction::EndBinding { symbol, span } => {
                 let frame = self
                     .ownership_frames
@@ -225,11 +230,7 @@ impl Executor<'_, '_> {
                     (symbols.get(*symbol), &stored)
                     && previous.len() != next.len()
                 {
-                    return Err(runtime_error(
-                        bn_diag::DiagId::VECTOR_LENGTH_MISMATCH,
-                        "assigned vector length differs from the declared length",
-                        *span,
-                    ));
+                    return Err(Diagnostic::vector_assignment_length(*span));
                 }
                 if let Some(emitter) = self.emitter.as_deref_mut() {
                     emitter.emit(&Event::VariableWrite {
@@ -317,9 +318,12 @@ impl Executor<'_, '_> {
                 } else {
                     None
                 };
+                let running = (*operator == bn_ir::BinaryOp::Is)
+                    .then(|| self.as_it_runs(left_value))
+                    .flatten();
                 let result = binary(
                     *operator,
-                    left_value,
+                    running.as_ref().unwrap_or(left_value),
                     right_value,
                     ty,
                     *span,

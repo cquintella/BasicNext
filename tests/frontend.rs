@@ -47,6 +47,8 @@ mod narrowing_scope;
 mod native_member_fixtures;
 #[path = "frontend/numeric_literal_range.rs"]
 mod numeric_literal_range;
+#[path = "frontend/open_parameter.rs"]
+mod open_parameter;
 #[path = "frontend/parser.rs"]
 mod parser;
 #[path = "frontend/precedence.rs"]

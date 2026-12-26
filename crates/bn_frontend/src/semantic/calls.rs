@@ -406,9 +406,12 @@ impl Analyzer {
                 span,
             ));
         }
+        let native = self.calls_native_member(callee);
         for (argument, parameter) in arguments.iter().zip(parameters) {
             let actual = self.expression_as(argument, &parameter, locals)?;
-            if !self.compatible(&parameter, &actual) {
+            if !(self.compatible(&parameter, &actual)
+                || native && read_as_float(&parameter, &actual))
+            {
                 return Err(value_mismatch(
                     &parameter,
                     &actual,
@@ -430,6 +433,31 @@ impl Analyzer {
             ));
         }
         Ok(*return_type)
+    }
+
+    /// Whether `callee` names a library member its native provider serves.
+    fn calls_native_member(&self, callee: &Expression) -> bool {
+        let Some(target) = self
+            .resolved(callee.id)
+            .and_then(|resolved| resolved.member_target.as_ref())
+        else {
+            return false;
+        };
+        // An inherited member names its class in another module: `#3.DataFrame`.
+        let (module, member) = match &target.owner {
+            None => (target.module, target.name.clone()),
+            Some(owner) => {
+                let (module, class) = owner
+                    .strip_prefix('#')
+                    .and_then(|owner| owner.split_once('.'))
+                    .and_then(|(id, class)| Some((Some(ModuleId(id.parse().ok()?)), class)))
+                    .unwrap_or((target.module, owner));
+                (module, format!("{class}.{}", target.name))
+            }
+        };
+        module
+            .and_then(|module| self.native_members.get(&module))
+            .is_some_and(|members| members.contains(&member))
     }
 
     /// A call to a polymorphic form of a library module (`Math.ABS(x)`,

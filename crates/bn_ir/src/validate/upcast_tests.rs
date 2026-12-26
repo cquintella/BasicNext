@@ -53,6 +53,7 @@ fn declare_classes(
                 terminator: Terminator::Return { value: None },
             }],
             symbol_names: std::collections::HashMap::new(),
+            jumps: std::collections::HashMap::new(),
             span,
         });
     }
@@ -165,6 +166,7 @@ fn validation_rejects_argument_whose_class_is_not_an_upcast() {
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span,
     };
 
@@ -213,6 +215,7 @@ fn validation_rejects_argument_whose_class_is_not_an_upcast() {
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span,
     };
 
@@ -266,6 +269,7 @@ fn return_accepts_an_upcast_and_rejects_an_unrelated_class() {
             },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span,
     };
 

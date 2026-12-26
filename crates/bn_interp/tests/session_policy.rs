@@ -50,6 +50,7 @@ fn a_turn_installs_its_session_policy() {
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: HashMap::new(),
+        jumps: HashMap::new(),
         span: span(),
     };
     let module = bn_ir::validate_module(Module {

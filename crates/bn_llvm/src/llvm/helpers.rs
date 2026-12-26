@@ -575,7 +575,8 @@ pub(crate) fn instruction_name(instruction: &Instruction) -> &'static str {
         Instruction::Retain { .. }
         | Instruction::Take { .. }
         | Instruction::TakeMember { .. }
-        | Instruction::EndBinding { .. } => "explicit ownership operations",
+        | Instruction::EndBinding { .. }
+        | Instruction::RunAs { .. } => "explicit ownership operations",
         Instruction::Store { .. } => "stores",
         Instruction::Copy { .. } => "copies",
         Instruction::Unary { .. } => "unary operations",

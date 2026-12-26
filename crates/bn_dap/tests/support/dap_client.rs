@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,14 @@ pub(crate) struct Client {
 impl Client {
     /// A client of `run_session` on a thread of its own.
     pub(crate) fn start() -> Self {
+        let (client, read) = Self::start_unread();
+        read.send(()).expect("the reader waits");
+        client
+    }
+
+    /// [`Client::start`], but nothing the adapter sends is read until the
+    /// test sends to the channel.
+    pub(crate) fn start_unread() -> (Self, Sender<()>) {
         let (request_reader, requests) = std::io::pipe().expect("request pipe");
         let (output_reader, output) = std::io::pipe().expect("output pipe");
         let (ended_sender, ended) = channel();
@@ -58,14 +66,18 @@ impl Client {
             let _ = ended_sender.send(());
             result
         });
-        Self::over(requests, output_reader, Some(adapter), ended)
+        let (read, reads) = channel();
+        let client = Self::over(requests, output_reader, Some(adapter), ended, reads);
+        (client, read)
     }
 
     /// A client of the adapter `process` runs, which ends with its input.
     pub(crate) fn of_process(process: &mut std::process::Child) -> Self {
         let requests = process.stdin.take().expect("the adapter's input");
         let output = process.stdout.take().expect("the adapter's output");
-        Self::over(requests, output, None, channel().1)
+        let (read, reads) = channel();
+        read.send(()).expect("the reader waits");
+        Self::over(requests, output, None, channel().1, reads)
     }
 
     fn over(
@@ -73,9 +85,13 @@ impl Client {
         output_reader: impl std::io::Read + Send + 'static,
         adapter: Option<JoinHandle<Result<(), String>>>,
         ended: Receiver<()>,
+        reads: Receiver<()>,
     ) -> Self {
         let (sender, messages) = channel();
         std::thread::spawn(move || {
+            if reads.recv().is_err() {
+                return;
+            }
             let mut output_reader = BufReader::new(output_reader);
             while let Some(message) = read_frame(&mut output_reader) {
                 if sender.send(message).is_err() {

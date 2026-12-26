@@ -30,6 +30,13 @@ Mandatory DAP features are:
 - continue, pause, step over, step into, and step out;
 - stack frames and inspection of in-scope locals while execution is paused.
 
+The adapter sends `initialized` once, after the answer to the `launch` it
+accepted, and the program starts at `configurationDone` (BDFL decision,
+2026-12-25): the breakpoints and exception filters sent between the two are set
+before its first statement. A client that never sends `configurationDone` never
+runs the program. A session that ends before it runs nothing and sends
+`terminated` without `exited`.
+
 Both services run locally over standard input/output. They must preserve BN
 source spans and use the lexer, parser/AST, semantic analysis, and interpreter
 pipeline; neither service owns a second frontend or interpreter.
@@ -56,7 +63,7 @@ of a `FOR` belongs to the body of the loop.
 ### Threads
 
 A thread of the debugger is one run of the program's code (BDFL decision,
-2026-12-25). `Start` is thread 1, from `launch` to the end of the program. Each
+2026-12-25). `Start` is thread 1, from the start to the end of the program. Each
 `ASYNC` task, task of a library's queue, handler and callback is a thread while
 its function runs, named by the function and the thread's number (`Worker #2`);
 a number is not used again. `threads` lists them, and a `thread` event tells the
@@ -75,6 +82,11 @@ even if the call ends before: its bindings are those of the moment it began to
 wait, without the live objects, and `evaluate` is refused with the reason. A
 thread that comes to neither within one second shows its stack alone. The numbers
 of frames and variables hold until the program goes on.
+
+A `pause` stops the program before the next statement of the first thread that
+comes to one. When every thread is inside such a call, it stops the program at
+once, in the thread with the lowest number, and each one is shown at its call
+(BDFL decision, 2026-12-25). A `pause` of a stopped program does nothing.
 
 A step belongs to the thread `threadId` names, the stopped one or another. It
 begins at the statement that thread is shown at, and the other threads run until

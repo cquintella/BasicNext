@@ -11,7 +11,7 @@ use super::breakpoints::{Registry, arrive};
 use super::conditions::Arrival;
 use super::evaluation::answer_asked;
 use super::output::ProgramOutput;
-use super::threads::{Numbers, START, SharedStack, Standing, Thread, line_of};
+use super::threads::{START, SharedStack, Standing, Thread, line_of};
 use super::{LOG_CATEGORY, SessionState, SharedSession, StepMode, headline};
 use bn_frontend::binding_scopes::BindingScopes;
 use bn_frontend::prepare::Prepared;
@@ -200,6 +200,7 @@ impl Run {
     fn stand(&self, state: &mut SessionState, standing: Standing) {
         if let Some(thread) = state.runs.get_mut(&self.number) {
             thread.standing = standing;
+            state.pause_waiting();
             // Only a stopped program has a client that waits for this.
             if state.paused {
                 self.debuggee.session.1.notify_all();
@@ -261,21 +262,7 @@ impl Run {
             self.show(pause.view());
         }
         self.stack.lock().exchange(&mut state);
-        state.stopped = Some(self.number);
-        state.numbers = Numbers::default();
-        state.started = true;
-        state.step = None;
-        state.pause_requested = false;
-        state.paused = true;
-        let mut body = json!({
-            "reason": reason, "threadId": self.number, "allThreadsStopped": true
-        });
-        if let Some(why) = why {
-            body["text"] = json!(why);
-        }
-        state
-            .events
-            .push(json!({"type": "event", "event": "stopped", "body": body}));
+        state.stop_in(self.number, reason, why);
         condvar.notify_all();
         while state.paused && !state.terminate {
             if let Some(pause) = pause {
@@ -414,6 +401,7 @@ impl Drop for Run {
             if self.number != START {
                 thread_event(&mut state, "exited", self.number);
             }
+            state.pause_waiting();
             condvar.notify_all();
         }
     }

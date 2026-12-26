@@ -3,6 +3,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
+use crate::tested_names::{tested_name, usable};
 
 impl Analyzer {
     pub(crate) fn narrowed_locals(
@@ -41,8 +42,16 @@ impl Analyzer {
         if !matches!(operator.as_str(), "IS" | "Assign" | "NotEqual") {
             return Ok(locals.clone());
         }
+        let mut narrowed = locals.clone();
+        if truth
+            && operator == "IS"
+            && let Some(tested) = tested_name(right)
+            && let Some(symbol) = self.tested_names.get(&tested.span)
+        {
+            narrowed.insert(tested.name.clone(), symbol.clone());
+        }
         let ExpressionKind::Name { name } = &left.kind else {
-            return Ok(locals.clone());
+            return Ok(narrowed);
         };
         let test_type = if operator == "IS" {
             self.resolve_type(is_test_type(right).ok_or_else(|| {
@@ -61,7 +70,6 @@ impl Analyzer {
             }
             test_type
         };
-        let mut narrowed = locals.clone();
         let symbol = narrowed
             .get_mut(name)
             .ok_or_else(|| name_not_found(name, "this scope", left.span))?;
@@ -73,25 +81,67 @@ impl Analyzer {
         } else {
             truth
         };
-        let choices: Vec<Type> = if truth {
-            alternatives
-                .iter()
-                .filter(|alternative| compatible(alternative, &test_type))
-                .cloned()
-                .collect()
-        } else {
-            alternatives
-                .iter()
-                .filter(|alternative| !compatible(alternative, &test_type))
-                .cloned()
-                .collect()
-        };
-        symbol.ty = match choices.as_slice() {
-            [] => Type::Unknown,
-            [ty] => ty.clone(),
-            _ => Type::Alternative(choices),
-        };
+        symbol.ty = narrowed_type(alternatives, &test_type, truth);
         Ok(narrowed)
+    }
+
+    /// The names of `condition` can be used where its value is `truth`.
+    pub(crate) fn mark_usable(&mut self, condition: &Expression, truth: bool) {
+        self.usable_names
+            .extend(usable(condition, truth).iter().map(|name| name.span));
+    }
+
+    /// `IS T AS name` (0.7.md, "Naming the tested value"): declares `name`,
+    /// an immutable local that holds the tested value and has the type the
+    /// test narrows it to.
+    pub(crate) fn declare_tested_name(
+        &mut self,
+        subject: &Type,
+        test: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<(), Diagnostic> {
+        let Some(tested) = tested_name(test) else {
+            return Ok(());
+        };
+        let Type::Alternative(alternatives) = subject else {
+            return Err(error(
+                DiagId::INVALID_ALTERNATIVE_USE,
+                bn_catalog::fill(
+                    "frontend",
+                    "msg.tested_name_needs_alternative",
+                    &[("name", &tested.name), ("type", &display(subject))],
+                ),
+                tested.span,
+            ));
+        };
+        if !self.usable_names.contains(&tested.span) {
+            return Err(error(
+                DiagId::INVALID_ALTERNATIVE_USE,
+                bn_catalog::fill(
+                    "frontend",
+                    "msg.tested_name_unusable",
+                    &[("name", &tested.name)],
+                ),
+                tested.span,
+            ));
+        }
+        if locals.contains_key(&tested.name) {
+            return Err(duplicate_name(&tested.name, tested.span));
+        }
+        // An expression may be analyzed again with another expected type.
+        if self.tested_names.contains_key(&tested.span) {
+            return Ok(());
+        }
+        let test_type = is_test_type(test).map_or(Type::Unknown, |ty| self.resolve_type(ty));
+        let mut symbol = self.symbol(narrowed_type(alternatives, &test_type, true), true);
+        symbol.declared_ty = subject.clone();
+        self.record_symbol(&tested.name, &symbol, tested.span);
+        self.tested_names.insert(tested.span, symbol);
+        Ok(())
+    }
+
+    pub(crate) fn is_tested_name(&self, symbol: &Symbol) -> bool {
+        self.tested_names.values().any(|name| name.id == symbol.id)
     }
 
     /// An assignment ends the narrowing of its target: only an `IS` test
@@ -122,5 +172,19 @@ impl Analyzer {
         if let Some(symbol) = locals.get_mut(name) {
             symbol.ty = symbol.declared_ty.clone();
         }
+    }
+}
+
+/// The members of an alternative left where a test for `test_type` is `truth`.
+fn narrowed_type(alternatives: &[Type], test_type: &Type, truth: bool) -> Type {
+    let choices: Vec<Type> = alternatives
+        .iter()
+        .filter(|alternative| compatible(alternative, test_type) == truth)
+        .cloned()
+        .collect();
+    match choices.as_slice() {
+        [] => Type::Unknown,
+        [ty] => ty.clone(),
+        _ => Type::Alternative(choices),
     }
 }

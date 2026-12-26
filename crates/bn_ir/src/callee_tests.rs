@@ -45,6 +45,7 @@ fn function(name: &str, owner: Option<&str>, calls: &[&str]) -> Function {
             terminator: Terminator::Return { value: None },
         }],
         symbol_names: HashMap::new(),
+        jumps: HashMap::new(),
         span: span(),
     }
 }

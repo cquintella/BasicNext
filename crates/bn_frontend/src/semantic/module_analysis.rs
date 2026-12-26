@@ -22,6 +22,7 @@ pub(crate) fn analyze_with_modules(
         standard_modules,
         HashMap::new(),
         Arc::default(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -51,6 +52,7 @@ pub(crate) fn analyze_with_modules_collecting(
         standard_modules,
         HashMap::new(),
         Arc::default(),
+        Arc::default(),
         executable_module,
         allow_variable_vectors,
         false,
@@ -69,6 +71,7 @@ pub(crate) fn analyze_with_modules_mode(
     standard_modules: HashSet<ModuleId>,
     library_capabilities: HashMap<String, Vec<String>>,
     typed_members: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
+    native_members: Arc<HashMap<ModuleId, HashSet<String>>>,
     executable_module: bool,
     allow_variable_vectors: bool,
     is_standard_module: bool,
@@ -82,6 +85,7 @@ pub(crate) fn analyze_with_modules_mode(
         module_imports,
         export_selectors,
         typed_members,
+        native_members,
         typed_calls: HashMap::new(),
         current_class: None,
         declaration_kinds: HashMap::new(),
@@ -110,6 +114,11 @@ pub(crate) fn analyze_with_modules_mode(
         layout_active: Vec::new(),
         recursive_struct: None,
         destructured_fields: Vec::new(),
+        usable_names: HashSet::new(),
+        tested_names: HashMap::new(),
+        constructor_fields: HashSet::new(),
+        completing_targets: HashSet::new(),
+        waiting_classes: HashSet::new(),
     };
     analyzer.declare_imported_interfaces();
     analyzer.declare_globals(program)?;
@@ -149,7 +158,16 @@ pub(crate) fn analyze_with_modules_mode(
         },
         host_aliases: analyzer.host_aliases,
         destructured_fields: analyzer.destructured_fields,
+        tested_names: analyzer
+            .tested_names
+            .into_values()
+            .map(|symbol| symbol.id)
+            .collect(),
         typed_calls: analyzer.typed_calls,
+        constructor_fields: analyzer.constructor_fields,
+        completing_targets: analyzer.completing_targets,
+        waiting_classes: analyzer.waiting_classes,
+        destructor_classes: field_initialization::classes_with_destructor(program),
     };
     let mut warnings = analyzer.warnings;
     if collect_warnings {
@@ -292,6 +310,17 @@ fn unused_binding_warnings(program: &Program, model: &SemanticModel) -> Vec<Diag
             }
         }
     }
+    candidates.extend(
+        model
+            .symbols
+            .iter()
+            .filter(|symbol| model.tested_names.contains(&symbol.id))
+            .map(|symbol| BindingCandidate {
+                name: symbol.name.clone(),
+                span: symbol.span,
+                member_owner: None,
+            }),
+    );
     candidates
         .into_iter()
         .filter_map(|candidate| {

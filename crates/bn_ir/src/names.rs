@@ -56,6 +56,19 @@ pub(crate) const SYNTHESISED_SUFFIXES: &[(&str, EmittedNameKind)] = &[
     ("$release", EmittedNameKind::ReleaseFields),
 ];
 
+/// The hidden field that says every field `class` declares has its value, so its
+/// `DESTRUCTOR` may run (0.7.md, "First value in the constructor").
+#[must_use]
+pub fn built_field(class: &str) -> String {
+    format!("$built {class}")
+}
+
+/// Whether the lowering made the field `name`: no program can name it.
+#[must_use]
+pub fn is_hidden_field(name: &str) -> bool {
+    name.starts_with('$')
+}
+
 /// Suffix of a class constructor (`<Class>.CONSTRUCTOR`).
 pub const CONSTRUCTOR_SUFFIX: &str = "CONSTRUCTOR";
 

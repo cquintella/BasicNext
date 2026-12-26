@@ -22,6 +22,8 @@ impl Analyzer {
                 if symbol.constant {
                     let found = if symbol.parameter {
                         format!("parameter '{name}' (parameters are constant)")
+                    } else if self.is_tested_name(&symbol) {
+                        bn_catalog::fill("frontend", "msg.tested_name_constant", &[("name", name)])
                     } else {
                         format!("CONST '{name}'")
                     };

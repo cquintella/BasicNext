@@ -59,6 +59,12 @@ impl<'a> ExpressionParser<'a> {
                 break;
             }
             let operator = text(self.take());
+            // `x IS NOT T` is `NOT (x IS T)` (0.7.md, "`IS NOT`"), so every rule
+            // of the test and of its negation holds for it.
+            let negated = operator == "IS" && self.keyword("NOT");
+            if negated {
+                self.take();
+            }
             let right = if operator == "IS" && self.type_test_start() {
                 self.type_test()?
             } else {
@@ -74,6 +80,16 @@ impl<'a> ExpressionParser<'a> {
                 },
                 span,
             };
+            if negated {
+                left = Expression {
+                    id: ExprId::fresh(),
+                    kind: ExpressionKind::Unary {
+                        operator: "NOT".into(),
+                        operand: Box::new(left),
+                    },
+                    span,
+                };
+            }
         }
         Ok(left)
     }
@@ -547,6 +563,8 @@ impl<'a> ExpressionParser<'a> {
             first.span.start(),
             tokens.last().expect("type test token").span.end(),
         );
+        let name = self.tested_name();
+        let end = name.as_ref().map_or(span.end(), |name| name.span.end());
         let atom = crate::ast::TypeAtom {
             name: text(first),
             parts: tokens.iter().skip(1).map(|token| text(token)).collect(),
@@ -560,8 +578,25 @@ impl<'a> ExpressionParser<'a> {
                     alternatives: vec![atom],
                     span,
                 },
+                name,
             },
-            span,
+            span: Span::new(span.start(), end),
+        })
+    }
+    /// `AS name` after a type test. A type after `AS` converts the result of
+    /// the test and is left to `cast`.
+    fn tested_name(&mut self) -> Option<crate::ast::TestedName> {
+        let [as_word, name] = self.tokens.get(self.index..self.index + 2)? else {
+            return None;
+        };
+        let (TokenKind::Keyword("AS"), TokenKind::Identifier(word)) = (&as_word.kind, &name.kind)
+        else {
+            return None;
+        };
+        self.index += 2;
+        Some(crate::ast::TestedName {
+            name: word.clone(),
+            span: name.span,
         })
     }
     fn binary(&self) -> Option<(u8, bool)> {

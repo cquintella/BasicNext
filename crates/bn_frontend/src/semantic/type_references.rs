@@ -373,7 +373,7 @@ pub(crate) fn type_from_tokens(tokens: &[String]) -> Type {
 
 pub(crate) fn is_test_type(expression: &Expression) -> Option<Type> {
     match &expression.kind {
-        ExpressionKind::TypeTest { type_ref } => Some(type_from_reference(type_ref)),
+        ExpressionKind::TypeTest { type_ref, .. } => Some(type_from_reference(type_ref)),
         ExpressionKind::Literal(Literal::Null) => Some(Type::Null),
         ExpressionKind::Literal(Literal::NotAvailable) => Some(Type::NotAvailable),
         ExpressionKind::Literal(Literal::EndOfFile) => Some(Type::EndOfFile),

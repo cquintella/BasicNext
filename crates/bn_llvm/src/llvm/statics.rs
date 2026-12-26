@@ -72,7 +72,7 @@ impl StaticState {
                 }
                 Instruction::EnsureClass { class, .. } => {
                     let flag = class_init_flag(class).trim_start_matches('@').to_owned();
-                    let globals = vec![(flag, T::I1, Initial::Value(O::zero_initializer()))];
+                    let globals = vec![(flag, T::I8, Initial::Value(O::zero_initializer()))];
                     fields.insert((class.clone(), String::new()), globals);
                 }
                 _ => {}

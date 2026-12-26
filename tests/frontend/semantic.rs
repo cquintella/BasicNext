@@ -294,6 +294,10 @@ fn semantic_fixtures_are_rejected() {
         "tests/grammar/invalid/release-field.bn",
         "tests/grammar/invalid/release-static.bn",
         "tests/grammar/invalid/async-parameter-user-class-named-queue.bn",
+        "tests/grammar/invalid/is-binding-assignment.bn",
+        "tests/grammar/invalid/is-binding-narrows-nothing.bn",
+        "tests/grammar/invalid/is-binding-out-of-scope.bn",
+        "tests/grammar/invalid/is-binding-repeated-name.bn",
     ] {
         let source = SourceFile::new(path, fs::read_to_string(path).expect("read fixture"));
         let tokens = lex(&source).expect("lex fixture");

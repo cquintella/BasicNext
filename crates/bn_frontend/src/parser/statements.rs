@@ -233,9 +233,7 @@ impl<'a> Parser<'a> {
             };
             Ok(Statement::Return { value, span })
         } else if self.keyword("INPUT") {
-            let comma = line
-                .iter()
-                .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Comma)));
+            let comma = top_level_comma(line);
             let (prompt, target_tokens) = if let Some(comma) = comma {
                 if comma <= 1 || comma + 1 >= line.len() {
                     return Err(self.error("INPUT prompt requires a target"));
@@ -245,7 +243,7 @@ impl<'a> Parser<'a> {
                     &line[comma + 1..],
                 )
             } else {
-                if line.len() != 2 {
+                if line.len() < 2 {
                     return Err(self.error("INPUT requires a target or prompt and target"));
                 }
                 (None, &line[1..])
@@ -483,4 +481,17 @@ impl<'a> Parser<'a> {
             span: Span::new(name_span.start(), end),
         })
     }
+}
+
+/// The first comma of `line` outside every parenthesis and bracket.
+fn top_level_comma(line: &[Token]) -> Option<usize> {
+    let mut depth = 0i32;
+    line.iter().position(|token| {
+        match token.kind {
+            TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => depth += 1,
+            TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => depth -= 1,
+            _ => {}
+        }
+        depth == 0 && matches!(token.kind, TokenKind::Symbol(Symbol::Comma))
+    })
 }

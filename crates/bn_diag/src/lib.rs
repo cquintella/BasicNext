@@ -24,6 +24,7 @@ mod catalog;
 mod fixed_facts;
 pub mod library_stop;
 pub mod trap_texts;
+mod vector_length;
 
 pub use catalog::{Catalog, RenderedDiagnostic, diagnostic_directory_from_config};
 use catalog::{render_structured_message, validate_arguments};
@@ -56,6 +57,7 @@ mod schema {
     }
 
     pub(super) const LEGACY_MESSAGE: &[ArgumentSpec] = &[text("message")];
+    pub(super) const EXPLAINED: &[ArgumentSpec] = &[text("message"), text("cause"), text("help")];
     pub(super) const NAME: &[ArgumentSpec] = &[text("name")];
     pub(super) const LEXICAL: &[ArgumentSpec] = &[text("found"), text("expected")];
     pub(super) const PARSE: &[ArgumentSpec] = &[text("expected"), text("context")];
@@ -122,6 +124,7 @@ diagnostic_registry! {
     SOURCE_TOO_LARGE { code: "SOURCE_TOO_LARGE", fluent: "source-too-large", severity: Error, schema: PATH_LIMIT },
     TYPE_MISMATCH { code: "TYPE_MISMATCH", fluent: "type-mismatch", severity: Error, schema: TYPE_MISMATCH },
     NUMERIC_OVERFLOW { code: "NUMERIC_OVERFLOW", fluent: "numeric-overflow", severity: Error, schema: OPERATION },
+    FIELD_NOT_INITIALIZED { fluent: "field-not-initialized", severity: Error, schema: DETAIL },
     INVALID_IR { code: "INVALID_IR", fluent: "invalid-ir", severity: Error, schema: DETAIL },
     IR_LOWERING { code: "IR_LOWERING", fluent: "ir-lowering", severity: Error, schema: DETAIL },
     MODULE_NOT_FOUND { code: "MODULE_NOT_FOUND", fluent: "module-not-found", severity: Error, schema: PATH },
@@ -218,7 +221,7 @@ diagnostic_registry! {
     UNINITIALIZED_VALUE { code: "UNINITIALIZED_VALUE", fluent: "UNINITIALIZED_VALUE", severity: Error, schema: LEGACY_MESSAGE },
     UNKNOWN_TYPE { code: "UNKNOWN_TYPE", fluent: "UNKNOWN_TYPE", severity: Error, schema: LEGACY_MESSAGE },
     UNRESOLVED_TYPE { code: "UNRESOLVED_TYPE", fluent: "UNRESOLVED_TYPE", severity: Error, schema: LEGACY_MESSAGE },
-    VECTOR_LENGTH_MISMATCH { code: "VECTOR_LENGTH_MISMATCH", fluent: "VECTOR_LENGTH_MISMATCH", severity: Error, schema: LEGACY_MESSAGE },
+    VECTOR_LENGTH_MISMATCH { code: "VECTOR_LENGTH_MISMATCH", fluent: "VECTOR_LENGTH_MISMATCH", severity: Error, schema: EXPLAINED },
     STACK_OVERFLOW { fluent: "stack-overflow", severity: Error, schema: NAME },
 }
 

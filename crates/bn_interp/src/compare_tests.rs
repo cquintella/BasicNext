@@ -6,10 +6,13 @@
 //! Value equality, the `IS` test and the value-to-type match, over values
 //! built by hand: each pair of kinds and each test word has its own check.
 
-use bn_types::{FloatType, IntegerType, Type, class_model::ClassModel};
+use std::collections::HashMap;
+
+use bn_ir::ModuleId;
+use bn_types::{FloatType, IntegerType, Type, class_model::ClassModel, test_word::TestWord};
 use bn_value::{RecordValue, Value, shared_string};
 
-use super::{equals, is_value, value_matches_type};
+use super::{equals, is_value, is_value_in_module, value_matches_type};
 
 fn int(value: i128) -> Value {
     Value::Integer(value, IntegerType::Int32)
@@ -189,10 +192,11 @@ fn an_object_matches_its_class_its_bases_and_its_interfaces() {
     assert!(is_value(&dog, "Speaker", &classes, None));
     assert!(!is_value(&dog, "Cat", &classes, None));
     let record = Value::Record {
-        record: RecordValue::new("geometry.Point", vec![]),
+        record: RecordValue::new("#1.Point", vec![]),
     };
-    assert!(is_value(&record, "Point", &classes, None));
-    assert!(is_value(&record, "geometry.Point", &classes, None));
+    // `Point` alone is a type of the program, not of module 1.
+    assert!(!is_value(&record, "Point", &classes, None));
+    assert!(is_value(&record, "#1.Point", &classes, None));
     assert!(!is_value(&record, "Circle", &classes, None));
 }
 
@@ -206,9 +210,13 @@ fn host_resources_match_their_canonical_type_names() {
     assert!(is(&Value::File(1), "Files.File"));
     assert!(!is(&Value::File(1), "#1.File"));
     let library = Value::library_handle(shared_string("BNJson"), shared_string("Document"), 1);
-    assert!(is(&library, "Document"));
-    assert!(is(&library, "BNJson.Document"));
-    assert!(!is(&library, "Other"));
+    let modules = HashMap::from([(ModuleId(2), "BNJson".to_owned())]);
+    let holds = |test| is_value_in_module(&library, test, &ClassModel::new(), &modules, None);
+    assert!(holds("#2.Document"));
+    // Types of the program and of another module with the name of the class.
+    assert!(!holds("Document"));
+    assert!(!holds("#3.Document"));
+    assert!(!holds("#2.Other"));
 }
 
 #[test]
@@ -313,4 +321,31 @@ fn only_the_listed_file_methods_belong_to_a_host_file() {
         );
     }
     assert!(!super::is_host_file_method("Thing.Close"));
+}
+
+/// Every word `IS` tests holds for its own value and for none of the others.
+#[test]
+fn each_word_of_the_list_holds_for_its_value_only() {
+    let value_of = |word| match word {
+        TestWord::Null => Value::Null,
+        TestWord::NotAvailable => Value::NotAvailable,
+        TestWord::EndOfFile => Value::EndOfFile,
+        TestWord::NotANumber => float(f64::NAN),
+        TestWord::Infinity => float(f64::INFINITY),
+        TestWord::NegativeInfinity => float(f64::NEG_INFINITY),
+        TestWord::Error => Value::error(1, shared_string("failed")),
+        TestWord::Date => Value::Date(0),
+        TestWord::Time => Value::Time(0),
+        TestWord::TimeZone => Value::TimeZone("UTC".into()),
+    };
+    for word in TestWord::ALL {
+        for other in TestWord::ALL {
+            assert_eq!(
+                is(&value_of(word), other.spelling()),
+                word == other,
+                "{word:?} IS {}",
+                other.spelling()
+            );
+        }
+    }
 }

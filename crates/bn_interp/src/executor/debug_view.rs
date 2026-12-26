@@ -179,12 +179,17 @@ impl Executor<'_, '_> {
                     .fields
                     .iter()
                     .zip(instance.fields.iter())
-                    .map(|(entry, field)| KeptBinding {
-                        name: usize::try_from(entry.id.value())
+                    .map(|(entry, field)| {
+                        let name = usize::try_from(entry.id.value())
                             .ok()
                             .and_then(|index| self.module.field_names.get(index))
                             .cloned()
-                            .unwrap_or_default(),
+                            .unwrap_or_default();
+                        (name, field)
+                    })
+                    .filter(|(name, _)| !bn_ir::names::is_hidden_field(name))
+                    .map(|(name, field)| KeptBinding {
+                        name,
                         kept: match field {
                             Value::Object { .. } => Kept::Text(self.debug_field(field)),
                             other => Kept::Value(other.clone()),

@@ -70,6 +70,29 @@ fn a_block_turn_reads_the_last_result() {
     );
 }
 
+/// A session keeps its top-level `LET`s, not the name of a tested value: the
+/// turn ends it, also when the rest of the turn could use it.
+#[test]
+fn the_name_of_a_tested_value_ends_with_its_turn() {
+    let (mut session, options) = session();
+    ok(
+        &mut session,
+        &options,
+        "CLASS Box\n    PUBLIC label AS STRING = \"b\"\n    \
+         PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    \
+         PUBLIC FUNCTION DESTRUCTOR()\n        PRINT \"ends\"\n    END FUNCTION\nEND CLASS\n\
+         FUNCTION Make() AS Box OR NULL\n    RETURN NEW Box()\nEND FUNCTION",
+    );
+    assert_eq!(
+        ok(
+            &mut session,
+            &options,
+            "IF NOT (Make() IS Box AS box) THEN\n    STOP 1\nEND IF\nPRINT box.label"
+        ),
+        "b\nends\n"
+    );
+}
+
 #[test]
 fn doc_names_the_members_of_a_host_capability() {
     let (session, options) = session();

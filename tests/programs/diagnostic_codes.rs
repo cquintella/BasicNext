@@ -261,6 +261,27 @@ fn vector_length_above_integer_is_numeric_overflow() {
     );
 }
 
+/// `VECTOR_LENGTH_MISMATCH` also ends a library member that takes two vectors,
+/// which explains itself apart: an assignment keeps its own cause and help.
+/// `bnc` refuses the assignment to a local vector of run-time length.
+#[test]
+fn a_vector_assignment_explains_the_declared_length() {
+    let directory = TestDir::new("diag-vector-assignment").expect("create directory");
+    let path = write_source(
+        &directory,
+        "FUNCTION Start() AS VOID\n    LET n AS INTEGER = 3\n    LET v AS INTEGER[n]\n    v = [1, 2]\nEND FUNCTION\n",
+    );
+    let output = interpreted(&path, None);
+    let text = String::from_utf8_lossy(&output.stderr);
+    for line in [
+        "error[VECTOR_LENGTH_MISMATCH]: Vector length mismatch: assigned vector length differs from the declared length",
+        "= cause: the assigned vector's length differs from the declared length",
+        "= help: assign a vector of the declared length",
+    ] {
+        assert!(text.contains(line), "{line}\n{text}");
+    }
+}
+
 #[test]
 fn start_error() {
     let directory = TestDir::new("diag-start-error").expect("create directory");

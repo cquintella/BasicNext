@@ -47,6 +47,18 @@ pub const FLOAT64_TO_FLOAT32: &str = bn_catalog::frontend::MSG_FLOAT64_VALUE_DOE
 /// "exit code must be in 0..255"
 pub const EXIT_CODE_RANGE: &str = bn_catalog::frontend::MSG_EXIT_CODE_MUST_BE_IN_0_255;
 
+/// The message of a class that uses itself while its `STATIC` fields wait for
+/// their values. `class` may carry the
+/// mark of its module, which the message leaves out.
+#[must_use]
+pub fn static_initialization_reentered(class: &str) -> String {
+    let class = class.rsplit('.').next().unwrap_or(class);
+    bn_catalog::format(
+        bn_catalog::frontend::MSG_STATIC_INITIALIZATION_REENTERED,
+        &[("class", &class)],
+    )
+}
+
 #[cfg(test)]
 #[path = "trap_texts_tests.rs"]
 mod tests;

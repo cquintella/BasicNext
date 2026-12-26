@@ -33,7 +33,7 @@ pub mod watch;
 pub use capability::capability_ceiling;
 pub use model::{
     BasicBlock, BinaryOp, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath,
-    FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, MemberRef, Module,
+    FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, Jump, MemberRef, Module,
     ModuleId, OutputStream, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
 };
 pub use validate::{

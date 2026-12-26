@@ -288,6 +288,8 @@ impl Builder<'_> {
             });
         }
         self.owned.clear();
+        let tested = self.take_tested();
+        self.release_tested(tested);
     }
 
     /// Records an ARC local of the innermost scope.
@@ -307,30 +309,41 @@ impl Builder<'_> {
     /// open: an early exit (`RETURN`, `EXIT`, `CONTINUE`) leaves them for the
     /// other paths.
     pub(crate) fn release_scopes(&mut self, depth: usize) {
-        let depth = if self.session_owned_scope {
-            depth.max(1).min(self.scopes.len())
-        } else {
-            depth
-        };
-        let locals = self.scopes[depth..]
+        let tested = &self.tested_symbols;
+        let session = self.session_owned_scope;
+        let owners = self.scopes[depth..]
             .iter()
+            .enumerate()
             .rev()
-            .flat_map(|scope| scope.iter().rev().cloned())
+            .flat_map(|(index, scope)| {
+                let kept = session && depth + index == 0;
+                scope
+                    .iter()
+                    .rev()
+                    .filter(move |(symbol, ..)| !kept || tested.contains(symbol))
+                    .cloned()
+            })
             .collect::<Vec<_>>();
-        for (symbol, ty, span) in locals {
-            let taken = self.value();
-            self.emit(Instruction::Take {
-                destination: taken,
-                symbol,
-                ty,
-                span,
-            });
-            self.emit(Instruction::Release {
-                value: taken,
-                destructor: None,
-                span,
-            });
+        for owner in owners {
+            self.release_owner(owner);
         }
+    }
+
+    /// Empties the slot of a local and releases what it held. An empty slot
+    /// holds nothing.
+    fn release_owner(&mut self, (symbol, ty, span): Owner) {
+        let taken = self.value();
+        self.emit(Instruction::Take {
+            destination: taken,
+            symbol,
+            ty,
+            span,
+        });
+        self.emit(Instruction::Release {
+            value: taken,
+            destructor: None,
+            span,
+        });
     }
 
     pub(crate) fn emit(&mut self, instruction: Instruction) {

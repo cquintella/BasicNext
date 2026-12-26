@@ -122,10 +122,7 @@ impl Analyzer {
             ) => {
                 (expected_dimensions == actual_dimensions
                     || open_first_dimension(expected_dimensions, actual_dimensions))
-                    && (self.compatible(expected, actual)
-                        || (open_first_dimension(expected_dimensions, actual_dimensions)
-                            && is_float(expected)
-                            && is_numeric(actual)))
+                    && self.compatible(expected, actual)
             }
             (
                 Type::Vector {
@@ -136,8 +133,7 @@ impl Analyzer {
                     element: actual, ..
                 },
             ) if open_first_dimension(expected_dimensions, &[u64::MAX])
-                && (self.compatible(expected, actual)
-                    || (is_float(expected) && is_numeric(actual))) =>
+                && self.compatible(expected, actual) =>
             {
                 true
             }

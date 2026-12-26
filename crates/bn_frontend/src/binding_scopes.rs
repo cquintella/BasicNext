@@ -12,11 +12,12 @@ use std::collections::HashMap;
 
 use bn_ir::SymbolId;
 
-use crate::ast::{Block, Item, Statement};
+use crate::ast::{Block, Expression, Item, Statement};
 use crate::lowering::ir_symbol_id;
 use crate::module_graph::ModuleGraph;
 use crate::semantic::SemanticModel;
 use crate::source::{SourceId, Span};
+use crate::tested_names::{only_untaken_path_continues, usable};
 
 /// The offsets from which and up to which a binding can be named.
 type Reach = (usize, usize);
@@ -64,6 +65,15 @@ impl BindingScopes {
     }
 }
 
+/// Records the names `condition` leaves where its value is `truth`.
+fn declare(condition: &Expression, truth: bool, reach: Reach, declared: &mut HashMap<Span, Reach>) {
+    declared.extend(
+        usable(condition, truth)
+            .iter()
+            .map(|name| (name.span, reach)),
+    );
+}
+
 /// Records the bindings `statements` declare in the block at `block`.
 fn collect(statements: &[Statement], block: Span, declared: &mut HashMap<Span, Reach>) {
     let to = block.end().offset;
@@ -93,14 +103,33 @@ fn collect(statements: &[Statement], block: Span, declared: &mut HashMap<Span, R
             Statement::If {
                 branches,
                 otherwise,
-                ..
+                span,
             } => {
+                // A name of `IS T AS name` belongs to the branch, or to what
+                // follows it when the test did not hold.
+                let after = if only_untaken_path_continues(branches, otherwise.is_some()) {
+                    to
+                } else {
+                    span.end().offset
+                };
+                for branch in branches {
+                    let body = branch.body.span;
+                    let within = (body.start().offset, body.end().offset);
+                    declare(&branch.condition, true, within, declared);
+                    declare(&branch.condition, false, (within.1, after), declared);
+                }
                 for body in branches.iter().map(|branch| &branch.body).chain(otherwise) {
                     inner(body, declared);
                 }
             }
-            Statement::While { body, .. }
-            | Statement::Repeat { body, .. }
+            Statement::While {
+                condition, body, ..
+            } => {
+                let within = (body.span.start().offset, body.span.end().offset);
+                declare(condition, true, within, declared);
+                inner(body, declared);
+            }
+            Statement::Repeat { body, .. }
             | Statement::MemberFunction {
                 body: Some(body), ..
             } => inner(body, declared),

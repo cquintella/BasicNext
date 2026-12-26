@@ -8,21 +8,28 @@ use super::*;
 
 #[path = "builder/builder_state.rs"]
 mod builder_state;
+#[path = "builder/construction.rs"]
+pub(super) mod construction;
 #[path = "builder/destructuring.rs"]
 mod destructuring;
 #[path = "builder/expression_lowering.rs"]
 mod expression_lowering;
 #[path = "builder/expressions.rs"]
 mod expressions;
+#[path = "builder/kept_operands.rs"]
+mod kept_operands;
 #[path = "builder/ownership.rs"]
 pub(crate) mod ownership;
 #[path = "builder/places.rs"]
 mod places;
 #[path = "builder/statements.rs"]
 mod statements;
+#[path = "builder/tested_names.rs"]
+mod tested_names;
 #[path = "builder/typed_call.rs"]
 mod typed_call;
 
+use crate::lowering::program_lowering::INIT_RUNS_CODE;
 pub(super) use expression_lowering::ExpressionLowering;
 
 impl<'a> Builder<'a> {
@@ -74,7 +81,10 @@ impl<'a> Builder<'a> {
             receiver: None,
             in_destructor: false,
             derived_fields: None,
+            building: None,
             scopes: Vec::new(),
+            tested: Vec::new(),
+            tested_symbols: HashSet::new(),
             session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),
@@ -84,6 +94,7 @@ impl<'a> Builder<'a> {
             parameters: HashSet::new(),
             function_names: HashMap::new(),
             symbol_names: HashMap::new(),
+            jumps: HashMap::new(),
             next_hidden_local: u32::MAX - 1,
         }
     }
@@ -130,6 +141,7 @@ impl<'a> Builder<'a> {
     pub(super) fn emit_derived_fields(&mut self, receiver: ValueId, span: Span) {
         if let Some(fields) = self.derived_fields.take() {
             self.emit_void_call(&fields, vec![receiver], span);
+            self.run_as_base(receiver, span);
         }
     }
 
@@ -206,6 +218,10 @@ impl<'a> Builder<'a> {
             class: class.into(),
             span,
         });
+        // Its initializers run here, and one may stop.
+        if self.methods.contains(&format!("{class}{INIT_RUNS_CODE}")) {
+            self.stop_check(span);
+        }
     }
 
     pub(super) fn load(&mut self, symbol: SymbolId, ty: Type, span: Span) -> ValueId {
@@ -236,25 +252,40 @@ impl<'a> Builder<'a> {
     }
 
     #[allow(clippy::too_many_lines)] // Keeps binding, record-path, and static stores explicit.
+    /// The class that declares the `STATIC` member `member`, read from the class
+    /// name `object_type`: an ancestor when the member is inherited.
+    pub(super) fn static_class(&self, member: &Expression, object_type: &Type) -> String {
+        let owner = self
+            .model
+            .expression(member.id)
+            .and_then(|resolved| resolved.member_target.as_ref())
+            .and_then(|target| target.owner.as_ref());
+        match (object_type, owner) {
+            (Type::TypeName(_), Some(owner)) if is_user_class_name(owner) => {
+                format!("{}{owner}", self.prefix)
+            }
+            (Type::TypeName(_), Some(owner)) => owner.clone(),
+            _ => static_class_name(object_type, &self.prefix),
+        }
+    }
+
     pub(super) fn assignment_place(
         &mut self,
         expression: &Expression,
+        runs_code: bool,
     ) -> Result<AssignPlace, Diagnostic> {
-        let mut indices = Vec::new();
-        let mut current = expression;
-        while let ExpressionKind::Index { object, index } = &current.kind {
-            indices.push(self.expression(index)?);
-            current = object;
-        }
-        indices.reverse();
+        let (current, index_nodes) = places::peel_indices(expression);
         match &current.kind {
             ExpressionKind::Name { .. } => Ok(AssignPlace::Binding {
                 symbol: self.expression_symbol(current)?,
-                indices,
+                indices: self.indices(&index_nodes)?,
             }),
             ExpressionKind::Member { object, name } => {
                 let mut path = vec![name.clone()];
                 let mut base = object.as_ref();
+                // Code that runs before the store can replace an object on the
+                // way: the place is in the object the target named.
+                let by_object = runs_code && self.passes_object(object);
                 while let ExpressionKind::Member {
                     object: nested,
                     name: nested_name,
@@ -264,24 +295,19 @@ impl<'a> Builder<'a> {
                     base = nested;
                 }
                 path.reverse();
-                if let ExpressionKind::Name { .. } = &base.kind {
+                // `G.node.text`, with an object in the `STATIC` field `node`, is a
+                // member of that object, not a `STATIC` field.
+                let below_static = is_namespace_type(&expression_type(self.model, base)?)
+                    && !is_namespace_type(&expression_type(self.model, object)?);
+                if let ExpressionKind::Name { .. } = &base.kind
+                    && !below_static
+                    && !by_object
+                {
+                    let indices = self.indices(&index_nodes)?;
                     let object_type = expression_type(self.model, base)?;
                     if is_namespace_type(&object_type) {
-                        let class = self
-                            .model
-                            .expression(current.id)
-                            .and_then(|resolved| resolved.member_target.as_ref())
-                            .and_then(|target| target.owner.clone())
-                            .map_or_else(
-                                || static_class_name(&object_type, &self.prefix),
-                                |owner| {
-                                    if is_user_class_name(&owner) {
-                                        format!("{}{}", self.prefix, owner)
-                                    } else {
-                                        owner
-                                    }
-                                },
-                            );
+                        let class =
+                            self.static_class(current, &expression_type(self.model, object)?);
                         let field = path.last().cloned().unwrap_or_default();
                         return if indices.is_empty() {
                             Ok(AssignPlace::Static { class, field })
@@ -312,31 +338,21 @@ impl<'a> Builder<'a> {
                         })
                     };
                 }
-                if !indices.is_empty() {
+                if !index_nodes.is_empty() {
+                    let mut holder = self.expression(object)?;
+                    if self.indices_run_code(&index_nodes) {
+                        holder = self.keep(holder, object.span);
+                    }
                     return Ok(AssignPlace::MemberIndex {
-                        object: self.expression(object)?,
+                        object: holder,
                         name: name.clone(),
                         owner: self.resolved_member_owner(current),
-                        indices,
+                        indices: self.indices(&index_nodes)?,
                     });
                 }
                 let object_type = expression_type(self.model, object)?;
                 if is_namespace_type(&object_type) {
-                    let class = self
-                        .model
-                        .expression(current.id)
-                        .and_then(|resolved| resolved.member_target.as_ref())
-                        .and_then(|target| target.owner.clone())
-                        .map_or_else(
-                            || static_class_name(&object_type, &self.prefix),
-                            |owner| {
-                                if is_user_class_name(&owner) {
-                                    format!("{}{}", self.prefix, owner)
-                                } else {
-                                    owner
-                                }
-                            },
-                        );
+                    let class = self.static_class(current, &object_type);
                     Ok(AssignPlace::Static {
                         class,
                         field: name.clone(),
@@ -376,10 +392,7 @@ impl<'a> Builder<'a> {
                 "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
             )
         {
-            let values = arguments
-                .iter()
-                .map(|argument| self.expression(argument))
-                .collect::<Result<Vec<_>, _>>()?;
+            let values = self.operands(arguments, false)?;
             let function = if name == bn_ir::names::REQUIRE_LIVE {
                 let destination = self.value();
                 self.emit(Instruction::Constant {
@@ -413,9 +426,7 @@ impl<'a> Builder<'a> {
                     .ok_or_else(|| ir_error("SUPER member has no receiver", callee.span))?;
                 let receiver = self.load(receiver, receiver_type, callee.span);
                 let mut values = vec![receiver];
-                for argument in arguments {
-                    values.push(self.expression(argument)?);
-                }
+                values.extend(self.operands(arguments, true)?);
                 return Ok((
                     self.function_constant(
                         &format!("@super:{}{}.{}", self.prefix, owner, name),
@@ -427,7 +438,7 @@ impl<'a> Builder<'a> {
             let object_type = expression_type(self.model, object)?;
             let member_type = expression_type(self.model, callee)?;
             if matches!(member_type, Type::Function { .. }) && !is_namespace_type(&object_type) {
-                let receiver = self.expression(object)?;
+                let receiver = self.operand(object, &[], true)?;
                 let owner = self
                     .model
                     .expression(callee.id)
@@ -444,17 +455,13 @@ impl<'a> Builder<'a> {
                 };
                 let callee = self.function_constant(&qualified, callee.span);
                 let mut values = vec![receiver];
-                for argument in arguments {
-                    values.push(self.expression(argument)?);
-                }
+                values.extend(self.operands(arguments, true)?);
                 return Ok((callee, values));
             }
         }
+        let runs_code = !self.is_plain_call(callee, arguments);
         let callee = self.expression(callee)?;
-        let mut values = Vec::new();
-        for argument in arguments {
-            values.push(self.expression(argument)?);
-        }
+        let values = self.operands(arguments, runs_code)?;
         Ok((callee, values))
     }
 
@@ -465,10 +472,7 @@ impl<'a> Builder<'a> {
         ty: Type,
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
-        let arguments = arguments
-            .iter()
-            .map(|argument| self.expression(argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        let arguments = self.operands(arguments, true)?;
         let destination = self.value();
         let class = class_ir_name(&ty, type_name, &self.prefix);
         if type_name != "Error" && !is_numeric_type_name(type_name) {
