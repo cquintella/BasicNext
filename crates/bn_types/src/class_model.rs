@@ -33,6 +33,12 @@ impl ClassModel {
         self.bases.insert(class_name.into(), base_name.into());
     }
 
+    /// Whether some class extends `class_name` directly.
+    #[must_use]
+    pub fn is_extended(&self, class_name: &str) -> bool {
+        self.bases.values().any(|base| base == class_name)
+    }
+
     /// Records that `class_name` implements `interface_name`.
     pub fn add_interface(
         &mut self,

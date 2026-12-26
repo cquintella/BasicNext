@@ -148,6 +148,9 @@ pub(crate) fn emit_preamble(
     {
         class_names.insert(class.clone());
     }
+    // A header names a base class while its constructor or destructor runs
+    // on an object of a subclass (`calls::emit_lifecycle_call`).
+    class_names.extend(module.class_model.bases.values().cloned());
     for (function, _) in functions {
         for block in &function.blocks {
             for instruction in &block.instructions {

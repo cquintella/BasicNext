@@ -326,7 +326,9 @@ pub(crate) fn lower_user_call(
         }
     }
     let call = LlvmInst::call(ret.clone(), &llvm_function_symbol(resolved), args);
-    if ret == Void {
+    if let Some(class) = lifecycle_class(module, callee) {
+        emit_lifecycle_call(text, state, call, arguments[0], class);
+    } else if ret == Void {
         text.emit(call);
     } else {
         // A vector result of a body that does not write caller storage
@@ -350,6 +352,44 @@ pub(crate) fn lower_user_call(
             );
         }
     }
+}
+
+/// The class whose constructor, destructor or field initialisers `callee`
+/// is, when an object of a subclass may be the one it runs on.
+fn lifecycle_class<'a>(module: &Module, callee: &'a bn_ir::Function) -> Option<&'a str> {
+    let runs_on_the_object = matches!(
+        callee.kind,
+        FunctionKind::Constructor | FunctionKind::Destructor | FunctionKind::FieldInit
+    );
+    callee
+        .owner
+        .as_deref()
+        .filter(|class| runs_on_the_object && module.class_model.is_extended(class))
+}
+
+/// Calls a constructor, a destructor or the field initialisers of `class` on
+/// `receiver`. The object's header names `class` while the call runs, so a
+/// method called on the object, by any path, is the one of that class and not
+/// an override (0.7.md, "Construction and destruction"); then it names again
+/// the class it did. `bni` pins the dispatch for the same calls.
+fn emit_lifecycle_call(
+    text: &mut crate::ir::LlvmModule,
+    state: &mut EmissionState,
+    call: LlvmInst,
+    receiver: ValueId,
+    class: &str,
+) {
+    let previous = format!("lifecls{}", state.continuation_count);
+    state.continuation_count += 1;
+    let running = LlvmOperand::global(format!(".bn_cls_{}", sanitize_symbol(class)));
+    text.assign(&previous, LlvmInst::load(Ptr, value_reg(receiver)));
+    text.emit(LlvmInst::store(Ptr, running, value_reg(receiver)));
+    text.emit(call);
+    text.emit(LlvmInst::store(
+        Ptr,
+        LlvmOperand::reg(previous),
+        value_reg(receiver),
+    ));
 }
 
 /// Calls the method in `slot` of the receiver's class table: one indexed
