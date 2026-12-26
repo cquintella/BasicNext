@@ -88,6 +88,13 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/alternative-duplicate-member.bn` | Reject (semantic) | `INTEGER OR INT32` repeats a member after alias resolution. |
 | `invalid/async-parameter-user-class-named-queue.bn` | Reject (semantic) | A user class named `Queue` is not a dispatch handle, so it is not a valid `ASYNC` parameter: the module decides, not the name. |
 | `invalid/alternative-narrowing-without-is.bn` | Reject (semantic) | `INT32 OR NULL OR Error` stored as `INT32 OR NULL` without an `IS` test. |
+| `valid/is-binding-field.bn` | Accept and run | `field IS T AS name` names the value in `THEN`, on the right of `AND`, and after a branch that returns. |
+| `valid/is-binding-while.bn` | Accept and run | `WHILE field IS T AS name` walks a list. |
+| `invalid/is-binding-assignment.bn` | Reject (semantic) | The name of a tested value is constant. |
+| `invalid/is-binding-narrows-nothing.bn` | Reject (semantic) | A test alone in a `LET` narrows nothing, so no code can use its name. |
+| `invalid/is-binding-null-test.bn` | Reject (syntax) | `IS NULL` takes no name: only the test of a type does. |
+| `invalid/is-binding-out-of-scope.bn` | Reject (semantic) | The name ends with the branch the test narrows. |
+| `invalid/is-binding-repeated-name.bn` | Reject (semantic) | The name repeats a local in scope. |
 | `invalid/error-without-initializer.bn` | Reject (semantic) | An `Error` binding has no default value. |
 | `invalid/parameter-assignment.bn` | Reject (semantic) | A parameter is constant (Swift ARC model): no assignment. |
 | `invalid/parameter-increment.bn` | Reject (semantic) | `++` assigns, so it cannot target a parameter. |

@@ -1,0 +1,26 @@
+CLASS Node
+    PUBLIC value AS INTEGER = 1
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Holder
+    PUBLIC item AS Node OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR(item AS Node OR NULL)
+        SELF.item = item
+    END FUNCTION
+    PUBLIC FUNCTION Value() AS INTEGER
+        IF NOT (SELF.item IS Node AS node) THEN RETURN 0
+        RETURN node.value
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET holder AS Holder = NEW Holder(NEW Node())
+    IF holder.item IS Node AS node AND node.value = 1 THEN
+        PRINT node.value
+    ELSE
+        PRINT "none"
+    END IF
+    PRINT holder.Value(), NEW Holder(NULL).Value()
+END FUNCTION

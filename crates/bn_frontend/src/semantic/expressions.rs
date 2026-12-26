@@ -473,9 +473,13 @@ impl Analyzer {
                 left,
                 right,
             } => {
+                if operator == "AND" || operator == "OR" {
+                    self.mark_usable(left, operator == "AND");
+                }
                 let left_type = self.expression(left, locals)?;
                 if operator == "IS" {
                     self.validate_is_test(&left_type, right, expression.span)?;
+                    self.declare_tested_name(&left_type, right, locals)?;
                     Ok(Type::Boolean)
                 } else if (operator == "AND" || operator == "OR") && left_type == Type::Boolean {
                     // The right operand sees a narrowed binding (0.7.md, "`IS` narrowing").

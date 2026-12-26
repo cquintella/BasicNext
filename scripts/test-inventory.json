@@ -1522,7 +1522,16 @@
     "bn_types::test/crates/bn_types/tests/is_names.rs::every_word_is_found_by_its_name_and_only_once",
     "bn_types::test/crates/bn_types/tests/is_names.rs::the_readers_spell_no_word_themselves",
     "bn_types::test/crates/bn_types/tests/is_names.rs::the_words_are_those_of_the_specification",
-    "bn_interp::lib/bn_interp::compare::tests::each_word_of_the_list_holds_for_its_value_only"
+    "bn_interp::lib/bn_interp::compare::tests::each_word_of_the_list_holds_for_its_value_only",
+    "bn_dap::test/crates/bn_dap/tests/evaluate.rs::the_name_of_a_tested_value_is_a_local_of_its_branch",
+    "bnr::test/session_commands::the_name_of_a_tested_value_ends_with_its_turn",
+    "fixture::tests/grammar/valid/is-binding-field.bn",
+    "fixture::tests/grammar/valid/is-binding-while.bn",
+    "fixture::tests/grammar/invalid/is-binding-assignment.bn",
+    "fixture::tests/grammar/invalid/is-binding-narrows-nothing.bn",
+    "fixture::tests/grammar/invalid/is-binding-null-test.bn",
+    "fixture::tests/grammar/invalid/is-binding-out-of-scope.bn",
+    "fixture::tests/grammar/invalid/is-binding-repeated-name.bn"
   ],
   "matrices": [
     {

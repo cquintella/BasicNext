@@ -365,22 +365,45 @@ impl Builder<'_> {
         otherwise: Option<&AstBlock>,
     ) -> Result<(), Diagnostic> {
         let join = self.block();
+        let depth = self.scopes.len();
+        // The names the conditions leave to the branches that follow.
+        self.scopes.push(Vec::new());
         for branch in branches {
             let body = self.block();
             let next = self.block();
             let condition = self.expression(&branch.condition)?;
+            let tested = self.take_tested();
             self.terminate(Terminator::Branch {
                 condition,
                 then_block: body,
                 else_block: next,
             });
             self.current = body;
+            self.scopes.push(Vec::new());
+            self.keep_usable(&branch.condition, true, &tested);
             self.scoped_statements(&branch.body.statements)?;
+            if !self.terminated() {
+                self.release_scopes(depth);
+            }
+            self.scopes.pop();
             self.jump_if_open(join);
             self.current = next;
+            self.keep_usable(&branch.condition, false, &tested);
         }
         if let Some(otherwise) = otherwise {
             self.scoped_statements(&otherwise.statements)?;
+        }
+        if crate::tested_names::only_untaken_path_continues(branches, otherwise.is_some()) {
+            // The rest of the enclosing block can use them.
+            let kept = self.scopes.pop().unwrap_or_default();
+            if let Some(enclosing) = self.scopes.last_mut() {
+                enclosing.extend(kept);
+            }
+        } else {
+            if !self.terminated() {
+                self.release_scopes(depth);
+            }
+            self.scopes.pop();
         }
         self.jump_if_open(join);
         self.current = join;
@@ -400,23 +423,33 @@ impl Builder<'_> {
         });
         self.current = condition_block;
         let value = self.expression(condition)?;
+        let tested = self.take_tested();
         self.terminate(Terminator::Branch {
             condition: value,
             then_block: body_block,
             else_block: exit,
         });
         self.current = body_block;
+        let depth = self.scopes.len();
         self.loops.push(LoopTargets {
             kind: "WHILE",
             exit,
             continue_at: condition_block,
-            scope_depth: self.scopes.len(),
+            scope_depth: depth,
             held_depth: self.held.len(),
         });
+        self.scopes.push(Vec::new());
+        self.keep_usable(condition, true, &tested);
         self.scoped_statements(&body.statements)?;
+        if !self.terminated() {
+            self.release_scopes(depth);
+        }
+        self.scopes.pop();
         self.loops.pop();
         self.jump_if_open(condition_block);
         self.current = exit;
+        // After the loop nothing uses the names of its condition.
+        self.release_tested(tested);
         Ok(())
     }
 

@@ -325,6 +325,8 @@ pub enum ExpressionKind {
     },
     TypeTest {
         type_ref: TypeReference,
+        /// `AS name` after the type.
+        name: Option<TestedName>,
     },
     Vector {
         values: Vec<Expression>,
@@ -440,6 +442,13 @@ impl Statement {
     }
 }
 
+/// The local `IS T AS name` declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TestedName {
+    pub name: String,
+    pub span: Span,
+}
+
 /// A chain of binary or unary operators is as deep as it is long: the
 /// derived drop would recurse once per term and overflow the stack on a long
 /// chain. This drop moves the operands of each operator node out onto a
@@ -489,7 +498,7 @@ fn take_operands(kind: &mut ExpressionKind, pending: &mut Vec<Expression>) {
             pending.push(take_operand(value));
             take_type_ref_expressions(type_ref, pending);
         }
-        ExpressionKind::TypeTest { type_ref } => take_type_ref_expressions(type_ref, pending),
+        ExpressionKind::TypeTest { type_ref, .. } => take_type_ref_expressions(type_ref, pending),
         ExpressionKind::Literal(_)
         | ExpressionKind::Name { .. }
         | ExpressionKind::Super

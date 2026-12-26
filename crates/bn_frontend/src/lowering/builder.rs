@@ -20,6 +20,8 @@ pub(crate) mod ownership;
 mod places;
 #[path = "builder/statements.rs"]
 mod statements;
+#[path = "builder/tested_names.rs"]
+mod tested_names;
 #[path = "builder/typed_call.rs"]
 mod typed_call;
 
@@ -75,6 +77,8 @@ impl<'a> Builder<'a> {
             in_destructor: false,
             derived_fields: None,
             scopes: Vec::new(),
+            tested: Vec::new(),
+            tested_symbols: HashSet::new(),
             session_owned_scope: false,
             owned: Vec::new(),
             held: Vec::new(),

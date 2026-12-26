@@ -150,6 +150,8 @@ pub struct SemanticModel {
     /// `STRUCT` fields a destructuring `LET` reads. The read has no member
     /// expression of its own, so the unused-field check consults this list.
     pub destructured_fields: Vec<MemberTarget>,
+    /// The locals that `IS T AS name` declares.
+    pub tested_names: HashSet<SymbolId>,
     /// The typed library member that serves a polymorphic call, by the
     /// span of its callee (`Math.ABS` of an `INT64` → `ABS_INT64`).
     pub typed_calls: HashMap<Span, TypedCall>,
@@ -415,6 +417,10 @@ struct Analyzer {
     recursive_struct: Option<Span>,
     /// `STRUCT` fields a destructuring `LET` reads.
     destructured_fields: Vec<MemberTarget>,
+    /// The names of `IS T AS name` that some code can use, by their span.
+    usable_names: HashSet<Span>,
+    /// The local of each `IS T AS name`, by the span of the name.
+    tested_names: HashMap<Span, Symbol>,
 }
 
 #[derive(Clone, Debug)]

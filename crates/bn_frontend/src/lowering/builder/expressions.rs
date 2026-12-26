@@ -320,6 +320,9 @@ impl Builder<'_> {
                         expression.span,
                     )
                 })?;
+                if let Some(tested) = crate::tested_names::tested_name(right) {
+                    return self.named_test(destination, tested, left, right, expression.span);
+                }
                 let left = self.expression(left)?;
                 let right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
@@ -768,7 +771,7 @@ impl Builder<'_> {
 
     pub(super) fn type_test(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
         let value = match &expression.kind {
-            ExpressionKind::TypeTest { type_ref } => {
+            ExpressionKind::TypeTest { type_ref, .. } => {
                 let written = type_ref
                     .alternatives
                     .first()

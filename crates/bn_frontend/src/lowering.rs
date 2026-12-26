@@ -267,6 +267,9 @@ enum AssignPlace {
     },
 }
 
+/// A local that owns a reference.
+type Owner = (SymbolId, Type, Span);
+
 struct Builder<'a> {
     model: &'a SemanticModel,
     methods: &'a MethodIndex,
@@ -281,7 +284,12 @@ struct Builder<'a> {
     derived_fields: Option<String>,
     // Ownership (proposal `arc-shared-core-0.6.5`), decided here only.
     /// The ARC locals of each open block, in declaration order.
-    scopes: Vec<Vec<(SymbolId, Type, Span)>>,
+    scopes: Vec<Vec<Owner>>,
+    /// The names `IS T AS name` stored since the last condition or statement
+    /// ended; the innermost scope owns them until then.
+    tested: Vec<Owner>,
+    /// Every such name: the only owners an interactive session does not keep.
+    tested_symbols: HashSet<SymbolId>,
     /// The function is an interactive session's entry: its outer scope belongs
     /// to the session, which keeps those locals for later turns, so the turn
     /// never releases it (ide-tooling.md, "Interactive sessions").

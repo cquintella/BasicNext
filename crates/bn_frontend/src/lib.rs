@@ -32,6 +32,7 @@ pub use session::{
     ClassifiedToken, ClassifiedTokenKind, PreparedSubmission, SessionAccumulator,
     SubmissionCompleteness, SubmissionKind, classify_submission,
 };
+mod tested_names;
 pub mod token;
 pub(crate) mod use_version;
 pub mod watch;

@@ -349,3 +349,28 @@ fn every_word_is_tests_is_known_in_a_paused_frame() {
         assert_answers(&mut client, &[(&format!("node IS {word}"), expected)]);
     }
 }
+
+/// The name of a tested value is a local of the branch that can use it.
+#[test]
+fn the_name_of_a_tested_value_is_a_local_of_its_branch() {
+    let directory = TestDirectory::new("dap-evaluate");
+    let program = directory.write(
+        "tested.bn",
+        "FUNCTION Read() AS INTEGER OR NULL\n    RETURN 41\nEND FUNCTION\n\n\
+         FUNCTION Start() AS VOID\n    IF Read() IS INTEGER AS found THEN\n        \
+         PRINT found\n    END IF\n    PRINT \"after\"\nEND FUNCTION\n",
+    );
+    let mut client = Client::start();
+    client.launch(&program, false, &[(&program, &[7, 9])]);
+    let _ = client.stopped();
+    assert_answers(&mut client, &[("found + 1", "42 AS INT32")]);
+    let message = client.refused(
+        "evaluate",
+        &json!({"expression": "found IS INTEGER AS other"}),
+    );
+    assert!(message.contains("debugger expression"), "{message}");
+    client.request("continue", &json!({"threadId": 1}));
+    let _ = client.stopped();
+    let message = answer(&mut client, "found");
+    assert!(message.starts_with("NAME_NOT_FOUND"), "{message}");
+}

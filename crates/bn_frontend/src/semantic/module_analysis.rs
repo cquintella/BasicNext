@@ -114,6 +114,8 @@ pub(crate) fn analyze_with_modules_mode(
         layout_active: Vec::new(),
         recursive_struct: None,
         destructured_fields: Vec::new(),
+        usable_names: HashSet::new(),
+        tested_names: HashMap::new(),
     };
     analyzer.declare_imported_interfaces();
     analyzer.declare_globals(program)?;
@@ -153,6 +155,11 @@ pub(crate) fn analyze_with_modules_mode(
         },
         host_aliases: analyzer.host_aliases,
         destructured_fields: analyzer.destructured_fields,
+        tested_names: analyzer
+            .tested_names
+            .into_values()
+            .map(|symbol| symbol.id)
+            .collect(),
         typed_calls: analyzer.typed_calls,
     };
     let mut warnings = analyzer.warnings;
@@ -296,6 +303,17 @@ fn unused_binding_warnings(program: &Program, model: &SemanticModel) -> Vec<Diag
             }
         }
     }
+    candidates.extend(
+        model
+            .symbols
+            .iter()
+            .filter(|symbol| model.tested_names.contains(&symbol.id))
+            .map(|symbol| BindingCandidate {
+                name: symbol.name.clone(),
+                span: symbol.span,
+                member_owner: None,
+            }),
+    );
     candidates
         .into_iter()
         .filter_map(|candidate| {

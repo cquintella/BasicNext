@@ -1,0 +1,16 @@
+CLASS StringNode
+    PUBLIC text AS STRING = ""
+    PUBLIC following AS StringNode OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR(text AS STRING, following AS StringNode OR NULL)
+        SELF.text = text
+        SELF.following = following
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET cursor AS StringNode = NEW StringNode("a", NEW StringNode("b", NULL))
+    WHILE cursor.following IS StringNode AS next
+        cursor = next
+    END WHILE
+    PRINT cursor.text
+END FUNCTION

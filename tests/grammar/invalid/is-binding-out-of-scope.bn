@@ -1,0 +1,13 @@
+CLASS Holder
+    PUBLIC item AS INTEGER OR NULL = 1
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET holder AS Holder = NEW Holder()
+    IF holder.item IS INTEGER AS item THEN
+        PRINT item
+    END IF
+    PRINT item
+END FUNCTION

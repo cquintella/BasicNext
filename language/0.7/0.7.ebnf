@@ -232,8 +232,11 @@ or-expression        = xor-expression { "OR" xor-expression } ;
 xor-expression       = and-expression { "XOR" and-expression } ;
 and-expression       = is-expression { "AND" is-expression } ;
 is-expression        = equality-expression [ "IS" is-test ] ;
-is-test              = data-type | "NULL" | "NA" | "EOF" | "NAN" | "INF"
+is-test              = data-type [ "AS" identifier ] | "NULL" | "NA" | "EOF" | "NAN" | "INF"
                        | "-" "INF" ;
+                       (* 0.7.7: "AS" identifier names the tested value where
+                          the test narrows; see 0.7.md, "Naming the tested
+                          value". A type after "AS" is a cast-suffix. *)
 equality-expression  = comparison-expression { ( "=" | "<>" ) comparison-expression } ;
 comparison-expression = shift-expression { ( "<" | "<=" | ">" | ">=" ) shift-expression } ;
 shift-expression     = additive-expression { ( "SHL" | "SHR" ) additive-expression } ;

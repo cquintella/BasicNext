@@ -150,7 +150,8 @@ fn constant(literal: &Literal) -> Result<Watch, String> {
 /// alias of an `IMPORT`, which a debugger does not resolve.
 fn tested(test: &Expression) -> Result<String, String> {
     match &test.kind {
-        ExpressionKind::TypeTest { type_ref } => match type_ref.alternatives.as_slice() {
+        ExpressionKind::TypeTest { name: Some(_), .. } => Err(text("debug.not_read_only")),
+        ExpressionKind::TypeTest { type_ref, .. } => match type_ref.alternatives.as_slice() {
             [atom] if atom.parts.is_empty() && atom.dimensions.is_empty() => Ok(atom.name.clone()),
             _ => Err(text("debug.unknown_type_test")),
         },

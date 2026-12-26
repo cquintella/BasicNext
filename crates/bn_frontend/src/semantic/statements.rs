@@ -3,6 +3,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
+use crate::tested_names::only_untaken_path_continues;
 
 impl Analyzer {
     #[allow(clippy::too_many_lines)] // Statement alternatives mirror the grammar.
@@ -202,8 +203,16 @@ impl Analyzer {
                         written.extend(written_bindings(&branch.body.statements));
                     }
                     let mut remaining_locals = locals.clone();
-                    let mut taken_exits = true;
-                    for branch in branches {
+                    let only_untaken_path_continues =
+                        only_untaken_path_continues(branches, otherwise.is_some());
+                    for (index, branch) in branches.iter().enumerate() {
+                        self.mark_usable(&branch.condition, true);
+                        if index + 1 < branches.len()
+                            || otherwise.is_some()
+                            || only_untaken_path_continues
+                        {
+                            self.mark_usable(&branch.condition, false);
+                        }
                         self.require_boolean(&branch.condition, &remaining_locals)?;
                         let mut branch_locals =
                             self.narrowed_locals(&branch.condition, &remaining_locals, true)?;
@@ -215,13 +224,9 @@ impl Analyzer {
                             declaration_name,
                             return_type,
                         )?;
-                        taken_exits &= guarantees_return(&branch.body.statements);
                         remaining_locals =
                             self.narrowed_locals(&branch.condition, &remaining_locals, false)?;
                     }
-                    // Every branch left and there is no ELSE: only the path
-                    // that took no branch continues, and it wrote nothing.
-                    let only_untaken_path_continues = otherwise.is_none() && taken_exits;
                     if let Some(Block { statements, .. }) = otherwise {
                         self.block(
                             statements,
@@ -232,6 +237,7 @@ impl Analyzer {
                             return_type,
                         )?;
                     }
+                    // The path that took no branch wrote nothing.
                     if only_untaken_path_continues {
                         *locals = remaining_locals;
                     } else {
@@ -244,6 +250,7 @@ impl Analyzer {
                     let written = written_bindings(&body.statements);
                     let mut entry_locals = locals.clone();
                     Self::end_narrowings(&written, &mut entry_locals);
+                    self.mark_usable(condition, true);
                     self.require_boolean(condition, &entry_locals)?;
                     let mut body_locals = self.narrowed_locals(condition, &entry_locals, true)?;
                     Self::end_narrowings(&written, locals);
