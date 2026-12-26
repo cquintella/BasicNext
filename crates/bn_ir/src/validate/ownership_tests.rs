@@ -29,6 +29,7 @@ fn function(kind: FunctionKind, owner: Option<&str>, blocks: Vec<BasicBlock>) ->
         entry: BlockId(0),
         blocks,
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span: span(),
     }
 }

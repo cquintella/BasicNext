@@ -165,6 +165,9 @@ impl Builder<'_> {
                 self.expression(expression)?;
             }
             Statement::Return { value, span } => {
+                if value.is_none() {
+                    self.mark_jump(*span);
+                }
                 let mut value = value
                     .as_ref()
                     .map(|value| self.expression(value))
@@ -205,6 +208,7 @@ impl Builder<'_> {
             } => self.repeat_statement(body, condition)?,
             Statement::For { header, body, span } => self.for_statement(header, body, *span)?,
             Statement::Control { kind, target, span } => {
+                self.mark_jump(*span);
                 let targets = self
                     .loops
                     .iter()
@@ -729,6 +733,9 @@ impl Builder<'_> {
                 span,
             },
         );
+        if let Some(jump) = self.jumps.get_mut(&block) {
+            jump.before += 1;
+        }
     }
 
     /// Binds one scalar element, runs the body, and reports whether any path

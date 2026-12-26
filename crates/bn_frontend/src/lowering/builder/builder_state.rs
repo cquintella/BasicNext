@@ -45,6 +45,15 @@ impl Builder<'_> {
         }
     }
 
+    /// Keeps where a statement that has no instruction of its own begins.
+    pub(crate) fn mark_jump(&mut self, span: Span) {
+        if !self.terminated() {
+            let before = self.blocks[self.current.0 as usize].instructions.len();
+            self.jumps
+                .insert(self.current, bn_ir::Jump { before, span });
+        }
+    }
+
     pub(crate) fn terminated(&self) -> bool {
         self.blocks[self.current.0 as usize].terminator.is_some()
     }

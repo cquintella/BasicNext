@@ -64,6 +64,7 @@ fn validate(blocks: Vec<BasicBlock>) -> Result<(), bn_diag::Diagnostic> {
         entry: BlockId(0),
         blocks,
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span: span(),
     };
     super::super::validate(&Module {

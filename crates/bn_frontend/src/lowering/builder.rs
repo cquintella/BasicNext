@@ -91,6 +91,7 @@ impl<'a> Builder<'a> {
             parameters: HashSet::new(),
             function_names: HashMap::new(),
             symbol_names: HashMap::new(),
+            jumps: HashMap::new(),
             next_hidden_local: u32::MAX - 1,
         }
     }

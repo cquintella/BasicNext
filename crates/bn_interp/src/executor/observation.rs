@@ -75,7 +75,8 @@ fn instruction_kind_name(instruction: &Instruction) -> &'static str {
 struct PausedFrame<'a, 'module, 'debug> {
     executor: &'a Executor<'module, 'debug>,
     function: &'a Function,
-    instruction: &'a Instruction,
+    /// `None` at a jump, which has no instruction.
+    instruction: Option<&'a Instruction>,
     symbols: &'a SymbolSlots,
     values: &'a ValueSlots,
     span: Span,
@@ -94,12 +95,14 @@ impl crate::DebugPause for PausedFrame<'_, '_, '_> {
 
     fn may_wait(&self) -> bool {
         match self.instruction {
-            Instruction::DispatchAwait { .. }
-            | Instruction::DispatchSubmit { .. }
-            | Instruction::Input { .. } => true,
-            Instruction::Call {
+            Some(
+                Instruction::DispatchAwait { .. }
+                | Instruction::DispatchSubmit { .. }
+                | Instruction::Input { .. },
+            ) => true,
+            Some(Instruction::Call {
                 callee, arguments, ..
-            } => {
+            }) => {
                 let receiver = arguments.first();
                 let receiver = receiver.and_then(|id| value(self.values, *id, self.span).ok());
                 matches!(value(self.values, *callee, self.span), Ok(Value::Function(name))
@@ -181,11 +184,40 @@ impl Executor<'_, '_> {
         if is_cleanup(instruction, values) {
             return Ok(());
         }
+        self.ask_control(
+            function,
+            Some(instruction),
+            instruction.span(),
+            symbols,
+            values,
+        )
+    }
+
+    /// Reports a jump, a statement without an instruction, to the controller.
+    #[cold]
+    pub(super) fn observe_jump(
+        &mut self,
+        function: &Function,
+        span: Span,
+        symbols: &SymbolSlots,
+        values: &ValueSlots,
+    ) -> Result<(), Diagnostic> {
+        self.ask_control(function, None, span, symbols, values)
+    }
+
+    /// Asks the debug controller, when there is one, whether the run goes on.
+    fn ask_control(
+        &mut self,
+        function: &Function,
+        instruction: Option<&Instruction>,
+        span: Span,
+        symbols: &SymbolSlots,
+        values: &ValueSlots,
+    ) -> Result<(), Diagnostic> {
         // The controller leaves its place while it reads the executor.
         let Some(control) = self.debug_control.take() else {
             return Ok(());
         };
-        let span = instruction.span();
         let pause = PausedFrame {
             executor: self,
             function,

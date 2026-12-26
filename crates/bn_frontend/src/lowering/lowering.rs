@@ -402,6 +402,7 @@ pub(crate) fn lower_static_init(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::new(),
+        jumps: HashMap::new(),
         span,
     }))
 }
@@ -450,6 +451,7 @@ pub(crate) fn lower_instance_fields(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::from([(SYNTHETIC_SELF, "SELF".into())]),
+        jumps: HashMap::new(),
         span,
     })
 }
@@ -550,6 +552,7 @@ pub(crate) fn lower_field_release(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::from([(SYNTHETIC_SELF, "SELF".into())]),
+        jumps: HashMap::new(),
         span,
     })
 }
@@ -580,6 +583,7 @@ pub(crate) fn lower_inherited_constructor(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::from([(SYNTHETIC_SELF, "SELF".into())]),
+        jumps: HashMap::new(),
         span,
     })
 }
@@ -622,6 +626,7 @@ pub(crate) fn lower_inherited_destructor(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::from([(SYNTHETIC_SELF, "SELF".into())]),
+        jumps: HashMap::new(),
         span,
     })
 }
@@ -668,6 +673,7 @@ pub(crate) fn lower_struct_default(
         entry: BlockId(0),
         blocks: builder.finish()?,
         symbol_names: HashMap::new(),
+        jumps: HashMap::new(),
         span,
     })
 }

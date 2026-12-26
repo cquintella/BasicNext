@@ -204,6 +204,7 @@ fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &m
                 otherwise,
             } => {
                 for branch in branches {
+                    insert_line(lines, branch.condition.span);
                     collect_statement_lines(&branch.body.statements, lines);
                 }
                 if let Some(block) = otherwise {
@@ -211,17 +212,23 @@ fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &m
                 }
                 *span
             }
+            // A loop that tests at its end does nothing at its first line.
+            bn_frontend::ast::Statement::Repeat {
+                body, condition, ..
+            } => {
+                collect_statement_lines(&body.statements, lines);
+                condition.span
+            }
             bn_frontend::ast::Statement::While { span, body, .. }
-            | bn_frontend::ast::Statement::Repeat { span, body, .. }
             | bn_frontend::ast::Statement::For { span, body, .. } => {
                 collect_statement_lines(&body.statements, lines);
                 *span
             }
-            bn_frontend::ast::Statement::MemberFunction { span, body, .. } => {
+            bn_frontend::ast::Statement::MemberFunction { body, .. } => {
                 if let Some(block) = body {
                     collect_statement_lines(&block.statements, lines);
                 }
-                *span
+                continue;
             }
             bn_frontend::ast::Statement::Binding { span, .. }
             | bn_frontend::ast::Statement::Destructuring { span, .. }
@@ -236,8 +243,12 @@ fn collect_statement_lines(statements: &[bn_frontend::ast::Statement], lines: &m
             | bn_frontend::ast::Statement::Control { span, .. }
             | bn_frontend::ast::Statement::Call { span, .. } => *span,
         };
-        if let Ok(line) = u64::try_from(span.start().line) {
-            lines.insert(line);
-        }
+        insert_line(lines, span);
+    }
+}
+
+fn insert_line(lines: &mut BTreeSet<u64>, span: bn_source::Span) {
+    if let Ok(line) = u64::try_from(span.start().line) {
+        lines.insert(line);
     }
 }

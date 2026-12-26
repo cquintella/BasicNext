@@ -43,6 +43,7 @@ fn start_module(blocks: Vec<BasicBlock>) -> Module {
             blocks,
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
+            jumps: std::collections::HashMap::default(),
             span: span(),
         }],
         ..Module::default()

@@ -38,6 +38,7 @@ fn malformed_module() -> Module {
             }],
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
+            jumps: std::collections::HashMap::default(),
             span: span(),
         }],
         ..Module::default()
@@ -596,6 +597,7 @@ fn function_with_blocks(blocks: Vec<BasicBlock>) -> Module {
             blocks,
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
+            jumps: std::collections::HashMap::default(),
             span: span(),
         }],
         ..Module::default()

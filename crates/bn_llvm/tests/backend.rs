@@ -47,6 +47,7 @@ fn llvm_crate_emits_a_validated_start_function() {
             }],
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
+            jumps: std::collections::HashMap::default(),
             span,
         }],
         ..Module::default()

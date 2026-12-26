@@ -126,7 +126,7 @@ impl fmt::Display for BinaryOp {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct BlockId(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -355,6 +355,18 @@ pub struct Function {
     pub entry: BlockId,
     pub blocks: Vec<BasicBlock>,
     pub symbol_names: HashMap<SymbolId, String>,
+    /// Where the statements that lower to no instruction are, by block: only
+    /// the debugger reads it.
+    pub jumps: HashMap<BlockId, Jump>,
+    pub span: Span,
+}
+
+/// A `RETURN` without a value, an `EXIT` or a `CONTINUE`: the one statement of
+/// its block that begins before instruction `before` (the first release it
+/// leads to, or the end of the block).
+#[derive(Clone, Copy, Debug)]
+pub struct Jump {
+    pub before: usize,
     pub span: Span,
 }
 

@@ -68,8 +68,12 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
         loop {
             self.host.run_failures.check_program()?;
             let current = find_block(function, block)?;
+            let jump = observed.then(|| function.jumps.get(&block)).flatten();
             for (index, instruction) in current.instructions.iter().enumerate() {
                 if observed {
+                    if let Some(jump) = jump.filter(|jump| jump.before == index) {
+                        self.observe_jump(function, jump.span, &symbols, &values)?;
+                    }
                     self.observe(function, instruction, &symbols, &values)?;
                 }
                 if let Instruction::Phi {
@@ -104,6 +108,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                     self.ownership_frames.pop();
                     return Ok(Flow::Stop(code));
                 }
+            }
+            if let Some(jump) = jump.filter(|jump| jump.before == current.instructions.len()) {
+                self.observe_jump(function, jump.span, &symbols, &values)?;
             }
             match &current.terminator {
                 Terminator::Jump { target } => {

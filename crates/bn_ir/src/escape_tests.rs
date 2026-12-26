@@ -54,6 +54,7 @@ fn function(name: &str, instructions: Vec<Instruction>, returned: Option<u32>) -
             },
         }],
         symbol_names: std::collections::HashMap::new(),
+        jumps: std::collections::HashMap::new(),
         span: span(),
     }
 }

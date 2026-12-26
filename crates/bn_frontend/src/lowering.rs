@@ -323,6 +323,8 @@ struct Builder<'a> {
     function_names: HashMap<ValueId, String>,
     /// Source names of local bindings and parameters by `SymbolId`.
     symbol_names: HashMap<SymbolId, String>,
+    /// The statements that lower to no instruction, for the debugger.
+    jumps: HashMap<BlockId, bn_ir::Jump>,
     /// The next hidden local (`builder/places.rs`), counted down from below
     /// the synthetic `SELF`.
     next_hidden_local: u32,
