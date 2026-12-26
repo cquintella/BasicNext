@@ -258,28 +258,50 @@ END FUNCTION
 
 #[test]
 fn core_async_await_timeout_returns_typed_error_then_completes_on_both_backends() {
-    let source = r#"IMPORT HOST.Clock AS Clock
+    // The task ends only after the timeout came: a late thread changes nothing.
+    let directory = support::TestDir::new("await-timeout").expect("create the signal folder");
+    let folder = directory.path().display().to_string().replace('\\', "/");
+    let source = r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION SlowSum() AS INTEGER OR Error
-    LET start_ns AS INT64 = Clock.Timer()
-    LET target_ns AS INT64 = start_ns + 250000000
-    LET spins AS INTEGER = 0
-    WHILE Clock.Timer() < target_ns
-        spins = spins + 1
+ASYNC FUNCTION AfterSignal(path AS STRING) AS INTEGER OR Error
+    LET seen AS BOOLEAN = FALSE
+    WHILE NOT seen
+        LET exists AS BOOLEAN OR Error = FS.Exists(path)
+        IF exists IS Error THEN
+            RETURN exists
+        END IF
+        seen = exists
     END WHILE
     RETURN 123
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET t AS Task OR Error = ASYNC SlowSum()
+    // The other backend left its signal in the same folder.
+    LET path AS STRING = "FOLDER/signal"
+    LET taken AS BOOLEAN OR Error = FS.Exists(path)
+    IF taken IS Error THEN
+        RETURN taken
+    END IF
+    IF taken THEN
+        path = path + "-2"
+    END IF
+    LET t AS Task OR Error = ASYNC AfterSignal(path)
     IF t IS Error THEN
         RETURN t
     END IF
     LET first AS INTEGER OR Error = AWAIT t(15)
     IF first IS Error THEN
-        PRINT "TIMED_OUT"
+        PRINT "TIMED_OUT", first.Domain, first.Code
     ELSE
         PRINT "TOO_FAST"
+    END IF
+    LET signal AS FS.File OR Error = FS.Open(path, FS.WRITE)
+    IF signal IS Error THEN
+        RETURN signal
+    END IF
+    LET closed AS VOID OR Error = signal.Close()
+    IF closed IS Error THEN
+        RETURN closed
     END IF
     LET second AS INTEGER OR Error = AWAIT t(5000)
     IF second IS INTEGER THEN
@@ -288,8 +310,9 @@ FUNCTION Start() AS VOID OR Error
         PRINT "SECOND_ERR"
     END IF
 END FUNCTION
-"#;
-    assert_dual_parity!(source, "TIMED_OUT\n123\n");
+"#
+    .replace("FOLDER", &folder);
+    assert_dual_parity!(&source, "TIMED_OUT CORE.Task 2\n123\n");
 }
 
 #[test]
