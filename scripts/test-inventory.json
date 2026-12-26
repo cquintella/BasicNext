@@ -1516,7 +1516,13 @@
     "bn_core_text::lib/bn_core_text::civil::tests::the_hour_and_the_weekday_of_every_timestamp_are_defined",
     "bn::test/frontend::open_parameter::a_vector_of_another_element_type_is_refused_wherever_it_is_passed",
     "bn::test/frontend::open_parameter::a_vector_of_the_element_type_is_accepted_in_every_form",
-    "bn::test/programs::library_dispatch::library_dispatch_a_program_function_named_as_a_native_member_is_the_one_called"
+    "bn::test/programs::library_dispatch::library_dispatch_a_program_function_named_as_a_native_member_is_the_one_called",
+    "bn_dap::test/crates/bn_dap/tests/evaluate.rs::a_type_test_reads_the_name_in_the_module_of_the_paused_function",
+    "bn_dap::test/crates/bn_dap/tests/evaluate.rs::every_word_is_tests_is_known_in_a_paused_frame",
+    "bn_types::test/crates/bn_types/tests/is_names.rs::every_word_is_found_by_its_name_and_only_once",
+    "bn_types::test/crates/bn_types/tests/is_names.rs::the_readers_spell_no_word_themselves",
+    "bn_types::test/crates/bn_types/tests/is_names.rs::the_words_are_those_of_the_specification",
+    "bn_interp::lib/bn_interp::compare::tests::each_word_of_the_list_holds_for_its_value_only"
   ],
   "matrices": [
     {

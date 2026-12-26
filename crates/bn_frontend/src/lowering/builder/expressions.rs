@@ -811,9 +811,17 @@ impl Builder<'_> {
             ExpressionKind::Name { name } | ExpressionKind::Literal(Literal::TypeName(name)) => {
                 name.clone()
             }
-            ExpressionKind::Literal(Literal::Null) => "NULL".into(),
-            ExpressionKind::Literal(Literal::NotAvailable) => "NA".into(),
-            ExpressionKind::Literal(Literal::EndOfFile) => "EOF".into(),
+            ExpressionKind::Literal(Literal::Null) => {
+                bn_types::test_word::TestWord::Null.spelling().into()
+            }
+            ExpressionKind::Literal(Literal::NotAvailable) => {
+                bn_types::test_word::TestWord::NotAvailable
+                    .spelling()
+                    .into()
+            }
+            ExpressionKind::Literal(Literal::EndOfFile) => {
+                bn_types::test_word::TestWord::EndOfFile.spelling().into()
+            }
             ExpressionKind::Literal(Literal::Special(value)) => value.clone(),
             ExpressionKind::Unary { operator, operand } if operator == "Minus" => {
                 let ExpressionKind::Literal(Literal::Special(value)) = &operand.kind else {

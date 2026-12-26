@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use bn_ir::ModuleId;
-use bn_types::{Type, class_model::ClassModel};
+use bn_types::{Type, class_model::ClassModel, test_word::TestWord};
 
 use super::Value;
 
@@ -116,17 +116,25 @@ pub(super) fn is_value_in_module(
         };
         return actual == ty;
     }
+    if let Some(word) = TestWord::of(test) {
+        return match word {
+            TestWord::Null => matches!(value, Value::Null),
+            TestWord::NotAvailable => matches!(value, Value::NotAvailable),
+            TestWord::EndOfFile => matches!(value, Value::EndOfFile),
+            TestWord::NotANumber => matches!(value, Value::Float(value, _) if value.is_nan()),
+            TestWord::Infinity => {
+                matches!(value, Value::Float(value, _) if *value == f64::INFINITY)
+            }
+            TestWord::NegativeInfinity => {
+                matches!(value, Value::Float(value, _) if *value == f64::NEG_INFINITY)
+            }
+            TestWord::Error => matches!(value, Value::Error { .. }),
+            TestWord::Date => matches!(value, Value::Date(_)),
+            TestWord::Time => matches!(value, Value::Time(_)),
+            TestWord::TimeZone => matches!(value, Value::TimeZone(_)),
+        };
+    }
     match test {
-        "NAN" => matches!(value, Value::Float(value, _) if value.is_nan()),
-        "INF" => matches!(value, Value::Float(value, _) if *value == f64::INFINITY),
-        "-INF" => matches!(value, Value::Float(value, _) if *value == f64::NEG_INFINITY),
-        "NULL" => matches!(value, Value::Null),
-        "NA" => matches!(value, Value::NotAvailable),
-        "EOF" => matches!(value, Value::EndOfFile),
-        "Error" => matches!(value, Value::Error { .. }),
-        "DATE" => matches!(value, Value::Date(_)),
-        "TIME" => matches!(value, Value::Time(_)),
-        "TIMEZONE" => matches!(value, Value::TimeZone(_)),
         test if test.starts_with(bn_catalog::text("frontend", "msg.pointer_to_prefix")) => {
             match value {
                 Value::Pointer { element, .. } => {

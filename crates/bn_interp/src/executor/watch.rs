@@ -255,19 +255,7 @@ impl Executor<'_, '_> {
     /// which is an error, never `FALSE`.
     fn watched_test(&self, test: &str, scope: &WatchScope<'_>) -> Option<String> {
         if bn_types::scalar_test_type(test).is_some()
-            || matches!(
-                test,
-                "NULL"
-                    | "NA"
-                    | "EOF"
-                    | "NAN"
-                    | "INF"
-                    | "-INF"
-                    | "Error"
-                    | "DATE"
-                    | "TIME"
-                    | "TIMEZONE"
-            )
+            || bn_types::test_word::TestWord::of(test).is_some()
         {
             return Some(test.to_owned());
         }

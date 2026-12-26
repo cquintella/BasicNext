@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use bn_ir::ModuleId;
-use bn_types::{FloatType, IntegerType, Type, class_model::ClassModel};
+use bn_types::{FloatType, IntegerType, Type, class_model::ClassModel, test_word::TestWord};
 use bn_value::{RecordValue, Value, shared_string};
 
 use super::{equals, is_value, is_value_in_module, value_matches_type};
@@ -321,4 +321,31 @@ fn only_the_listed_file_methods_belong_to_a_host_file() {
         );
     }
     assert!(!super::is_host_file_method("Thing.Close"));
+}
+
+/// Every word `IS` tests holds for its own value and for none of the others.
+#[test]
+fn each_word_of_the_list_holds_for_its_value_only() {
+    let value_of = |word| match word {
+        TestWord::Null => Value::Null,
+        TestWord::NotAvailable => Value::NotAvailable,
+        TestWord::EndOfFile => Value::EndOfFile,
+        TestWord::NotANumber => float(f64::NAN),
+        TestWord::Infinity => float(f64::INFINITY),
+        TestWord::NegativeInfinity => float(f64::NEG_INFINITY),
+        TestWord::Error => Value::error(1, shared_string("failed")),
+        TestWord::Date => Value::Date(0),
+        TestWord::Time => Value::Time(0),
+        TestWord::TimeZone => Value::TimeZone("UTC".into()),
+    };
+    for word in TestWord::ALL {
+        for other in TestWord::ALL {
+            assert_eq!(
+                is(&value_of(word), other.spelling()),
+                word == other,
+                "{word:?} IS {}",
+                other.spelling()
+            );
+        }
+    }
 }

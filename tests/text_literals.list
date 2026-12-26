@@ -500,7 +500,6 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	prose	type tests are lowe
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	loop target is missing
-crates/bn_frontend/src/lowering/field_layouts.rs	prose	ambiguous imported record field access {owner}.{name}
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	field ID does not fit
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	missing record layout declaration
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	nested field is not a record type

@@ -19,6 +19,7 @@ pub mod literals;
 pub mod numeric_abi;
 pub mod pointers;
 pub mod random;
+pub mod test_word;
 pub mod text;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

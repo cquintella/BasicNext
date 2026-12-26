@@ -10,6 +10,7 @@
 pub use bn_ir::watch::Watch;
 use bn_ir::{BinaryOp, Constant, UnaryOp};
 use bn_limits::debug::{EXPRESSION_BYTES, EXPRESSION_DEPTH};
+use bn_types::test_word::TestWord;
 
 use crate::ast::{Expression, ExpressionKind, Literal};
 use crate::diagnostic::Diagnostic;
@@ -156,9 +157,13 @@ fn tested(test: &Expression) -> Result<String, String> {
         ExpressionKind::Name { name } | ExpressionKind::Literal(Literal::TypeName(name)) => {
             Ok(name.clone())
         }
-        ExpressionKind::Literal(Literal::Null) => Ok("NULL".to_owned()),
-        ExpressionKind::Literal(Literal::NotAvailable) => Ok("NA".to_owned()),
-        ExpressionKind::Literal(Literal::EndOfFile) => Ok("EOF".to_owned()),
+        ExpressionKind::Literal(Literal::Null) => Ok(TestWord::Null.spelling().to_owned()),
+        ExpressionKind::Literal(Literal::NotAvailable) => {
+            Ok(TestWord::NotAvailable.spelling().to_owned())
+        }
+        ExpressionKind::Literal(Literal::EndOfFile) => {
+            Ok(TestWord::EndOfFile.spelling().to_owned())
+        }
         ExpressionKind::Literal(Literal::Special(value)) => Ok(value.clone()),
         ExpressionKind::Unary { operator, operand } if operator == "Minus" => match &operand.kind {
             ExpressionKind::Literal(Literal::Special(value)) => Ok(format!("-{value}")),

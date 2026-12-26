@@ -338,3 +338,14 @@ fn a_type_test_reads_the_name_in_the_module_of_the_paused_function() {
     let _ = client.stopped();
     assert_answers(&mut client, &[("node IS Node", "TRUE AS BOOLEAN")]);
 }
+
+/// The debugger answers `IS` for each word of the list.
+#[test]
+fn every_word_is_tests_is_known_in_a_paused_frame() {
+    let (mut client, _directory) = paused_at(PRINT_LINE);
+    for word in bn_frontend::types::test_word::TestWord::ALL {
+        let word = word.spelling();
+        let expected = "FALSE AS BOOLEAN";
+        assert_answers(&mut client, &[(&format!("node IS {word}"), expected)]);
+    }
+}
