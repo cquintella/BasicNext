@@ -83,6 +83,11 @@ wait, without the live objects, and `evaluate` is refused with the reason. A
 thread that comes to neither within one second shows its stack alone. The numbers
 of frames and variables hold until the program goes on.
 
+A `pause` stops the program before the next statement of the first thread that
+comes to one. When every thread is inside such a call, it stops the program at
+once, in the thread with the lowest number, and each one is shown at its call
+(BDFL decision, 2026-12-25). A `pause` of a stopped program does nothing.
+
 A step belongs to the thread `threadId` names, the stopped one or another. It
 begins at the statement that thread is shown at, and the other threads run until
 it ends, when all stop. A breakpoint, a pause or a runtime error that stops the

@@ -690,10 +690,15 @@ fn step(
     Ok(())
 }
 
+/// Asks the program to stop before the next statement of any thread, or at once
+/// when every thread waits. One that is stopped already stays as it is.
 fn request_pause(session: &SharedSession) {
     let (lock, condvar) = &**session;
-    if let Ok(mut state) = lock.lock() {
+    if let Ok(mut state) = lock.lock()
+        && !state.paused
+    {
         state.pause_requested = true;
+        state.pause_waiting();
         condvar.notify_all();
     }
 }

@@ -7,6 +7,8 @@
 
 use super::dap_client::{Client, TestDirectory, line_of};
 use serde_json::{Value, json};
+use std::io::Write;
+use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
 /// How long a test waits for something the program does on its own.
@@ -94,4 +96,30 @@ pub(crate) fn leave(client: &mut Client) {
     client.assert_ends_within(|client| {
         client.request("disconnect", &json!({}));
     });
+}
+
+/// Launches `source` for a client with a terminal, and is that terminal: it
+/// sends and reads nothing until the test does.
+pub(crate) fn console(client: &mut Client, directory: &TestDirectory, source: &str) -> TcpStream {
+    let program = directory.write("ask.bn", source);
+    client.request(
+        "initialize",
+        &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+    );
+    client.request("launch", &json!({"program": program}));
+    let asked = loop {
+        let message = client.events.pop_front();
+        let message = message.unwrap_or_else(|| client.next_message());
+        if message["command"] == "runInTerminal" {
+            break message;
+        }
+    };
+    let channel = asked["arguments"]["args"][2].as_str().expect("a channel");
+    let text = std::fs::read_to_string(channel).expect("the channel file");
+    let (port, secret) = text.split_once('\n').expect("two lines");
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).expect("connect");
+    stream.write_all(secret.as_bytes()).expect("the secret");
+    client.respond(&asked, true, &json!({}));
+    client.request("configurationDone", &json!({}));
+    stream
 }

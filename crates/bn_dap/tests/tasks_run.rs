@@ -15,12 +15,13 @@
 )]
 
 use serde_json::{Value, json};
+use std::time::Instant;
 
 #[path = "support/dap_client.rs"]
 #[allow(dead_code, reason = "each test file uses part of the client")]
 mod dap_client;
 
-use dap_client::{Client, TestDirectory, line_of};
+use dap_client::{Client, MESSAGE_WAIT, TestDirectory, line_of};
 
 /// Two tasks of one function, one after the other.
 const TWO_TASKS: &str = "ASYNC FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
@@ -181,10 +182,21 @@ fn a_count_of_hits_adds_those_of_every_thread() {
 fn a_pause_stops_the_program_in_a_task_and_the_end_ends_it() {
     let (mut client, _directory) = launched(ENDLESS, &json!([]));
     client.event("thread");
-    client.request("pause", &json!({"threadId": 2}));
-    let stop = client.event("stopped");
-    assert_eq!(stop["body"]["reason"], "pause", "{stop}");
-    assert_eq!(stop["body"]["threadId"], 2, "Start waits: {stop}");
+    // `Start` may not have reached its `AWAIT` when the task begins.
+    let started = Instant::now();
+    loop {
+        client.request("pause", &json!({"threadId": 2}));
+        let stop = client.event("stopped");
+        assert_eq!(stop["body"]["reason"], "pause", "{stop}");
+        if stop["body"]["threadId"] == 2 {
+            break;
+        }
+        assert!(
+            started.elapsed() < MESSAGE_WAIT,
+            "Start never waits: {stop}"
+        );
+        client.request("continue", &json!({"threadId": 1}));
+    }
     client.request("continue", &json!({"threadId": 2}));
     client.assert_ends_within(|client| {
         client.request("disconnect", &json!({}));
