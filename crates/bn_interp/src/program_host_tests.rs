@@ -297,3 +297,39 @@ fn an_end_the_debugger_asked_for_is_not_trapped() {
         Vec::new()
     );
 }
+
+/// A field is kept as it is, and the live objects once: neither is copied for a
+/// client that may never ask (ide-tooling.md, "Threads").
+#[test]
+fn what_is_kept_for_a_debugger_copies_no_vector_and_no_list_twice() {
+    const OBJECTS: &str = "CLASS Holder\n    PUBLIC cells AS INTEGER[4] = [1, 2, 3, 4]\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\nFUNCTION Down(n AS INTEGER, held AS Holder) AS INTEGER\n    IF n = 0 THEN\n        RETURN 1 DIV n\n    END IF\n    RETURN Down(n - 1, held)\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET held AS Holder = NEW Holder()\n    PRINT Down(3, held)\nEND FUNCTION\n";
+    let (live, shown) = on_program_thread(|| {
+        let validated = compile(OBJECTS);
+        let mut live = Vec::new();
+        let mut shown = Vec::new();
+        let mut control = |_: &str, _: usize, _: bn_source::Span, _: &dyn crate::DebugPause| {
+            crate::DebugDecision::Continue
+        };
+        let mut trap = |_: &bn_diag::Diagnostic, frames: &[crate::DebugTrapFrame]| {
+            live = frames.iter().map(|frame| frame.view.arc.len()).collect();
+            shown = frames
+                .iter()
+                .flat_map(|frame| frame.view.shown().variables)
+                .filter(|variable| variable.name == "held")
+                .map(|variable| variable.children[0].value.clone())
+                .collect();
+        };
+        let _ = crate::execute_validated_with_host_debugger(
+            &validated,
+            &mut "".as_bytes(),
+            &mut Vec::new(),
+            &HostEnv::sandbox(Vec::new()),
+            &mut control,
+            &mut trap,
+            &|_, _| true,
+        );
+        (live, shown)
+    });
+    assert_eq!(live, [1, 0, 0, 0, 0], "the innermost frame lists them");
+    assert_eq!(shown, ["[1, 2, 3, 4]"; 5], "each frame shows its fields");
+}

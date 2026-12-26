@@ -709,13 +709,26 @@ fn lower_print_int32_vector(
         LlvmInst::extract(fat, reg(format!("v{}", value.0)), 0),
     );
     state.print_count += 1;
-    for index in 0..length {
+    let tag = format!("vecprintloop{vector}");
+    let length = LlvmOperand::uint(length);
+    crate::counted_loop::emit_loop_to(text, state, &tag, &length, |text, state, at| {
         let item = state.print_count;
-        if index > 0 {
-            print_byte(text, format!("veccomma{item}"), 44);
-            print_byte(text, format!("vecspace{item}"), 32);
-        }
-        let at = vec![(LlvmType::I64, LlvmOperand::uint(index))];
+        let (first, next, own) = (
+            format!("vecfirst{item}"),
+            format!("vecnext{item}"),
+            format!("vecown{item}"),
+        );
+        text.assign(
+            &first,
+            LlvmInst::icmp(ICmpCond::Eq, LlvmType::I64, at.clone(), LlvmOperand::int(0)),
+        );
+        cond_br(text, reg(first), own.clone(), next.clone());
+        state.control_flow.label(text, next);
+        print_byte(text, format!("veccomma{item}"), 44);
+        print_byte(text, format!("vecspace{item}"), 32);
+        br(text, own.clone());
+        state.control_flow.label(text, own);
+        let at = vec![(LlvmType::I64, at.clone())];
         text.assign(
             format!("vecitemptr{item}"),
             LlvmInst::gep(LlvmType::I32, reg(format!("vecprintdata{vector}")), at),
@@ -737,7 +750,7 @@ fn lower_print_int32_vector(
         ];
         print_text_call(text, format!("vecprint{item}"), args);
         state.print_count += 1;
-    }
+    });
     let close = state.print_count;
     print_byte(text, format!("vecclose{close}"), 93);
     state.print_count += 1;

@@ -7,6 +7,7 @@
 //! thread that reads the requests leaves the expression in the session, and
 //! the paused program's thread, the only one that holds the frame, answers it.
 
+use super::threads::Standing;
 use super::{SessionState, SharedSession, views};
 use bn_frontend::prepare::Prepared;
 use bn_frontend::watch::{Watch, module_constant_named, operation_type, read};
@@ -27,7 +28,8 @@ type Answer = Result<String, String>;
 pub(super) enum Evaluation {
     #[default]
     None,
-    Asked(String),
+    /// Of the frame a thread is stopped in.
+    Asked(u64, String),
     Answered(Answer),
 }
 
@@ -48,7 +50,22 @@ pub(super) fn evaluate(session: &SharedSession, request: &Value) -> Result<Value
     if !state.paused || state.frame.is_none() {
         return Err(gone());
     }
-    let after_error = state.exception.is_some();
+    let frame = argument("frameId")
+        .and_then(Value::as_u64)
+        .unwrap_or(views::TOP_FRAME);
+    let other = state.numbers.thread_of(frame);
+    let (thread, calls_out) = other.unwrap_or_else(|| {
+        let calls_out = usize::from(frame != views::TOP_FRAME);
+        (state.stopped_thread(), calls_out)
+    });
+    let after_error = other.is_none() && state.exception.is_some();
+    if other.is_some() {
+        match state.read_frame(frame, |_, standing| standing) {
+            Some(Standing::Stopped) => {}
+            Some(_) => return Err(refusal("debug.thread_waiting")),
+            None => return Err(refusal("debug.other_frame")),
+        }
+    }
     if expression.starts_with(ARC_COMMAND) || (after_error && is_name(expression)) {
         drop(state);
         return Ok(views::evaluate_response(session, request));
@@ -56,13 +73,10 @@ pub(super) fn evaluate(session: &SharedSession, request: &Value) -> Result<Value
     if after_error {
         return Err(refusal("debug.after_error"));
     }
-    if argument("frameId")
-        .and_then(Value::as_u64)
-        .is_some_and(|id| id != views::TOP_FRAME)
-    {
+    if calls_out > 0 {
         return Err(refusal("debug.other_frame"));
     }
-    state.evaluation = Evaluation::Asked(expression.to_owned());
+    state.evaluation = Evaluation::Asked(thread, expression.to_owned());
     condvar.notify_all();
     loop {
         state = condvar.wait(state).map_err(|_| gone())?;
@@ -83,23 +97,27 @@ fn is_name(expression: &str) -> bool {
             .all(|character| character.is_alphanumeric() || character == '_')
 }
 
-/// Answers the expression the client asked, if there is one, from the paused
-/// program's thread. Returns whether it answered.
+/// Answers the expression the client asked of `thread`, if there is one, from
+/// that thread. Returns whether it answered.
 pub(super) fn answer_asked(
     state: &mut SessionState,
+    thread: u64,
     prepared: &Prepared,
     pause: &dyn DebugPause,
 ) -> bool {
     let expression = match std::mem::take(&mut state.evaluation) {
-        Evaluation::Asked(expression) => expression,
+        Evaluation::Asked(asked, expression) if asked == thread => expression,
         other => {
             state.evaluation = other;
             return false;
         }
     };
-    let answer = state.frame.as_ref().map_or_else(
+    let source = state.read_stack(thread, |_, frames, _, _| {
+        frames.next().map(|top| top.source)
+    });
+    let answer = source.flatten().map_or_else(
         || Err(refusal("debug.not_paused")),
-        |frame| answer(&expression, frame.source, prepared, pause),
+        |source| answer(&expression, source, prepared, pause),
     );
     state.evaluation = Evaluation::Answered(answer);
     true

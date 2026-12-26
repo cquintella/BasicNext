@@ -28,7 +28,11 @@ debug.no_such_variable = {name}: no such variable
 debug.breakpoint_mapped = breakpoint mapped to an executable statement
 debug.breakpoint_not_executable = line is not an executable statement
 debug.breakpoint_no_source = source is unavailable for breakpoint mapping
+debug.breakpoint_without_line = a breakpoint needs a line above 0
+debug.breakpoint_repeated = the line already has a breakpoint
+debug.breakpoints_of_source = a source holds at most {limit} breakpoints
 debug.breakpoints_full = the breakpoints of the session are past the limit of {limit} bytes
+debug.breakpoints_unanswered = the request sets more breakpoints than one answer holds
 debug.source_too_long = source exceeds 8 MiB
 debug.hit_condition = a hit condition is a whole number above 0, alone or after >= or %
 debug.log_unclosed = an opening brace of the log message has no closing one
@@ -40,6 +44,8 @@ debug.not_read_only = a debugger expression holds names, literals, fields, index
 debug.unknown_type_test = IS in a debugger expression takes the name of one type, NULL, NA, EOF, NAN or INF
 debug.not_paused = the program is not paused
 debug.other_frame = only the frame the program is paused in answers an expression
+debug.no_such_thread = no live thread has the number {thread}
+debug.thread_waiting = the thread waits for a call to end, and evaluates nothing until then
 debug.after_error = after a runtime error only the name of a variable is answered
 
 # An expression of the debugger that fails: a member of NULL, operands an

@@ -11,6 +11,7 @@ mod arc_verifier;
 mod calls;
 mod class_initialization;
 mod debug_view;
+pub use debug_view::{KeptBindings, KeptView};
 mod dispatch;
 mod fields;
 mod function_execution;

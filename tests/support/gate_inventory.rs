@@ -926,6 +926,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
             "an_external_diff_tool_does_not_hide_an_edit",
             "an_edit_inside_an_untracked_nested_repository_counts",
             "a_failed_build_forgets_the_previous_stamp",
+            "a_build_beside_another_one_forgets_the_stamp",
         ],
     ),
     harness(

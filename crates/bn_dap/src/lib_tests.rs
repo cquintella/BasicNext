@@ -35,8 +35,9 @@ fn breakpoint_registry_deduplicates_and_bounds_lines() {
             {"line": 4}, {"line": 4}, {"line": 0}
         ]}}),
         &mut registry,
-    );
-    assert_eq!(response["breakpoints"].as_array().unwrap().len(), 1);
+    )
+    .unwrap();
+    assert_eq!(response["breakpoints"].as_array().unwrap().len(), 3);
     assert_eq!(registry["main.bn"].len(), 1);
     assert_eq!(response["breakpoints"][0]["verified"], false);
 }
@@ -482,7 +483,7 @@ fn a_launch_is_compiled_once() {
     std::fs::remove_dir_all(&directory).unwrap();
     let session = Arc::new((Mutex::new(SessionState::default()), Condvar::new()));
     let breakpoints = Arc::new(Mutex::new(HashMap::new()));
-    let exit = super::execute_prepared(&prepared, &program, &session, &breakpoints, None)
+    let exit = super::execute_prepared(&Arc::new(prepared), &program, &session, &breakpoints, None)
         .map_err(|error| error.message.to_string());
     assert_eq!(exit, Ok(0));
 }
@@ -514,7 +515,8 @@ fn a_breakpoint_in_an_imported_module_stops() {
             "breakpoints": [{"line": 2}]
         }}),
         &mut registry,
-    );
+    )
+    .unwrap();
     let breakpoints = Arc::new(Mutex::new(registry));
     let worker_session = Arc::clone(&session);
     let worker_breakpoints = Arc::clone(&breakpoints);
@@ -629,7 +631,8 @@ fn a_deep_stack_is_paged_within_the_message_bound() {
     breakpoint_response(
         &json!({"arguments": {"source": {"path": program}, "breakpoints": [{"line": 3}]}}),
         &mut registry,
-    );
+    )
+    .unwrap();
     let breakpoints = Arc::new(Mutex::new(registry));
     let prepared =
         validate_launch(&json!({"arguments": {"program": program}})).expect("valid launch");

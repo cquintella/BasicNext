@@ -238,6 +238,77 @@ fn setting_a_breakpoint_again_keeps_its_count() {
     assert_eq!(turn(&mut client, PRINT), "5 AS INT32");
 }
 
+/// A client pairs the answers with what it asked by their place in the list.
+#[test]
+fn every_breakpoint_asked_has_an_answer_in_its_place() {
+    let asked = [
+        json!({"line": PRINT}),
+        json!({"line": PRINT}),
+        json!({"line": 0}),
+        json!({}),
+        json!({"line": 1}),
+        json!({"line": CALL}),
+    ];
+    let (mut client, _directory, program, answers) = set(&json!(asked));
+    let shown: Vec<_> = answers
+        .iter()
+        .map(|answer| (answer["line"].as_u64(), answer["verified"].as_bool()))
+        .collect();
+    let refused = |line| (Some(line), Some(false));
+    let set = |line| (Some(line), Some(true));
+    assert_eq!(
+        shown,
+        [
+            set(PRINT),
+            refused(PRINT),
+            refused(0),
+            refused(0),
+            refused(1),
+            set(CALL)
+        ]
+    );
+    assert_eq!(answers[1]["message"], "the line already has a breakpoint");
+    assert_eq!(answers[2]["message"], "a breakpoint needs a line above 0");
+    client.request("launch", &json!({"program": program}));
+    client.request("configurationDone", &json!({}));
+    for line in [CALL, PRINT, CALL] {
+        let (_, frames) = client.stopped();
+        assert_eq!(frames[0]["line"], line, "the paused line");
+        client.request("continue", &json!({"threadId": 1}));
+    }
+}
+
+#[test]
+fn a_breakpoint_past_the_most_of_a_source_is_refused() {
+    let mut client = Client::start();
+    client.request("initialize", &json!({"adapterID": "bn"}));
+    let points: Vec<_> = (1..=1026).map(|line| json!({"line": line})).collect();
+    let arguments = json!({"source": {"path": "none.bn"}, "breakpoints": points});
+    let response = client.request("setBreakpoints", &arguments);
+    let answers = response["body"]["breakpoints"].as_array().expect("a list");
+    assert_eq!(answers.len(), 1026);
+    let full = "a source holds at most 1024 breakpoints";
+    let first = answers.iter().position(|answer| answer["message"] == full);
+    assert_eq!(first, Some(1024));
+    assert_eq!(answers[1025]["message"], full);
+}
+
+/// The answers of a request go in one message, which has a bound.
+#[test]
+fn a_breakpoint_stays_when_the_next_request_has_no_answer() {
+    let (mut client, _directory, program, _) = set(&json!([{"line": PRINT}]));
+    let points = vec![json!({"line": CALL}); 50_000];
+    let arguments = json!({"source": {"path": program}, "breakpoints": points});
+    assert_eq!(
+        client.refused("setBreakpoints", &arguments),
+        "the request sets more breakpoints than one answer holds"
+    );
+    client.request("launch", &json!({"program": program}));
+    client.request("configurationDone", &json!({}));
+    let (_, frames) = client.stopped();
+    assert_eq!(frames[0]["line"], PRINT, "the paused line");
+}
+
 /// The adapter keeps the breakpoints of a source that is not a file yet, so
 /// the client decides how many there are.
 #[test]

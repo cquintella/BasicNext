@@ -15,16 +15,22 @@ use std::{
     collections::BTreeMap,
     io::{self, BufRead, Write},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     thread,
 };
 
+use bn_cli::options::{Options, parse_options};
 use bn_frontend::{
     frontend_session::FrontendSession,
     module_graph::ModuleGraph,
     prepare::{PrepareError, Prepared, prepare},
+};
+use bn_interp::DebugRun;
+use bn_interpret_driver::{
+    environment::{HostRefusal, program_env},
+    options::InterpreterOptions,
 };
 use serde_json::{Value, json};
 
@@ -34,14 +40,17 @@ mod output;
 use output::{ProgramOutput, output_bytes, output_sent, push_output};
 
 mod breakpoints;
-use breakpoints::{Registry, arrive, breakpoint_keys, breakpoint_response};
+use breakpoints::{Registry, breakpoint_keys, breakpoint_response};
 mod conditions;
-use conditions::Arrival;
 mod evaluation;
-use evaluation::{Evaluation, answer_asked, evaluate};
+use evaluation::{Evaluation, evaluate};
+mod runs;
+use runs::{Debuggee, Run, Runs, end_runs, shown_function};
+mod threads;
+use threads::{Numbers, Thread, still, threads_response};
 mod views;
 use views::{
-    RUNTIME_ERROR_FILTER, exception_info, scopes_response, stop_at_exception, variables_response,
+    MessageList, RUNTIME_ERROR_FILTER, exception_info, scopes_response, variables_response,
 };
 
 /// The category of what a breakpoint logs, apart from the program's output.
@@ -71,7 +80,7 @@ struct DebugFrame {
     source: bn_source::SourceId,
     /// The bindings, captured only when the program stops: a running program
     /// does not copy them at every statement.
-    view: Option<bn_interp::DebugView>,
+    view: Option<bn_interp::KeptView>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -80,14 +89,25 @@ struct SessionState {
     paused: bool,
     pause_requested: bool,
     step: Option<StepMode>,
+    /// The run that `step` belongs to.
+    stepper: u64,
     /// Where a `next` was requested: it steps over that line, so the line
     /// does not stop it again when a call on it returns.
     step_origin: Option<(bn_source::SourceId, u64)>,
     terminate: bool,
     started: bool,
     stop_on_entry: bool,
+    /// The stack of the run the program stopped in, while it is paused.
     frame: Option<DebugFrame>,
     callers: Vec<DebugFrame>,
+    /// The run the program stopped in last: `Start` until it stops.
+    stopped: Option<u64>,
+    /// The live runs, by number.
+    runs: BTreeMap<u64, Thread>,
+    /// How the client names what the other threads show.
+    numbers: Numbers,
+    /// The number of the last run but `Start` that began.
+    last_run: u64,
     sources: BTreeMap<bn_source::SourceId, std::path::PathBuf>,
     events: Vec<Value>,
     /// Set when the session ends: the event thread drains the queue and stops.
@@ -161,7 +181,10 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 if state.events.is_empty() {
                     break;
                 }
-                std::mem::take(&mut state.events)
+                let events = std::mem::take(&mut state.events);
+                // A run may wait for the queue to have room.
+                condvar.notify_all();
+                events
             };
             let sent = output_bytes(&events);
             if let Ok(mut output) = event_output.lock() {
@@ -264,20 +287,19 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "next" => {
-                let depth = current_depth(&session);
-                resume_session(&session, Some(StepMode::Next(depth)));
-                (true, json!({}), None)
+                let refusal = step(&session, &message, StepMode::Next).err();
+                (refusal.is_none(), json!({}), refusal)
             }
             "stepIn" => {
-                resume_session(&session, Some(StepMode::In));
-                (true, json!({}), None)
+                let refusal = step(&session, &message, |_| StepMode::In).err();
+                (refusal.is_none(), json!({}), refusal)
             }
             "stepOut" => {
-                let depth = current_depth(&session);
-                resume_session(&session, Some(StepMode::Out(depth.saturating_sub(1))));
-                (true, json!({}), None)
+                let out = |depth: usize| StepMode::Out(depth.saturating_sub(1));
+                let refusal = step(&session, &message, out).err();
+                (refusal.is_none(), json!({}), refusal)
             }
-            "threads" => (true, json!({"threads": [{"id": 1, "name": "Start"}]}), None),
+            "threads" => (true, threads_response(&session), None),
             "stackTrace" => (true, stack_response(&session, &message), None),
             "scopes" => (true, scopes_response(&session, &message), None),
             "variables" => (true, variables_response(&session, &message), None),
@@ -291,11 +313,11 @@ pub fn run_session<R: BufRead, W: Write + Send + 'static>(
                 (true, json!({}), None)
             }
             "setBreakpoints" => {
-                let response = breakpoints.lock().map_or_else(
-                    |_| json!({"breakpoints": []}),
-                    |mut registry| breakpoint_response(&message, &mut registry),
-                );
-                (true, response, None)
+                let mut registry = breakpoints.lock().unwrap_or_else(PoisonError::into_inner);
+                match breakpoint_response(&message, &mut registry) {
+                    Ok(body) => (true, body, None),
+                    Err(reason) => (false, json!({}), Some(reason)),
+                }
             }
             "setExceptionBreakpoints" => {
                 let on = message
@@ -448,63 +470,9 @@ fn execute_program(
     breakpoints: &Arc<Mutex<Registry>>,
 ) -> Result<u8, String> {
     let prepared = prepare_program(path).map_err(|error| error.diagnostic().message.clone())?;
+    let prepared = Arc::new(prepared);
     execute_prepared(&prepared, path, session, breakpoints, None)
         .map_err(|error| error.message.to_string())
-}
-
-/// Moves `frame` to the statement the hook reports and tells whether that is
-/// a new line, depth or function, and whether a call only came back to the line
-/// that made it. The frame is updated in place: the name is
-/// copied only when the function changes, the bindings only when the program
-/// stops.
-fn advance_frame(
-    state: &mut SessionState,
-    function: &str,
-    depth: usize,
-    span: bn_source::Span,
-) -> (bool, bool) {
-    let line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
-    let source = span.start().source_id;
-    if state
-        .frame
-        .as_ref()
-        .is_some_and(|frame| frame.depth < depth)
-        && let Some(mut caller) = state.frame.take()
-    {
-        caller.view = None;
-        state.callers.push(caller);
-    }
-    let mut returned = false;
-    while let Some(caller) = state.callers.pop_if(|caller| caller.depth >= depth) {
-        returned = caller.depth == depth
-            && caller.line == line
-            && caller.source == source
-            && caller.function == function;
-    }
-    let frame = &mut state.frame;
-    if let Some(current) = frame.as_mut() {
-        let same_function = current.function == function;
-        let changed = line != current.line
-            || depth != current.depth
-            || source != current.source
-            || !same_function;
-        if !same_function {
-            function.clone_into(&mut current.function);
-        }
-        current.depth = depth;
-        current.line = line;
-        current.source = source;
-        current.view = None;
-        return (changed, returned);
-    }
-    *frame = Some(DebugFrame {
-        function: function.to_owned(),
-        depth,
-        line,
-        source,
-        view: None,
-    });
-    (true, false)
 }
 
 /// Starts the program `launch` prepared on a BN program thread, as `bni run`
@@ -517,6 +485,7 @@ fn start_program(
     breakpoints: Arc<Mutex<Registry>>,
     terminal: Option<Channel>,
 ) -> io::Result<thread::JoinHandle<()>> {
+    let prepared = Arc::new(prepared);
     bn_interp::spawn_program_thread("bni-dap", move || {
         let console = terminal
             .as_ref()
@@ -536,6 +505,7 @@ fn start_program(
                     bn_cli::output::runtime_error_status(diagnostic.code)
                 }
             };
+            end_runs(&mut state);
             state.events.push(json!({
                 "type": "event",
                 "event": "exited",
@@ -549,155 +519,73 @@ fn start_program(
     })
 }
 
-/// Pauses the program at its statement and tells the client `reason` and,
-/// for a condition that failed, `why`.
-fn stop(
-    state: &mut SessionState,
-    reason: &str,
-    why: Option<String>,
-    pause: &dyn bn_interp::DebugPause,
-) {
-    state.started = true;
-    state.step = None;
-    state.pause_requested = false;
-    state.paused = true;
-    if let Some(frame) = state.frame.as_mut() {
-        frame.view = Some(pause.view());
-    }
-    let mut body = json!({"reason": reason, "threadId": 1});
-    if let Some(why) = why {
-        body["text"] = json!(why);
-    }
-    state
-        .events
-        .push(json!({"type": "event", "event": "stopped", "body": body}));
-}
-
-/// Runs a program `launch` already prepared, under the debug hook: it stops
-/// at breakpoints of any of its sources, at steps and on pause requests.
+/// Runs a program `launch` already prepared under the debugger: it stops at
+/// breakpoints of any of its sources, at steps and on pause requests, in
+/// `Start` and in every run `Start` leads to.
 fn execute_prepared(
-    prepared: &Prepared,
+    prepared: &Arc<Prepared>,
     path: &str,
     session: &SharedSession,
     breakpoints: &Arc<Mutex<Registry>>,
     console: Option<std::net::TcpStream>,
 ) -> Result<u8, bn_diag::Diagnostic> {
-    let module = &prepared.validated;
-    let keys = breakpoint_keys(prepared, path);
     if let Ok(mut state) = session.0.lock() {
         state.sources = sources_of(prepared);
         state.callers.clear();
         state.frame = None;
     }
     let (mut input, mut output) = program_streams(session, console);
-    let session_for_hook = Arc::clone(session);
-    let log = ProgramOutput::new(Arc::clone(session), LOG_CATEGORY);
-    let breakpoints = Arc::clone(breakpoints);
-    let mut control = move |function: &str,
-                            depth: usize,
-                            span: bn_source::Span,
-                            pause: &dyn bn_interp::DebugPause| {
-        let (lock, condvar) = &*session_for_hook;
-        let Ok(mut state) = lock.lock() else {
-            return bn_interp::DebugDecision::Terminate;
-        };
-        let prev_depth = state.frame.as_ref().map_or(0, |f| f.depth);
-        let cur_line = u64::try_from(span.start().line).unwrap_or(u64::MAX);
-        let (line_changed, returned) = advance_frame(&mut state, function, depth, span);
-        let arrival = match keys.get(&span.start().source_id) {
-            Some(keys) if line_changed && !returned => {
-                arrive(&breakpoints, keys, span, prepared, pause)
+    let debuggee = Arc::new(Debuggee::new(
+        Arc::clone(prepared),
+        breakpoint_keys(prepared, path),
+        Arc::clone(session),
+        Arc::clone(breakpoints),
+    ));
+    let host = match debugged_host(path, session, prepared) {
+        Ok(host) => host.with_debugger(Arc::new(Runs(Arc::clone(&debuggee)))),
+        Err(refusal) => {
+            if let Ok(mut state) = session.0.lock() {
+                push_output(&mut state, "stderr", &format!("{refusal}\n"));
             }
-            _ => Arrival::Pass,
-        };
-        if let Arrival::Log(line) = &arrival {
-            drop(state);
-            log.send(line);
-            let Ok(relocked) = lock.lock() else {
-                return bn_interp::DebugDecision::Terminate;
-            };
-            state = relocked;
-        }
-        let at_breakpoint = matches!(arrival, Arrival::Stop(_));
-        let pause_requested = state.pause_requested;
-        let step_pause = match state.step {
-            Some(StepMode::Next(target)) => {
-                depth < target
-                    || (depth == target
-                        && line_changed
-                        && state.step_origin != Some((span.start().source_id, cur_line)))
-            }
-            Some(StepMode::In) => line_changed || depth > prev_depth,
-            Some(StepMode::Out(target)) => depth <= target && (depth < prev_depth || line_changed),
-            None => false,
-        };
-        let should_stop_entry = state.stop_on_entry && !state.started;
-        if should_stop_entry || step_pause || at_breakpoint || pause_requested {
-            let reason = if at_breakpoint {
-                "breakpoint"
-            } else if pause_requested {
-                "pause"
-            } else if should_stop_entry {
-                "entry"
-            } else {
-                "step"
-            };
-            let why = match arrival {
-                Arrival::Stop(why) => why,
-                _ => None,
-            };
-            stop(&mut state, reason, why, pause);
-            condvar.notify_all();
-        } else if !state.started {
-            state.started = true;
-        }
-        while state.paused && !state.terminate {
-            if answer_asked(&mut state, prepared, pause) {
-                condvar.notify_all();
-            }
-            state = match condvar.wait(state) {
-                Ok(guard) => guard,
-                Err(_) => return bn_interp::DebugDecision::Terminate,
-            };
-        }
-        if state.terminate {
-            bn_interp::DebugDecision::Terminate
-        } else {
-            bn_interp::DebugDecision::Continue
+            return Ok(bn_cli::output::TOOL_ERROR_STATUS);
         }
     };
-    let scopes = bn_frontend::binding_scopes::BindingScopes::new(&prepared.graph, &prepared.models);
-    let mut trap = |error: &bn_diag::Diagnostic, frames: &[bn_interp::DebugTrapFrame]| {
-        stop_at_exception(session, error, &headline(error, prepared), frames);
-    };
+    let start = Run::start(debuggee);
     bn_interp::execute_validated_with_host_debugger(
-        module,
+        &prepared.validated,
         &mut *input,
         &mut *output,
-        &debugged_host(path, session, &prepared.graph),
-        &mut control,
-        &mut trap,
-        &|symbol, span| scopes.reaches(symbol, span),
+        &host,
+        &mut |function, depth, span, pause| start.arrive(function, depth, span, pause),
+        &mut |error, frames| start.fails(error, frames),
+        &|symbol, span| start.reaches(symbol, span),
     )
 }
 
-/// The host a debugged program runs with. `EPRINT` and the diagnostics of its
-/// tasks are `output` events with category `stderr`, with or without the
-/// program terminal (ide-tooling.md).
+/// The host a debugged program runs with, that of `bni run`. `EPRINT` and the
+/// diagnostics of its tasks are `output` events with category `stderr`, with or
+/// without the program terminal (ide-tooling.md).
 fn debugged_host(
     path: &str,
     session: &SharedSession,
-    graph: &Arc<ModuleGraph>,
-) -> bn_interp::HostEnv {
+    prepared: &Prepared,
+) -> Result<bn_interp::HostEnv, HostRefusal> {
     let errors = output::ProgramOutput::new(Arc::clone(session), "stderr");
-    let graph = Arc::clone(graph);
-    bn_interpret_driver::environment::HostEnvDefaults::with_default_providers(
-        bn_interp::HostEnv::system(vec![path.to_owned()])
-            .with_error_stream(bn_interp::error_stream::ErrorStream::new(errors)),
-    )
-    .with_run_diagnostics(Arc::new(move |diagnostic| {
-        diagnostic_text(diagnostic, &graph)
-    }))
+    let graph = Arc::clone(&prepared.graph);
+    let (options, interpreter) =
+        run_options(path.to_owned()).map_err(HostRefusal::Configuration)?;
+    let host = program_env(&options, &interpreter, vec![path.to_owned()], prepared)?;
+    Ok(host
+        .with_error_stream(bn_interp::error_stream::ErrorStream::new(errors))
+        .with_run_diagnostics(Arc::new(move |diagnostic| {
+            diagnostic_text(diagnostic, &graph)
+        })))
+}
+
+/// The options of `bni run program`.
+fn run_options(program: String) -> Result<(Options, InterpreterOptions), String> {
+    let mut interpreter = InterpreterOptions::default();
+    parse_options(std::iter::once(program), &mut interpreter).map(|options| (options, interpreter))
 }
 
 /// The path of each source of the program, by source id.
@@ -718,13 +606,10 @@ fn stopping_diagnostic(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) ->
 }
 
 fn diagnostic_text(diagnostic: &bn_diag::Diagnostic, graph: &ModuleGraph) -> String {
-    let mut interpreter = bn_interpret_driver::options::InterpreterOptions::default();
     let root = graph.modules.first();
-    let program = root.map(|root| root.path.display().to_string());
-    let options = program
-        .map(|program| bn_cli::options::parse_options(std::iter::once(program), &mut interpreter));
+    let options = root.map(|root| run_options(root.path.display().to_string()));
     match (options, root) {
-        (Some(Ok(options)), Some(root)) => {
+        (Some(Ok((options, _))), Some(root)) => {
             bn_cli::diagnostics::present_diagnostic(diagnostic, &root.source, Some(graph), &options)
         }
         _ => diagnostic.message.to_string(),
@@ -745,23 +630,51 @@ fn headline(diagnostic: &bn_diag::Diagnostic, prepared: &Prepared) -> String {
 fn resume_session(session: &SharedSession, step: Option<StepMode>) {
     let (lock, condvar) = &**session;
     if let Ok(mut state) = lock.lock() {
-        state.step = step;
-        state.step_origin = state.frame.as_ref().map(|frame| (frame.source, frame.line));
-        state.exception = None;
-        state.paused = false;
-        state
-            .events
-            .push(json!({"type": "event", "event": "continued", "body": {"threadId": 1}}));
+        let thread = state.stopped_thread();
+        resume(&mut state, thread, step);
         condvar.notify_all();
     }
 }
 
-fn current_depth(session: &SharedSession) -> usize {
-    let (lock, _) = &**session;
-    lock.lock()
-        .ok()
-        .and_then(|state| state.frame.as_ref().map(|frame| frame.depth))
-        .unwrap_or(0)
+/// Lets the program go on, until the `step` of `thread` ends when there is one.
+fn resume(state: &mut SessionState, thread: u64, step: Option<StepMode>) {
+    state.step = step;
+    state.stepper = thread;
+    state.step_origin = state.read_top(thread, |frame| (frame.source, frame.line));
+    state.exception = None;
+    state.paused = false;
+    state.events.push(json!({
+        "type": "event",
+        "event": "continued",
+        "body": {"threadId": thread, "allThreadsContinued": true},
+    }));
+}
+
+/// Steps the thread `request` names, the stopped one when it names none;
+/// `mode` is given the depth it is at. A program that runs is left alone.
+fn step(
+    session: &SharedSession,
+    request: &Value,
+    mode: impl FnOnce(usize) -> StepMode,
+) -> Result<(), String> {
+    let asked = request["arguments"]["threadId"].as_u64();
+    let thread = asked.unwrap_or_else(|| {
+        let state = session.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stopped_thread()
+    });
+    let Some(mut state) = still(session, thread) else {
+        return Ok(());
+    };
+    let Some(depth) = state.read_top(thread, |frame| frame.depth) else {
+        return Err(bn_catalog::fill(
+            "protocol",
+            "debug.no_such_thread",
+            &[("thread", &thread)],
+        ));
+    };
+    resume(&mut state, thread, Some(mode(depth)));
+    session.1.notify_all();
+    Ok(())
 }
 
 fn request_pause(session: &SharedSession) {
@@ -798,31 +711,33 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
         .and_then(|levels| usize::try_from(levels).ok())
         .filter(|levels| *levels > 0)
         .map_or(MAX_STACK_FRAMES, |levels| levels.min(MAX_STACK_FRAMES));
-    let Some(state) = session.0.lock().ok().filter(|state| state.paused) else {
-        return json!({"stackFrames": [], "totalFrames": 0});
-    };
-    let total = usize::from(state.frame.is_some()) + state.callers.len();
-    let mut frames = Vec::new();
-    let mut used_bytes = 0_usize;
-    for (frame, id) in state
-        .frame
-        .iter()
-        .chain(state.callers.iter().rev())
-        .zip(1_u64..)
-        .skip(start)
-        .take(levels)
-    {
-        let mut name = frame.function.clone();
+    let thread = arguments
+        .and_then(|arguments| arguments.get("threadId"))
+        .and_then(Value::as_u64);
+    let asked = thread.unwrap_or_else(|| {
+        let state = session.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.stopped_thread()
+    });
+    still(session, asked)
+        .and_then(|mut state| {
+            state.read_stack(asked, |state, frames, total, first| {
+                let page = frames.zip(first..).skip(start).take(levels);
+                json!({"stackFrames": stack_page(state, page), "totalFrames": total})
+            })
+        })
+        .unwrap_or_else(|| json!({"stackFrames": [], "totalFrames": 0}))
+}
+
+/// The frames of one page with their numbers, as many as one message holds.
+fn stack_page<'a>(
+    state: &SessionState,
+    page: impl Iterator<Item = (&'a DebugFrame, u64)>,
+) -> Vec<Value> {
+    let mut frames = MessageList::default();
+    for (frame, id) in page {
+        let path = state.sources.get(&frame.source);
         let mut value = json!({"id": id, "line": frame.line, "column": 1});
-        if let Some(path) = state.sources.get(&frame.source) {
-            if let Some((prefix, member)) = frame.function.split_once('.')
-                && prefix
-                    .strip_prefix('#')
-                    .is_some_and(|index| index.parse::<u32>().is_ok())
-                && let Some(module) = path.file_stem().and_then(|stem| stem.to_str())
-            {
-                name = format!("{module}.{member}");
-            }
+        if let Some(path) = path {
             let mut source = json!({"name": path.file_name().map(|name| name.to_string_lossy())});
             // A path that is not UTF-8 cannot be sent as a JSON string the
             // editor could open; the frame keeps its name and line.
@@ -831,15 +746,13 @@ fn stack_response(session: &SharedSession, request: &Value) -> Value {
             }
             value["source"] = source;
         }
-        value["name"] = json!(name);
-        let frame_bytes = serde_json::to_vec(&value).map_or(0, |buf| buf.len()) + 1;
-        if !frames.is_empty() && used_bytes.saturating_add(frame_bytes) > MAX_LIST_RESPONSE_BYTES {
+        let path = path.map(std::path::PathBuf::as_path);
+        value["name"] = json!(shown_function(&frame.function, path));
+        if !frames.push(value) {
             break;
         }
-        used_bytes = used_bytes.saturating_add(frame_bytes);
-        frames.push(value);
     }
-    json!({"stackFrames": frames, "totalFrames": total})
+    frames.into_values()
 }
 
 fn read_message(input: &mut impl BufRead) -> Result<Option<Value>, String> {

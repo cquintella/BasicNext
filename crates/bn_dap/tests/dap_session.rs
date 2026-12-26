@@ -733,6 +733,53 @@ mod session {
         assert!(rest.is_empty(), "{rest:?}");
     }
 
+    /// A thread that waits in `INPUT()` shows where, while a task is stopped.
+    #[test]
+    fn a_program_waiting_for_input_shows_where() {
+        const SOURCE: &str = "ASYNC FUNCTION Ask() AS INTEGER OR Error
+    PRINT \"name?\"
+    LET turns AS INTEGER = 0
+    WHILE TRUE
+        turns = 1 - turns
+    END WHILE
+    RETURN turns
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET task AS Task OR Error = ASYNC Ask()
+    PRINT INPUT()
+END FUNCTION
+";
+        let directory = TestDirectory::new("bn-dap-input-waits");
+        let program = directory.write("ask.bn", SOURCE);
+        let mut client = Client::start();
+        let asked = launch_in_terminal(&mut client, &program);
+        client.respond(&asked, true, &json!({}));
+        let (_, mut console, secret) = console_connection(&asked);
+        writeln!(console, "{secret}").expect("send the secret");
+        let started = Instant::now();
+        loop {
+            client.request("pause", &json!({"threadId": 1}));
+            let stop = client.event("stopped");
+            let stack = client.request("stackTrace", &json!({"threadId": 1}));
+            let scopes = client.request(
+                "scopes",
+                &json!({
+                    "frameId": stack["body"]["stackFrames"][0]["id"]
+                }),
+            );
+            let scopes = scopes["body"]["scopes"].as_array().expect("scopes").len();
+            // A thread stopped before a statement shows its live objects too.
+            if stack["body"]["stackFrames"][0]["line"] == 11 && scopes == 1 {
+                break;
+            }
+            assert!(started.elapsed() < END_WAIT, "{stop} {stack}");
+            client.request("continue", &json!({"threadId": 1}));
+        }
+        client.assert_ends_within(|client| {
+            client.send("disconnect", &json!({}));
+        });
+    }
+
     /// A connection that sends its first line a byte at a time holds the
     /// channel for the secret's wait as a whole, not for a wait per byte:
     /// the console that connects after it still gets the terminal.

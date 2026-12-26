@@ -2,8 +2,47 @@
 //! eval, DAP): shipped providers, filesystem policy from the common options,
 //! then the shared HOST runtime configuration.
 
-use bn_cli::options::Options;
+use bn_cli::{frontend::Frontend, options::Options};
 use bn_interp::HostEnv;
+use bn_native_loader::LoadRefusal;
+
+/// Why a program does not start; its text is what `bni run` writes.
+#[derive(Debug)]
+pub enum HostRefusal {
+    /// The HOST runtime configuration or a sandbox root.
+    Configuration(String),
+    /// A native library the program uses.
+    Library(LoadRefusal),
+}
+
+impl std::fmt::Display for HostRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&match self {
+            Self::Configuration(error) => {
+                bn_catalog::fill("config", "policy.config_invalid", &[("error", error)])
+            }
+            Self::Library(refusal) => bn_native_loader::format_diagnostic(refusal),
+        })
+    }
+}
+
+/// Builds the environment `program` runs in: that of [`host_env`] and the
+/// native libraries the program uses.
+///
+/// # Errors
+///
+/// Returns why the program does not start (exit 2).
+pub fn program_env(
+    options: &Options,
+    interpreter: &crate::options::InterpreterOptions,
+    arguments: Vec<String>,
+    program: &Frontend,
+) -> Result<HostEnv, HostRefusal> {
+    let mut host = host_env(options, interpreter, arguments).map_err(HostRefusal::Configuration)?;
+    crate::dynamic_providers::load_used_providers(program, &mut host)
+        .map_err(HostRefusal::Library)?;
+    Ok(host)
+}
 
 /// The providers this build ships. A `HostEnv` starts with **empty**
 /// registries (the language alone); the binaries and tests add the shipped

@@ -20,6 +20,7 @@ use bn_frontend::{module_graph::ModuleGraph, token::Token};
 use bn_interp::{execute_validated_with_host_emitter, run_failure::DiagnosticText};
 use bn_source::SourceFile;
 
+use crate::environment::{HostRefusal, program_env};
 use crate::options::InterpreterOptions;
 
 /// Prints a JSON v1 envelope holding one configuration error and returns
@@ -150,31 +151,24 @@ pub fn run_loaded(
             eprintln!("{}", render_diagnostic(promotion, source, options));
         }
     }
-    let mut host = match crate::environment::host_env(options, interpreter, arguments) {
+    let host = match program_env(options, interpreter, arguments, frontend) {
         Ok(host) => host,
-        Err(message) => {
-            if options.output_format == OutputFormat::Json {
-                return eval_json_error("CONFIG_INVALID", message, "config", 2);
-            }
-            eprintln!(
-                "{}",
-                bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
-            );
+        Err(refusal) if options.output_format == OutputFormat::Json => {
+            let (code, message, phase) = match refusal {
+                HostRefusal::Configuration(message) => ("CONFIG_INVALID", message, "config"),
+                HostRefusal::Library(refusal) => (
+                    DiagId::LIBRARY_LOAD_REFUSED.code(),
+                    refusal.to_string(),
+                    "runtime",
+                ),
+            };
+            return eval_json_error(code, message, phase, 2);
+        }
+        Err(refusal) => {
+            eprintln!("{refusal}");
             return tool_error();
         }
     };
-    if let Err(refusal) = crate::dynamic_providers::load_used_providers(frontend, &mut host) {
-        if options.output_format == OutputFormat::Json {
-            return eval_json_error(
-                DiagId::LIBRARY_LOAD_REFUSED.code(),
-                refusal.to_string(),
-                "runtime",
-                2,
-            );
-        }
-        eprintln!("{}", bn_native_loader::format_diagnostic(&refusal));
-        return tool_error();
-    }
     let host = host.with_run_diagnostics(run_diagnostics(
         source.clone(),
         Some(Arc::clone(&frontend.graph)),

@@ -36,9 +36,10 @@ pipeline; neither service owns a second frontend or interpreter.
 
 The reference runtime exposes a read-only `runtime::DebugHook` callback through
 `execute_with_host_debug` and a terminate/continue control callback through
-`execute_with_host_debug_control`. The DAP service runs the validated module in
-a dedicated execution thread and maps `continue`, `pause`, and step requests to
-that callback. It reports instruction source spans and read-only symbol/value
+`execute_with_host_debug_control`; the tasks and callbacks the program starts
+report to the `Debugger` its host carries. The DAP service runs the validated
+module in a dedicated execution thread and maps `continue`, `pause`, and step
+requests to them. It reports instruction source spans and read-only symbol/value
 snapshots; DAP `scopes` and `variables` expose those snapshots, and `evaluate`
 answers the expressions of [Expressions in the debugger](#expressions-in-the-debugger).
 
@@ -51,6 +52,40 @@ variables that does not fit the message bound shows the first ones, the last of
 them without its value. Only the bindings the paused statement can name are
 listed and answered: a block that ended takes its own with it, and the variable
 of a `FOR` belongs to the body of the loop.
+
+### Threads
+
+A thread of the debugger is one run of the program's code (BDFL decision,
+2026-12-25). `Start` is thread 1, from `launch` to the end of the program. Each
+`ASYNC` task, task of a library's queue, handler and callback is a thread while
+its function runs, named by the function and the thread's number (`Worker #2`);
+a number is not used again. `threads` lists them, and a `thread` event tells the
+start and the end of each one but `Start`.
+
+One stops, all stop: the `stopped` event names the thread that stopped and
+carries `allThreadsStopped: true`, and every other thread stops before its next
+statement. `continue` resumes them all. Time does not stop: the limit of an
+`AWAIT` runs while the program is paused.
+
+While the program is stopped, each thread answers for itself. One stopped before
+a statement gives its stack, the bindings of its innermost frame and, in that
+frame, `evaluate`. One inside an `AWAIT`, an `INPUT` or a call to a library or to
+`HOST` that has not ended is shown at that statement until the program goes on,
+even if the call ends before: its bindings are those of the moment it began to
+wait, without the live objects, and `evaluate` is refused with the reason. A
+thread that comes to neither within one second shows its stack alone. The numbers
+of frames and variables hold until the program goes on.
+
+A step belongs to the thread `threadId` names, the stopped one or another. It
+begins at the statement that thread is shown at, and the other threads run until
+it ends, when all stop. A breakpoint, a pause or a runtime error that stops the
+program first ends the step, and a step past the end of its thread leaves the
+program running. A step in a thread that is not live is refused.
+
+The breakpoints belong to the program: a count of hits adds those of every
+thread. The end of `Start`, `terminate` and `disconnect` end every thread before
+its next statement. The adapter holds at most 1024 events the client has not
+been sent; past that a new thread waits for the client to read.
 
 ### Expressions in the debugger
 
@@ -98,10 +133,15 @@ breakpoint does not exist.
   `PRINT` writes for it, or its error message when it fails.
 
 The program hits a breakpoint when it comes to the line; coming back from a call
-the line made is not another hit. A source holds at most 1024 breakpoints, one a
-line, and those of a session take at most 16 MiB of memory; one past that is
-answered `verified: false` with the reason. Setting again a breakpoint that asks
-for the same keeps its count.
+the line made is not another hit. The end of a binding is not a statement: no
+breakpoint and no step stops at the release of what a block declared, only in the
+`DESTRUCTOR` it runs. A source holds at most 1024 breakpoints, one a
+line, and those of a session take at most 16 MiB of memory. Each breakpoint of a
+request is answered, in the order of the request; one without a line above 0, a
+second one of a line and one past those limits are answered `verified: false`
+with the reason. A request whose answer does not fit the message bound fails and
+changes no breakpoint. Setting again a breakpoint that asks for the same keeps
+its count.
 
 What a debugged program writes reaches the client as `output` events, in
 the order it was written and before any later `stopped` event: category
@@ -133,6 +173,11 @@ in every case. `EPRINT` stays an `output` event with category `stderr`
 whether or not the console connected (BDFL decision, 2026-12-06). The console ends when the program does; the program's
 diagnostic, status and end still arrive as DAP events.
 
+A debugged program has the host `bni run` gives it: the HOST runtime
+configuration with its execution policy, and the native libraries it uses. One
+that `bni run` does not start sends the same message in an `output` event with
+category `stderr` and ends with status 2.
+
 A debugged program that stops with an error it did not handle sends, before
 it ends, one `output` event with category `stderr` whose text is that
 diagnostic as `bni run` writes it to standard error: code, message, location,
@@ -151,7 +196,10 @@ gives the diagnostic's code as `exceptionId`, its message as `description`
 and `breakMode` `unhandled`. Locals are kept for at most 200 frames, the
 innermost first; a deeper frame lists no scope. Once the client continues,
 the program ends as above (diagnostic output, `exited`, `terminated`). An end
-the client asked for (`terminate`, `disconnect`) is not an exception.
+the client asked for (`terminate`, `disconnect`) is not an exception. An error
+that ends a thread other than `Start` stops the program in the same way, in that
+thread; once the client continues, only that thread ends, as in a run without a
+debugger.
 
 ## Boundaries
 

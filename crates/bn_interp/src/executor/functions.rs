@@ -70,7 +70,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
             let current = find_block(function, block)?;
             for (index, instruction) in current.instructions.iter().enumerate() {
                 if observed {
-                    self.observe(function, instruction, &symbols)?;
+                    self.observe(function, instruction, &symbols, &values)?;
                 }
                 if let Instruction::Phi {
                     destination,

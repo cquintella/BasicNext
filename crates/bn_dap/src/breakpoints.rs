@@ -9,6 +9,7 @@
 use super::MAX_SOURCE_BYTES;
 use super::conditions::{Arrival, Breakpoint};
 use super::evaluation::cut_at;
+use super::views::MessageList;
 use bn_frontend::prepare::Prepared;
 use bn_interp::DebugPause;
 use bn_limits::debug::{BREAKPOINTS_BYTES, REFUSAL_BYTES};
@@ -66,7 +67,29 @@ fn bytes_kept(registry: &Registry) -> usize {
     points + registry.keys().map(String::len).sum::<usize>()
 }
 
-pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> Value {
+/// Why `line` takes no breakpoint beside those of its source.
+fn place_refusal(line: u64, accepted: &Points) -> Option<String> {
+    if line == 0 {
+        Some(text("debug.breakpoint_without_line"))
+    } else if accepted.contains_key(&line) {
+        Some(text("debug.breakpoint_repeated"))
+    } else if accepted.len() == BREAKPOINTS_MAX {
+        Some(bn_catalog::fill(
+            "protocol",
+            "debug.breakpoints_of_source",
+            &[("limit", &BREAKPOINTS_MAX)],
+        ))
+    } else {
+        None
+    }
+}
+
+/// Files the breakpoints of a request and answers each, in its order. An error
+/// is the reason the request fails, which leaves `registry` as it was.
+pub(super) fn breakpoint_response(
+    message: &Value,
+    registry: &mut Registry,
+) -> Result<Value, String> {
     let arguments = message.get("arguments");
     let source = arguments
         .and_then(|arguments| arguments.get("source"))
@@ -82,20 +105,17 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
         .flatten()
         .and_then(|text| executable_lines_from_source(&text, source.clone()).ok());
     let key = breakpoint_key(&source);
-    let mut before = registry.remove(&key).unwrap_or_default();
+    let before = registry.remove(&key);
     let mut kept = bytes_kept(registry) + key.len();
     let mut accepted = Points::new();
-    let mut asked = BTreeSet::new();
-    let mut answers = Vec::new();
+    let mut answers = MessageList::default();
     let points = arguments
         .and_then(|arguments| arguments.get("breakpoints"))
         .and_then(Value::as_array);
     for point in points.into_iter().flatten() {
         let line = point.get("line").and_then(Value::as_u64).unwrap_or(0);
-        if line == 0 || asked.len() == BREAKPOINTS_MAX || !asked.insert(line) {
-            continue;
-        }
-        let (verified, message) = match (Breakpoint::new(point), &executable) {
+        let asked = place_refusal(line, &accepted).map_or_else(|| Breakpoint::new(point), Err);
+        let (verified, message) = match (asked, &executable) {
             (Err(refusal), _) => (false, cut_at(refusal, REFUSAL_BYTES)),
             (Ok(_), Some(lines)) if !lines.contains(&line) => {
                 (false, text("debug.breakpoint_not_executable"))
@@ -110,8 +130,8 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
             ),
             (Ok(mut breakpoint), lines) => {
                 kept += breakpoint.bytes();
-                if let Some(before) = before.remove(&line) {
-                    breakpoint.keep_count(&before);
+                if let Some(before) = before.as_ref().and_then(|points| points.get(&line)) {
+                    breakpoint.keep_count(before);
                 }
                 accepted.insert(line, breakpoint);
                 match lines {
@@ -120,12 +140,15 @@ pub(super) fn breakpoint_response(message: &Value, registry: &mut Registry) -> V
                 }
             }
         };
-        answers.push(json!({"verified": verified, "line": line, "message": message}));
+        if !answers.push(json!({"verified": verified, "line": line, "message": message})) {
+            registry.extend(before.map(|points| (key, points)));
+            return Err(text("debug.breakpoints_unanswered"));
+        }
     }
     if !accepted.is_empty() {
         registry.insert(key, accepted);
     }
-    json!({"breakpoints": answers})
+    Ok(json!({"breakpoints": answers.into_values()}))
 }
 
 /// What the program does at `span`, which it just came to: a breakpoint filed

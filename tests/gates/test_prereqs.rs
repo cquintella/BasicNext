@@ -318,15 +318,12 @@ fn an_edit_inside_an_untracked_nested_repository_counts() {
     assert_ne!(stamp(&workspace), before);
 }
 
-#[test]
-fn a_failed_build_forgets_the_previous_stamp() {
-    let workspace = scratch_workspace("prereqs-failed-build");
-    let stamp_path = workspace
-        .join("target/debug")
-        .join(super::support::prerequisites::STAMP_FILE);
-    fs::create_dir_all(stamp_path.parent().expect("profile directory")).expect("profile");
-    fs::write(&stamp_path, format!("{}\n", stamp(&workspace))).expect("old stamp");
-    // A cargo that answers `metadata` and fails every build half way.
+/// The status of [`failing_cargo`] for all but `metadata`.
+const FAILED_BUILD: i32 = 101;
+
+/// A cargo that answers `metadata` and fails every build half way, first in
+/// the search path it returns.
+fn failing_cargo(workspace: &super::support::TestDir) -> std::ffi::OsString {
     let tools = workspace.join("tools");
     fs::create_dir_all(&tools).expect("tools");
     // The metadata as cargo writes it: JSON, so a Windows path is escaped.
@@ -335,7 +332,7 @@ fn a_failed_build_forgets_the_previous_stamp() {
     fs::write(
         tools.join("cargo"),
         format!(
-            "#!/usr/bin/env bash\nif [[ $1 == metadata ]]; then\n  cat '{}'\n  exit 0\nfi\nexit 101\n",
+            "#!/usr/bin/env bash\nif [[ $1 == metadata ]]; then\n  cat '{}'\n  exit 0\nfi\nexit {FAILED_BUILD}\n",
             tools.join("metadata.json").display().to_string().replace('\\', "/")
         ),
     )
@@ -346,16 +343,71 @@ fn a_failed_build_forgets_the_previous_stamp() {
         fs::set_permissions(tools.join("cargo"), fs::Permissions::from_mode(0o755))
             .expect("executable fake cargo");
     }
-    let path = std::env::join_paths(std::iter::once(tools.clone()).chain(std::env::split_paths(
+    std::env::join_paths(std::iter::once(tools.clone()).chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
-    .expect("search path");
-    let output = std::process::Command::new("bash")
+    .expect("search path")
+}
+
+/// A stamp of the tree as the last build left it in `target/debug`.
+fn old_stamp(workspace: &super::support::TestDir) -> std::path::PathBuf {
+    let stamp_path = workspace
+        .join("target/debug")
+        .join(super::support::prerequisites::STAMP_FILE);
+    fs::create_dir_all(stamp_path.parent().expect("profile directory")).expect("profile");
+    fs::write(&stamp_path, format!("{}\n", stamp(workspace))).expect("old stamp");
+    stamp_path
+}
+
+fn run_build(workspace: &super::support::TestDir, path: &std::ffi::OsStr) -> std::process::Output {
+    std::process::Command::new("bash")
         .env("PATH", path)
         .current_dir(workspace.path())
         .arg(BUILD_SOURCE)
         .output()
-        .expect("run the build script");
+        .expect("run the build script")
+}
+
+#[test]
+fn a_failed_build_forgets_the_previous_stamp() {
+    let workspace = scratch_workspace("prereqs-failed-build");
+    let stamp_path = old_stamp(&workspace);
+    let output = run_build(&workspace, &failing_cargo(&workspace));
     assert!(!output.status.success(), "the build failed: {output:?}");
     assert!(!stamp_path.exists(), "no stamp outlives a failed build");
+}
+
+/// Another cargo may write to the same target directory: a folder of its own that
+/// goes away does not stop the script, which then fails only where the build does.
+#[test]
+fn a_build_beside_another_one_forgets_the_stamp() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const RUNS: usize = 20;
+    let workspace = scratch_workspace("prereqs-beside");
+    let path = failing_cargo(&workspace);
+    let products = workspace.join("target/debug/deps");
+    fs::create_dir_all(&products).expect("products");
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Windows may refuse a change to a folder that the script is reading.
+            while !done.load(Ordering::Relaxed) {
+                let folders = (0..200).map(|number| products.join(format!(".tmp{number}")));
+                for folder in folders.clone() {
+                    fs::create_dir(folder).ok();
+                }
+                for folder in folders {
+                    fs::remove_dir(folder).ok();
+                }
+            }
+        });
+        let failure = (0..RUNS).find_map(|_| {
+            let stamp_path = old_stamp(&workspace);
+            let output = run_build(&workspace, &path);
+            let reached_the_build = output.status.code() == Some(FAILED_BUILD);
+            (!reached_the_build || stamp_path.exists()).then_some(output)
+        });
+        done.store(true, Ordering::Relaxed);
+        assert!(failure.is_none(), "{failure:?}");
+    });
 }

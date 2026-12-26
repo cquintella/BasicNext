@@ -59,6 +59,14 @@ pub mod debug {
     /// for the client to read (ide-tooling.md).
     pub const OUTPUT_PENDING_BYTES: usize = 1024 * 1024;
 
+    /// Events the adapter holds before a new thread waits for the client to
+    /// read (ide-tooling.md).
+    pub const THREAD_EVENTS_PENDING: usize = 1024;
+
+    /// Milliseconds a request waits for a thread of a stopped program to come
+    /// to its next statement (ide-tooling.md).
+    pub const THREAD_STOP_MILLISECONDS: u64 = 1000;
+
     /// Bytes of an expression `evaluate` reads (ide-tooling.md).
     pub const EXPRESSION_BYTES: usize = 4096;
 

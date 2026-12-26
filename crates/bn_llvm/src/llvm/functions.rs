@@ -343,15 +343,9 @@ pub(crate) fn emit_function(
                     let bytes = usize::try_from(class_instance_bytes(module, &owner))
                         .map_err(|error| error.to_string())?;
                     let slot_name = format!("structslot{}", symbol_names[symbol]);
-                    text.assign(
-                        slot_name.clone(),
-                        I::alloca(T::Array(bytes, Box::new(T::I8))),
-                    );
-                    text.emit(I::store(
-                        T::Array(bytes, Box::new(T::I8)),
-                        O::zero_initializer(),
-                        O::reg(slot_name),
-                    ));
+                    let block = T::Array(bytes, Box::new(T::I8));
+                    text.assign(slot_name.clone(), I::alloca(block.clone()));
+                    vectors::emit_zero(text, &block, O::reg(slot_name));
                 }
                 vectors::emit_vector_storage(
                     text,
@@ -395,7 +389,7 @@ pub(crate) fn emit_function(
                 let storage = super::return_storage::struct_storage_type(module, &owner);
                 let slot = super::return_storage::struct_result_slot(value);
                 text.assign(&slot, I::alloca(storage.clone()));
-                text.emit(I::store(storage, O::zero_initializer(), O::reg(slot)));
+                vectors::emit_zero(text, &storage, O::reg(slot));
                 emit_flag_slot(
                     text,
                     &super::return_storage::struct_result_owned(value),

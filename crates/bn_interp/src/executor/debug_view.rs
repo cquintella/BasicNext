@@ -12,6 +12,91 @@
 use super::ownership::id_of;
 use super::*;
 
+/// The bindings of a frame as they are at an instruction, by name. Keeping them
+/// copies no `STRING` and no vector: their text is made when they are shown.
+#[derive(Clone, Debug)]
+pub struct KeptBindings(Vec<KeptBinding>);
+
+#[derive(Clone, Debug)]
+pub struct KeptBinding {
+    pub name: String,
+    kept: Kept,
+}
+
+#[derive(Clone, Debug)]
+enum Kept {
+    Value(Value),
+    /// What is said of an object inside another one.
+    Text(String),
+    /// An object and its fields, which only its run reads.
+    Object {
+        text: String,
+        children: Vec<KeptBinding>,
+    },
+}
+
+impl Kept {
+    fn text(&self) -> String {
+        match self {
+            Self::Value(value) => debug_text(value),
+            Self::Text(text) | Self::Object { text, .. } => text.clone(),
+        }
+    }
+}
+
+impl KeptBinding {
+    fn shown(&self) -> DebugVariable {
+        DebugVariable {
+            name: self.name.clone(),
+            value: self.kept.text(),
+            children: match &self.kept {
+                Kept::Object { children, .. } => children.iter().map(Self::shown).collect(),
+                Kept::Value(_) | Kept::Text(_) => Vec::new(),
+            },
+        }
+    }
+}
+
+impl KeptBindings {
+    /// The bindings as a debugger shows them.
+    #[must_use]
+    pub fn shown(&self) -> Vec<DebugVariable> {
+        self.iter().map(KeptBinding::shown).collect()
+    }
+
+    /// The bindings, by name.
+    pub fn iter(&self) -> std::slice::Iter<'_, KeptBinding> {
+        self.0.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a KeptBindings {
+    type Item = &'a KeptBinding;
+    type IntoIter = std::slice::Iter<'a, KeptBinding>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// What a debugger sees of a frame, whose text is made when it is shown.
+#[derive(Clone, Debug)]
+pub struct KeptView {
+    pub variables: KeptBindings,
+    /// Every live object of the ARC core.
+    pub arc: Vec<DebugVariable>,
+}
+
+impl KeptView {
+    #[must_use]
+    pub fn shown(&self) -> DebugView {
+        DebugView {
+            variables: self.variables.shown(),
+            arc: self.arc.clone(),
+        }
+    }
+}
+
 impl Executor<'_, '_> {
     /// The frame's bindings and values, and the core's live objects.
     pub(crate) fn debug_view(
@@ -19,22 +104,7 @@ impl Executor<'_, '_> {
         function: &Function,
         symbols: &SymbolSlots,
         span: Span,
-    ) -> DebugView {
-        let frame = self.ownership_frames.last();
-        let mut variables = symbols
-            .iter()
-            .filter(|(symbol, _)| self.is_reached(*symbol, span))
-            .map(|(symbol, value)| {
-                let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
-                let name = function
-                    .symbol_names
-                    .get(&symbol)
-                    .cloned()
-                    .unwrap_or_else(|| format!("symbol#{}", symbol.value()));
-                self.debug_variable(name, value, is_weak)
-            })
-            .collect::<Vec<_>>();
-        variables.sort_by(|left, right| left.name.cmp(&right.name));
+    ) -> KeptView {
         let arc = self
             .arc
             .snapshot()
@@ -45,7 +115,36 @@ impl Executor<'_, '_> {
                 children: Vec::new(),
             })
             .collect();
-        DebugView { variables, arc }
+        KeptView {
+            variables: self.debug_bindings(function, symbols, span),
+            arc,
+        }
+    }
+
+    /// The frame's bindings, by name.
+    pub(crate) fn debug_bindings(
+        &self,
+        function: &Function,
+        symbols: &SymbolSlots,
+        span: Span,
+    ) -> KeptBindings {
+        let frame = self.ownership_frames.last();
+        let mut bindings = symbols
+            .iter()
+            .filter(|(symbol, _)| self.is_reached(*symbol, span))
+            .map(|(symbol, value)| {
+                let is_weak = frame.is_some_and(|frame| frame.is_weak(symbol));
+                let name = function
+                    .symbol_names
+                    .get(&symbol)
+                    .cloned()
+                    .unwrap_or_else(|| format!("symbol#{}", symbol.value()));
+                let kept = self.kept(value, is_weak);
+                KeptBinding { name, kept }
+            })
+            .collect::<Vec<_>>();
+        bindings.sort_by(|left, right| left.name.cmp(&right.name));
+        KeptBindings(bindings)
     }
 
     /// Whether the statement at `span` can name `symbol`.
@@ -56,24 +155,16 @@ impl Executor<'_, '_> {
     /// One binding or value: an object (or a weak binding to one) is shown
     /// from the core, with its fields and an `[arc]` child; anything else as
     /// its value.
-    pub(super) fn debug_variable(&self, name: String, value: &Value, weak: bool) -> DebugVariable {
+    fn kept(&self, value: &Value, weak: bool) -> Kept {
         let Value::Object { handle, class } = value else {
-            return DebugVariable {
-                name,
-                value: debug_text(value),
-                children: Vec::new(),
-            };
+            return Kept::Value(value.clone());
         };
         let id = id_of(*handle);
         let Some(info) = self.arc.info(id) else {
-            return DebugVariable {
-                name,
-                value: if weak { "→ dead (NULL)" } else { "dead" }.into(),
-                children: Vec::new(),
-            };
+            return Kept::Text(if weak { "→ dead (NULL)" } else { "dead" }.into());
         };
         let shown = format!("{}{}", info.class, info.id);
-        let value = if weak {
+        let text = if weak {
             format!("→ {shown} (alive)")
         } else {
             format!("{shown} (strong {})", info.strong)
@@ -88,33 +179,35 @@ impl Executor<'_, '_> {
                     .fields
                     .iter()
                     .zip(instance.fields.iter())
-                    .map(|(entry, field)| DebugVariable {
+                    .map(|(entry, field)| KeptBinding {
                         name: usize::try_from(entry.id.value())
                             .ok()
                             .and_then(|index| self.module.field_names.get(index))
                             .cloned()
                             .unwrap_or_default(),
-                        value: self.debug_field(field),
-                        children: Vec::new(),
+                        kept: match field {
+                            Value::Object { .. } => Kept::Text(self.debug_field(field)),
+                            other => Kept::Value(other.clone()),
+                        },
                     })
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        children.push(DebugVariable {
+        children.push(KeptBinding {
             name: "[arc]".into(),
-            value: format!(
+            kept: Kept::Text(format!(
                 "id {}, strong {}, generation {}",
                 info.id,
                 info.strong,
                 info.id.generation()
-            ),
-            children: Vec::new(),
+            )),
         });
-        DebugVariable {
-            name,
-            value,
-            children,
-        }
+        Kept::Object { text, children }
+    }
+
+    /// The text of one value, as a binding that holds it shows.
+    pub(super) fn debug_value(&self, value: &Value) -> String {
+        self.kept(value, false).text()
     }
 
     /// A field's value, one level deep: an object shows as `Class#id`.

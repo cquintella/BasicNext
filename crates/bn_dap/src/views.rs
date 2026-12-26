@@ -8,7 +8,8 @@
 //! program stopped at (ide-tooling.md).
 
 use super::evaluation::{CUT, cut};
-use super::{DebugFrame, MAX_LIST_RESPONSE_BYTES, SessionState, SharedSession};
+use super::threads::Standing;
+use super::{MAX_LIST_RESPONSE_BYTES, SharedSession};
 use serde_json::{Value, json};
 
 /// The filter of `setExceptionBreakpoints` that stops at a runtime error.
@@ -26,40 +27,50 @@ const ARC: u64 = 2;
 const CHILDREN: u64 = 1000;
 /// A caller frame's references are its frame id times `FRAME_REFERENCES`
 /// plus those of the top frame (`LOCALS`, `CHILDREN + n`); the top frame
-/// (id 1) keeps the plain ones.
+/// (id 1) keeps the plain ones. The frames of the other threads the client asks
+/// the variables of come after those a runtime error keeps, in that order.
 const FRAME_REFERENCES: u64 = 1_000_000;
-
-/// The frame of `id` (1 is the top frame, then each caller outward).
-fn frame_at(state: &SessionState, id: u64) -> Option<&DebugFrame> {
-    let index = usize::try_from(id.checked_sub(1)?).ok()?;
-    state
-        .frame
-        .iter()
-        .chain(state.callers.iter().rev())
-        .nth(index)
-}
+/// The first of those places.
+const OTHER_THREADS: u64 = bn_interp::DEBUG_TRAP_FRAMES as u64 + 1;
+/// How many there are: a reference of the DAP fits 31 bits.
+const OTHER_FRAMES: u64 = i32::MAX as u64 / FRAME_REFERENCES - OTHER_THREADS;
 
 /// The scopes of the requested frame: the top frame always has `Locals` and
 /// `ARC`; a caller has them only when its bindings were kept (a stop at a
-/// runtime error).
+/// runtime error), and a thread that waits has no `ARC`.
 pub(super) fn scopes_response(session: &SharedSession, request: &Value) -> Value {
     let id = request
         .get("arguments")
         .and_then(|arguments| arguments.get("frameId"))
         .and_then(Value::as_u64)
         .unwrap_or(1);
-    let kept = id == 1
-        || session.0.lock().is_ok_and(|state| {
-            state.paused && frame_at(&state, id).is_some_and(|frame| frame.view.is_some())
-        });
-    if !kept {
-        return json!({"scopes": []});
+    let mut scopes = Vec::new();
+    if let Some((base, arc)) = references(session, id) {
+        scopes.push(
+            json!({"name": "Locals", "variablesReference": base + LOCALS, "expensive": false}),
+        );
+        if let Some(arc) = arc {
+            scopes.push(json!({"name": "ARC", "variablesReference": arc, "expensive": false}));
+        }
     }
-    let base = if id == 1 { 0 } else { id * FRAME_REFERENCES };
-    json!({"scopes": [
-        {"name": "Locals", "variablesReference": base + LOCALS, "expensive": false},
-        {"name": "ARC", "variablesReference": ARC, "expensive": false}
-    ]})
+    json!({"scopes": scopes})
+}
+
+/// What the references of frame `id` start from and that of its live objects,
+/// `None` when its bindings were not kept.
+fn references(session: &SharedSession, id: u64) -> Option<(u64, Option<u64>)> {
+    if id == TOP_FRAME {
+        return Some((0, Some(ARC)));
+    }
+    let mut state = session.0.lock().ok().filter(|state| state.paused)?;
+    let kept = |frame: &super::DebugFrame, standing| frame.view.is_some().then_some(standing);
+    let standing = state.read_frame(id, kept).flatten()?;
+    if state.numbers.thread_of(id).is_none() {
+        return Some((id * FRAME_REFERENCES, Some(ARC)));
+    }
+    let place = state.numbers.scope_of(id, OTHER_FRAMES)?;
+    let base = (OTHER_THREADS + place) * FRAME_REFERENCES;
+    Some((base, (standing == Standing::Stopped).then_some(base + ARC)))
 }
 
 /// The bindings kept for frame `id`, empty when there are none.
@@ -67,53 +78,19 @@ fn frame_view(session: &SharedSession, id: u64) -> bn_interp::DebugView {
     let (lock, _) = &**session;
     lock.lock()
         .ok()
-        .and_then(|state| frame_at(&state, id).and_then(|frame| frame.view.clone()))
+        .and_then(|state| state.read_frame(id, |frame, _| frame.view.clone()))
+        .flatten()
+        .map(|kept| kept.shown())
         .unwrap_or_default()
 }
 
-/// Stops the program at the runtime error `error` (`description` is its
-/// message as `bni run` writes it), when the client turned
-/// the `runtimeError` filter on: each frame the error left gets its
-/// bindings, matched by call depth, and the program waits until the client
-/// resumes or ends it.
-pub(super) fn stop_at_exception(
-    session: &SharedSession,
-    error: &bn_diag::Diagnostic,
-    description: &str,
-    frames: &[bn_interp::DebugTrapFrame],
-) {
-    let (lock, condvar) = &**session;
-    let Ok(mut state) = lock.lock() else { return };
-    if !state.stop_on_runtime_error || state.terminate {
-        return;
-    }
-    let state_ref = &mut *state;
-    for frame in state_ref
-        .frame
-        .iter_mut()
-        .chain(state_ref.callers.iter_mut())
-    {
-        frame.view = frames
-            .iter()
-            .find(|kept| kept.depth == frame.depth)
-            .map(|kept| kept.view.clone());
-    }
-    state.exception = Some((error.code.to_owned(), description.to_owned()));
-    state.step = None;
-    state.pause_requested = false;
-    state.paused = true;
-    state.events.push(json!({
-        "type": "event",
-        "event": "stopped",
-        "body": {"reason": "exception", "threadId": 1}
-    }));
-    condvar.notify_all();
-    while state.paused && !state.terminate {
-        state = match condvar.wait(state) {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-    }
+/// The frame the references of `place` are about.
+fn referred(session: &SharedSession, place: u64) -> Option<u64> {
+    let Some(other) = place.checked_sub(OTHER_THREADS) else {
+        return Some(place.max(TOP_FRAME));
+    };
+    let state = session.0.lock().ok()?;
+    state.numbers.frame_of(other)
 }
 
 /// The `exceptionInfo` body of the runtime error the program is stopped at.
@@ -128,6 +105,36 @@ pub(super) fn exception_info(session: &SharedSession) -> Option<Value> {
     }))
 }
 
+/// Values for a list that one message holds.
+#[derive(Default)]
+pub(super) struct MessageList {
+    values: Vec<Value>,
+    bytes: usize,
+}
+
+impl MessageList {
+    /// Adds `value`, or tells that the message has no room for it; the first
+    /// one always fits.
+    pub(super) fn push(&mut self, value: Value) -> bool {
+        let bytes = self.bytes + serialized_bytes(&value);
+        let fits = self.values.is_empty() || bytes <= MAX_LIST_RESPONSE_BYTES;
+        if fits {
+            self.bytes = bytes;
+            self.values.push(value);
+        }
+        fits
+    }
+
+    pub(super) fn into_values(self) -> Vec<Value> {
+        self.values
+    }
+}
+
+/// The bytes `value` and the comma after it take in a message.
+fn serialized_bytes(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(0, |text| text.len()) + 1
+}
+
 fn variable_json(variable: &bn_interp::DebugVariable, reference: u64) -> Value {
     json!({"name": variable.name, "value": cut(variable.value.clone()), "variablesReference": reference})
 }
@@ -138,11 +145,10 @@ fn within_a_message(variables: Vec<Value>) -> Vec<Value> {
     let mut left = MAX_LIST_RESPONSE_BYTES;
     let mut shown = Vec::with_capacity(variables.len());
     for mut variable in variables {
-        let size = |variable: &Value| serde_json::to_vec(variable).map_or(0, |text| text.len()) + 1;
-        if size(&variable) > left {
+        if serialized_bytes(&variable) > left {
             variable["value"] = json!(CUT);
         }
-        let Some(rest) = left.checked_sub(size(&variable)) else {
+        let Some(rest) = left.checked_sub(serialized_bytes(&variable)) else {
             break;
         };
         left = rest;
@@ -157,13 +163,11 @@ pub(super) fn variables_response(session: &SharedSession, request: &Value) -> Va
         .and_then(|arguments| arguments.get("variablesReference"))
         .and_then(Value::as_u64)
         .unwrap_or(LOCALS);
-    let frame = (reference / FRAME_REFERENCES).max(1);
-    let base = if frame == 1 {
-        0
-    } else {
-        frame * FRAME_REFERENCES
-    };
-    let view = frame_view(session, frame);
+    let place = reference / FRAME_REFERENCES;
+    let base = place * FRAME_REFERENCES;
+    let view = referred(session, place)
+        .map(|frame| frame_view(session, frame))
+        .unwrap_or_default();
     let variables = match reference % FRAME_REFERENCES {
         LOCALS => view
             .variables
@@ -198,16 +202,24 @@ pub(super) fn variables_response(session: &SharedSession, request: &Value) -> Va
     json!({"variables": within_a_message(variables)})
 }
 
-/// The debug console without the interpreter: the value of a kept variable, `:arc` (every live object) or
-/// `:arc name` (the ARC record of the object a variable holds).
+/// The innermost frame of the thread the frame of `request` is of.
+fn innermost_view(session: &SharedSession, request: &Value) -> bn_interp::DebugView {
+    let asked = request["arguments"]["frameId"].as_u64();
+    let innermost = asked.and_then(|frame| {
+        let state = session.0.lock().ok()?;
+        let (_, calls_out) = state.numbers.thread_of(frame)?;
+        frame.checked_sub(u64::try_from(calls_out).ok()?)
+    });
+    frame_view(session, innermost.unwrap_or(TOP_FRAME))
+}
+
+/// The debug console without the interpreter: the value of a kept variable,
+/// `:arc` (every live object) or `:arc name` (the ARC record of the object a
+/// variable holds), in the innermost frame.
 pub(super) fn evaluate_response(session: &SharedSession, request: &Value) -> Value {
-    let expression = request
-        .get("arguments")
-        .and_then(|arguments| arguments.get("expression"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    let view = frame_view(session, 1);
+    let expression = request["arguments"]["expression"].as_str();
+    let expression = expression.unwrap_or_default().trim();
+    let view = innermost_view(session, request);
     let find = |name: &str| view.variables.iter().find(|variable| variable.name == name);
     let value = if expression == ":arc" {
         let objects = view

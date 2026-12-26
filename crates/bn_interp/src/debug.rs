@@ -7,6 +7,7 @@
 //! the executor calls, the views of a frame, and the frames a runtime
 //! error leaves.
 
+use crate::{KeptBindings, KeptView};
 use bn_diag::Diagnostic;
 use bn_ir::watch::{OperationType, Watch};
 
@@ -53,7 +54,14 @@ pub struct DebugAnswer {
 /// program.
 pub trait DebugPause {
     /// The bindings of the frame and the live objects.
-    fn view(&self) -> DebugView;
+    fn view(&self) -> KeptView;
+
+    /// The bindings alone, to be shown later or never.
+    fn bindings(&self) -> KeptBindings;
+
+    /// Whether the instruction may wait for something outside this run: an
+    /// `AWAIT`, an `INPUT`, a call to a library or to `HOST`.
+    fn may_wait(&self) -> bool;
 
     /// The value of `watch` in the frame; `operation` is the typing rule of
     /// the operators, which the frontend owns.
@@ -78,12 +86,12 @@ pub(crate) type DebugViewControl<'a> =
 /// One frame a runtime error left, as it was when the error left it: its
 /// function, call depth, the statement that failed or the call that led
 /// to the failure, and its bindings.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct DebugTrapFrame {
     pub function: String,
     pub depth: usize,
     pub span: bn_source::Span,
-    pub view: DebugView,
+    pub view: KeptView,
 }
 
 /// Frames a runtime error keeps for a debugger, the innermost first; a
@@ -99,6 +107,61 @@ pub(crate) type DebugTrap<'a> = &'a mut dyn FnMut(&Diagnostic, &[DebugTrapFrame]
 /// Tells whether the statement at a span can name a binding: the IR keeps the
 /// slot of a binding after its block, and the frontend knows the block.
 pub(crate) type BindingReach<'a> = &'a dyn Fn(bn_ir::SymbolId, bn_source::Span) -> bool;
+
+/// The debugger of a program, which its [`crate::HostEnv`] carries to every
+/// run the program starts: an `ASYNC` task, a task of a library's queue, a
+/// handler, a callback.
+pub trait Debugger: Send + Sync {
+    /// Watches the run of `function` that starts on this thread, until the
+    /// result is dropped. It may block.
+    fn begin(&self, function: &str) -> Box<dyn DebugRun>;
+}
+
+/// One run of the program's code under a debugger.
+pub trait DebugRun {
+    /// The run comes to the instruction at `span`; it may block, as a paused
+    /// debugger does.
+    fn arrive(
+        &self,
+        function: &str,
+        depth: usize,
+        span: bn_source::Span,
+        pause: &dyn DebugPause,
+    ) -> DebugDecision;
+
+    /// `error` is about to end the run and left `frames`, as for [`DebugTrap`].
+    fn fails(&self, error: &Diagnostic, frames: &[DebugTrapFrame]);
+
+    /// Whether the statement at `span` can name `symbol`.
+    fn reaches(&self, symbol: bn_ir::SymbolId, span: bn_source::Span) -> bool;
+}
+
+/// Runs `f` on a fresh executor of `module`, for the run of `function` that a
+/// task or a callback is, under the debugger of `host` when it has one.
+pub(crate) fn on_isolated_executor<'a, R>(
+    module: &'a bn_ir::ValidatedModule,
+    function: &str,
+    input: &'a mut dyn std::io::BufRead,
+    output: &'a mut dyn std::io::Write,
+    host: &'a crate::HostEnv,
+    f: impl FnOnce(&mut crate::Executor<'a, '_>) -> Result<R, Diagnostic>,
+) -> Result<R, Diagnostic> {
+    let Some(debugger) = &host.debugger else {
+        let mut executor = crate::Executor::new(module, input, output, host, None, None, None);
+        return f(&mut executor);
+    };
+    let run = debugger.begin(function);
+    let mut control = |function: &str, depth, span, pause: &dyn DebugPause| {
+        run.arrive(function, depth, span, pause)
+    };
+    let mut trap = |error: &Diagnostic, frames: &[DebugTrapFrame]| run.fails(error, frames);
+    let reach = |symbol, span| run.reaches(symbol, span);
+    let mut executor =
+        crate::Executor::new(module, input, output, host, None, Some(&mut control), None);
+    executor.debug_reach = Some(&reach);
+    executor.debug_trap = Some(&mut trap);
+    f(&mut executor).inspect_err(|error| executor.trap(error))
+}
 
 /// Who watches a run: a read-only hook, a debugger's control and trap, a
 /// tracer.

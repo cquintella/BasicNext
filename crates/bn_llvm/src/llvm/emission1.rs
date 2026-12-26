@@ -147,7 +147,7 @@ pub(crate) fn lower_scalar_instruction(
             let Some(nest) = vectors::nest(ty) else {
                 unreachable!()
             };
-            nest.emit_default(text, destination.0, strings);
+            nest.emit_default(text, destination.0, strings, state);
         }
         Instruction::Default {
             destination,
@@ -411,7 +411,7 @@ pub(crate) fn lower_scalar_instruction(
                         bn_catalog::text("llvm", "msg.validated_vector_element_type")
                     ),
                 }
-                text.emit(I::store(array.clone(), O::zero_initializer(), base.clone()));
+                vectors::emit_zero(text, &array, base.clone());
             }
             text.assign(format!("vecdefaultptr{dest}"), I::gep(array, base, at(0)));
             let fat = T::struct_of([T::Ptr, T::I32]);

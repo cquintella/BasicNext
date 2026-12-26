@@ -31,13 +31,17 @@ mod class_reach;
 mod collections;
 mod compare;
 mod debug;
+/// The binding [`DebugRun::reaches`] is asked about.
+pub use bn_ir::SymbolId;
 pub(crate) use debug::{
     BindingReach, DebugControl, DebugHook, DebugTrap, DebugViewControl, Observers,
 };
 pub use debug::{
-    DEBUG_TRAP_FRAMES, DebugAnswer, DebugDecision, DebugPause, DebugTrapFrame, DebugVariable,
-    DebugView,
+    DEBUG_TRAP_FRAMES, DebugAnswer, DebugDecision, DebugPause, DebugRun, DebugTrapFrame,
+    DebugVariable, DebugView, Debugger,
 };
+
+pub use executor::{KeptBindings, KeptView};
 
 mod diagnostics;
 pub mod error_stream;
@@ -103,8 +107,8 @@ use temporal_ops::{is_temporal_builtin, temporal_call};
 use bn_diag::Diagnostic;
 pub use bn_ir::Module;
 use bn_ir::{
-    BinaryOp, Function, Instruction, ModuleId, SymbolId, Terminator, UnaryOp, ValidatedModule,
-    ValueId, validate_module,
+    BinaryOp, Function, Instruction, ModuleId, Terminator, UnaryOp, ValidatedModule, ValueId,
+    validate_module,
 };
 use bn_runtime::{Handle, Heap};
 use bn_source::Span;
@@ -130,6 +134,8 @@ pub struct HostEnv {
     run_failures: run_failure::RunFailures,
     /// Files libraries hold open until `file_close`; shared with the program's tasks.
     library_files: LibraryFiles,
+    /// Watches the tasks and callbacks of the program too.
+    debugger: Option<std::sync::Arc<dyn Debugger>>,
 }
 
 impl std::fmt::Debug for HostEnv {
@@ -156,6 +162,7 @@ impl Clone for HostEnv {
             error_stream: self.error_stream.clone(),
             run_failures: self.run_failures.clone(),
             library_files: std::sync::Arc::clone(&self.library_files),
+            debugger: self.debugger.clone(),
         }
     }
 }
@@ -213,6 +220,7 @@ impl HostEnv {
             error_stream: error_stream::ErrorStream::standard(),
             run_failures: run_failure::RunFailures::default(),
             library_files: LibraryFiles::default(),
+            debugger: None,
         }
     }
 
@@ -605,25 +613,26 @@ fn execute_named_flow_with_host(
     // A fresh module copy: the handles it opens end with it (0.7.md,
     // "Isolation and conformance").
     bn_copy_abi::run(|| {
-        let mut executor = Executor::new(module, input, output, host, None, None, None);
-        for (argument, share) in arguments.iter_mut().zip(shares) {
-            if let (Value::LibraryHandle { id, .. }, Some(share)) = (argument, share) {
-                *id = executor
-                    .arc
-                    .adopt_library(share, bn_rt::arc::Site::default())
-                    .map_err(|error| {
-                        runtime_error(
-                            bn_diag::DiagId::INVALID_IR,
-                            error.to_string(),
-                            default_span(),
-                        )
-                    })?
-                    .bits();
+        debug::on_isolated_executor(module, name, input, output, host, |executor| {
+            for (argument, share) in arguments.iter_mut().zip(shares) {
+                if let (Value::LibraryHandle { id, .. }, Some(share)) = (argument, share) {
+                    *id = executor
+                        .arc
+                        .adopt_library(share, bn_rt::arc::Site::default())
+                        .map_err(|error| {
+                            runtime_error(
+                                bn_diag::DiagId::INVALID_IR,
+                                error.to_string(),
+                                default_span(),
+                            )
+                        })?
+                        .bits();
+                }
             }
-        }
-        let outcome = executor.function(function, arguments);
-        executor.drain_library_objects();
-        outcome
+            let outcome = executor.function(function, arguments);
+            executor.drain_library_objects();
+            outcome
+        })
     })
 }
 
@@ -649,46 +658,47 @@ pub(crate) fn execute_callback_with_host(
     output: &mut dyn Write,
     host: &HostEnv,
 ) -> Result<Flow, Diagnostic> {
-    let mut executor = Executor::new(module, input, output, host, None, None, None);
-    let mut arguments = Vec::with_capacity(resolved_arguments.len());
-    for arg in resolved_arguments {
-        match arg {
-            CallbackArgument::Value(value) => arguments.push(value),
-            CallbackArgument::LibraryHandle {
-                provider,
-                kind,
-                address,
-            } => {
-                let qualified = format!("{provider}.{kind}");
-                let id = executor
-                    .arc
-                    .register_library(
-                        std::borrow::Cow::Owned(qualified),
-                        address,
-                        None,
-                        bn_rt::arc::Site::default(),
-                    )
-                    .bits();
-                arguments.push(Value::library_handle(
-                    shared_string(provider),
-                    shared_string(kind),
-                    id,
-                ));
-            }
-            CallbackArgument::OpaqueHandle { provider, kind, id } => {
-                let count = executor.borrowed_callback_handles.entry(id).or_insert(0);
-                *count = count.saturating_add(1);
-                arguments.push(Value::library_handle(
-                    shared_string(provider),
-                    shared_string(kind),
-                    id,
-                ));
+    debug::on_isolated_executor(module, &function.name, input, output, host, |executor| {
+        let mut arguments = Vec::with_capacity(resolved_arguments.len());
+        for arg in resolved_arguments {
+            match arg {
+                CallbackArgument::Value(value) => arguments.push(value),
+                CallbackArgument::LibraryHandle {
+                    provider,
+                    kind,
+                    address,
+                } => {
+                    let qualified = format!("{provider}.{kind}");
+                    let id = executor
+                        .arc
+                        .register_library(
+                            std::borrow::Cow::Owned(qualified),
+                            address,
+                            None,
+                            bn_rt::arc::Site::default(),
+                        )
+                        .bits();
+                    arguments.push(Value::library_handle(
+                        shared_string(provider),
+                        shared_string(kind),
+                        id,
+                    ));
+                }
+                CallbackArgument::OpaqueHandle { provider, kind, id } => {
+                    let count = executor.borrowed_callback_handles.entry(id).or_insert(0);
+                    *count = count.saturating_add(1);
+                    arguments.push(Value::library_handle(
+                        shared_string(provider),
+                        shared_string(kind),
+                        id,
+                    ));
+                }
             }
         }
-    }
-    let outcome = executor.function(function, arguments);
-    executor.drain_library_objects();
-    outcome
+        let outcome = executor.function(function, arguments);
+        executor.drain_library_objects();
+        outcome
+    })
 }
 
 /// Executes a module after the language validator has produced its proof
@@ -826,7 +836,7 @@ pub fn execute_validated_with_host_debug_control(
     debug_control: DebugViewControl<'_>,
 ) -> Result<u8, Diagnostic> {
     let mut control = |function: &str, depth: usize, span: Span, pause: &dyn DebugPause| {
-        debug_control(function, depth, span, &pause.view())
+        debug_control(function, depth, span, &pause.view().shown())
     };
     execute_with_host_inner(
         validated,
@@ -961,23 +971,6 @@ fn execute_with_host_inner(
             start.span,
         )),
     }
-}
-
-/// Runs `f` against a fresh executor for `module` and `host`, with no input
-/// and discarded output. Libraries use it to run BN code off the main
-/// executor (library request callbacks).
-pub fn run_isolated<R>(
-    module: &ValidatedModule,
-    host: &HostEnv,
-    f: impl FnOnce(&mut dyn provider::CoreContext) -> R,
-) -> R {
-    // A fresh module copy, as for an `ASYNC` task.
-    bn_copy_abi::run(|| {
-        let mut input = std::io::Cursor::new(Vec::<u8>::new());
-        let mut output = Vec::<u8>::new();
-        let mut executor = Executor::new(module, &mut input, &mut output, host, None, None, None);
-        f(&mut executor)
-    })
 }
 
 enum Flow {
