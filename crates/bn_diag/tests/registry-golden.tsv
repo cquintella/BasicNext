@@ -102,4 +102,4 @@ UNRESOLVED_TYPE	UNRESOLVED_TYPE	Error	message:Text
 UNUSED_BINDING	unused-binding	Warning	name:Text
 UNUSED_IMPORT	unused-import	Warning	module:Text
 USE_AFTER_RELEASE	use-after-release	Error	detail:Text
-VECTOR_LENGTH_MISMATCH	VECTOR_LENGTH_MISMATCH	Error	message:Text
+VECTOR_LENGTH_MISMATCH	VECTOR_LENGTH_MISMATCH	Error	message:Text,cause:Text,help:Text

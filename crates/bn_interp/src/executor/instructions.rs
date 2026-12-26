@@ -225,11 +225,7 @@ impl Executor<'_, '_> {
                     (symbols.get(*symbol), &stored)
                     && previous.len() != next.len()
                 {
-                    return Err(runtime_error(
-                        bn_diag::DiagId::VECTOR_LENGTH_MISMATCH,
-                        "assigned vector length differs from the declared length",
-                        *span,
-                    ));
+                    return Err(Diagnostic::vector_assignment_length(*span));
                 }
                 if let Some(emitter) = self.emitter.as_deref_mut() {
                     emitter.emit(&Event::VariableWrite {

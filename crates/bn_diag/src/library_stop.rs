@@ -36,14 +36,28 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
                 ),
             ),
         ],
-        DiagId::VECTOR_LENGTH_MISMATCH => vec![(
-            "message",
-            bn_catalog::fill(
-                "modules",
-                "library_stop.lengths_differ",
-                &[("member", &member)],
+        DiagId::VECTOR_LENGTH_MISMATCH => vec![
+            (
+                "message",
+                bn_catalog::fill(
+                    "modules",
+                    "library_stop.lengths_differ",
+                    &[("member", &member)],
+                ),
             ),
-        )],
+            (
+                "cause",
+                bn_catalog::fill(
+                    "modules",
+                    "library_stop.lengths_differ.cause",
+                    &[("member", &member)],
+                ),
+            ),
+            (
+                "help",
+                bn_catalog::text("modules", "library_stop.lengths_differ.help").to_owned(),
+            ),
+        ],
         DiagId::FORMAT_OUT_OF_RANGE => vec![(
             "message",
             bn_catalog::fill(

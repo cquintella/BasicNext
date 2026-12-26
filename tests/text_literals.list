@@ -1140,7 +1140,6 @@ crates/bn_interp/src/executor/instructions.rs	prose	Phi must be resolved by the 
 crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
 crates/bn_interp/src/executor/instructions.rs	prose	STATIC {class}.{field} has no value
 crates/bn_interp/src/executor/instructions.rs	prose	TakeMember needs an object
-crates/bn_interp/src/executor/instructions.rs	prose	assigned vector length differs from the declared length
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
 crates/bn_interp/src/executor/instructions.rs	prose	binding has no value
