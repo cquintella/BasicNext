@@ -6,8 +6,14 @@
 // Lowering of `RELEASE` (heap values and HOST handles), static fields,
 // object field and member stores, and class initialization.
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
+use super::traps::{Fact, emit_trap};
 use super::*;
-use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::ir::{ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+
+/// The initialization flag of a class, `0` before its first use: its
+/// initializers are running, or they ended.
+const CLASS_RUNNING: i64 = 1;
+const CLASS_READY: i64 = 2;
 
 /// STRUCT fields are inline. Crossing a class field requires loading the
 /// referenced object before applying the next owner's layout.
@@ -94,19 +100,39 @@ pub(crate) fn lower_ownership_emission(
             let n = state.continuation_count;
             state.continuation_count += 1;
             let tag = format!("{}{n}", sanitize_symbol(class));
-            text.assign(format!("initflag{tag}"), I::load(T::I1, O::global(&flag)));
+            let is = |text: &mut crate::ir::LlvmModule, name: String, value: i64| {
+                let loaded = O::reg(format!("initflag{tag}"));
+                text.assign(&name, I::icmp(ICmpCond::Eq, T::I8, loaded, O::int(value)));
+                O::reg(name)
+            };
+            text.assign(format!("initflag{tag}"), I::load(T::I8, O::global(&flag)));
+            let ready = is(text, format!("initready{tag}"), CLASS_READY);
             text.emit(I::cond_br(
-                O::reg(format!("initflag{tag}")),
+                ready,
                 format!("initdone{tag}"),
-                format!("initrun{tag}"),
+                format!("initopen{tag}"),
             ));
-            state.control_flow.label(text, format!("initrun{tag}"));
-            text.emit(I::store(T::I1, O::bool(true), O::global(&flag)));
+            state.control_flow.label(text, format!("initopen{tag}"));
+            let running = is(text, format!("initrunning{tag}"), CLASS_RUNNING);
+            emit_trap(
+                text,
+                block_id,
+                state,
+                &running,
+                format!("initrun{tag}"),
+                bn_diag::DiagId::STATIC_INITIALIZATION_CYCLE,
+                vec![(
+                    "message",
+                    Fact::Text(bn_diag::trap_texts::static_initialization_reentered(class)),
+                )],
+            );
+            text.emit(I::store(T::I8, O::int(CLASS_RUNNING), O::global(&flag)));
             if let Some(init) = module.function_of_kind(FunctionKind::Init, class) {
                 let init = llvm_function_symbol(&init.name);
                 text.emit(I::call(T::Void, &init, vec![]));
                 super::run_exits::emit_check(text, block_id, state);
             }
+            text.emit(I::store(T::I8, O::int(CLASS_READY), O::global(&flag)));
             text.emit(I::br(format!("initdone{tag}")));
             state.control_flow.label(text, format!("initdone{tag}"));
         }

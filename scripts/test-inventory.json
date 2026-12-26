@@ -1550,7 +1550,26 @@
     "bn_dap::test/crates/bn_dap/tests/pause.rs::a_pause_before_the_wait_begins_stops_too",
     "bn_dap::test/crates/bn_dap/tests/pause.rs::a_pause_stops_a_program_that_waits_for_input",
     "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_client_that_does_not_read_holds_the_next_thread",
-    "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_thread_that_comes_to_no_statement_shows_its_stack_alone"
+    "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_thread_that_comes_to_no_statement_shows_its_stack_alone",
+    "bn::test/kept_operands::kept_operands::an_argument_outlives_the_place_it_was_read_from",
+    "bn::test/kept_operands::kept_operands::a_receiver_outlives_the_place_it_was_read_from",
+    "bn::test/kept_operands::kept_operands::an_operand_outlives_a_call_in_a_later_operand",
+    "bn::test/kept_operands::kept_operands::a_place_outlives_a_call_in_the_value_it_receives",
+    "bn::test/kept_operands::kept_operands::a_text_outlives_a_loop_that_replaces_it",
+    "bn::test/kept_operands::kept_operands::a_kept_object_is_destroyed_once_after_its_statement",
+    "bn::test/kept_operands::kept_operands::a_function_never_sees_its_argument_change",
+    "bn::test/kept_operands::kept_operands::a_loop_visits_what_its_source_held_at_the_start",
+    "bn::test/kept_operands::kept_operands::the_copies_of_a_loop_end_with_it",
+    "bn::test/kept_operands::kept_operands::a_store_below_an_object_in_a_static_field_reaches_the_object",
+    "bn::test/static_initialization::static_initialization::a_stop_in_a_static_initializer_ends_the_program",
+    "bn::test/static_initialization::static_initialization::a_stop_reaches_the_program_through_another_class",
+    "bn::test/static_initialization::static_initialization::a_value_on_its_way_to_a_class_that_stops_is_released",
+    "bn::test/static_initialization::static_initialization::two_classes_that_wait_for_each_other_are_a_cycle",
+    "bn::test/static_initialization::static_initialization::a_class_that_calls_itself_while_it_is_initialized_is_a_cycle",
+    "bn::test/static_initialization::static_initialization::a_class_is_initialized_once_and_in_order",
+    "bn::test/static_initialization::static_initialization::a_task_initializes_its_own_classes",
+    "bn::test/kept_operands::kept_operands::an_increment_does_not_change_an_operand_already_read",
+    "bn::test/kept_operands::kept_operands::a_value_inside_a_literal_outlives_its_place"
   ],
   "matrices": [
     {

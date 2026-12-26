@@ -1084,7 +1084,6 @@ crates/bn_interp/src/executor.rs	prose	value conversion
 crates/bn_interp/src/executor/arc_verifier.rs	prose	ARC verifier: {}{} has strong count {} but the program holds {references} strong reference(s)
 crates/bn_interp/src/executor/calls.rs	identifier	HOST.
 crates/bn_interp/src/executor/calls.rs	prose	function dispatch
-crates/bn_interp/src/executor/class_initialization.rs	prose	STATIC initialization of {class} reentered
 crates/bn_interp/src/executor/debug_view.rs	prose	id {}, strong {}, generation {}
 crates/bn_interp/src/executor/debug_view.rs	prose	→ dead (NULL)
 crates/bn_interp/src/executor/fields.rs	prose	field assignment

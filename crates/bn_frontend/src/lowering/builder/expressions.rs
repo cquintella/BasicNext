@@ -323,7 +323,7 @@ impl Builder<'_> {
                 if let Some(tested) = crate::tested_names::tested_name(right) {
                     return self.named_test(destination, tested, left, right, expression.span);
                 }
-                let left = self.expression(left)?;
+                let left = self.operand(left, std::slice::from_ref(right), false)?;
                 let right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
                 } else {
@@ -340,10 +340,7 @@ impl Builder<'_> {
             }
             ExpressionKind::AsyncCoreSubmit { target, arguments } => {
                 let task = self.expression(target)?;
-                let mut args = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    args.push(self.expression(argument)?);
-                }
+                let args = self.operands(arguments, false)?;
                 Instruction::DispatchSubmit {
                     destination,
                     callee: None,
@@ -380,10 +377,7 @@ impl Builder<'_> {
                         .clone()
                         .ok_or_else(|| ir_error("SUPER call has no receiver", expression.span))?;
                     let receiver = self.load(receiver, receiver_type, expression.span);
-                    let mut values = Vec::new();
-                    for argument in arguments {
-                        values.push(self.expression(argument)?);
-                    }
+                    let values = self.operands(arguments, true)?;
                     self.emit_super_construction(&owner, receiver, values, expression.span);
                     self.emit_derived_fields(receiver, expression.span);
                     Instruction::Constant {
@@ -498,10 +492,7 @@ impl Builder<'_> {
                 span: expression.span,
             },
             ExpressionKind::Vector { values } => {
-                let mut elements = values
-                    .iter()
-                    .map(|value| self.expression(value))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut elements = self.operands(values, false)?;
                 // The vector takes an owned reference for each element.
                 elements = elements
                     .into_iter()
@@ -526,7 +517,7 @@ impl Builder<'_> {
                     });
                     value
                 } else {
-                    self.expression(object)?
+                    self.operand(object, std::slice::from_ref(index), false)?
                 };
                 Instruction::Index {
                     destination,

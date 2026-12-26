@@ -103,7 +103,8 @@ impl Builder<'_> {
                     // The place first, then the value (0.7.md, "Evaluation
                     // order"); the write uses that one place.
                     let target_type = expression_type(self.model, target)?;
-                    let place = self.resolve_place(target)?;
+                    let mut place = self.resolve_place(target)?;
+                    self.keep_place(&mut place, value);
                     self.check_destructor_assignment(&place, value)?;
                     let result = self.expression(value)?;
                     self.patch_await_type(result, target_type.clone());
@@ -118,10 +119,7 @@ impl Builder<'_> {
                 stream,
                 span,
             } => {
-                let values = values
-                    .iter()
-                    .map(|value| self.expression(value))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let values = self.operands(values, false)?;
                 self.emit(Instruction::Print {
                     values,
                     stream: *stream,
@@ -255,8 +253,12 @@ impl Builder<'_> {
         else {
             panic!("the parser writes a compound assignment with a binary value");
         };
-        let place = self.resolve_place(target)?;
-        let current = self.read_place_as(&place, read)?;
+        let mut place = self.resolve_place(target)?;
+        self.keep_place(&mut place, right);
+        let mut current = self.read_place_as(&place, read)?;
+        if self.may_run_code(right) {
+            current = self.keep(current, read.span);
+        }
         let operand = self.expression(right)?;
         let result = self.value();
         let binary_op = bn_ir::BinaryOp::from_name(operator).ok_or_else(|| {
@@ -595,7 +597,7 @@ impl Builder<'_> {
             }
             ForHeader::Each { iterable, .. } => {
                 let symbol = self.symbol(binding_span)?;
-                let vector = self.expression(iterable)?;
+                let vector = self.iterated(iterable, body)?;
                 let vector_ty = expression_type(self.model, iterable)?;
                 let element_type = type_at(self.model, binding_span)?;
                 let exit = self.block();

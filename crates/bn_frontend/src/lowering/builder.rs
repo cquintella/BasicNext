@@ -16,6 +16,8 @@ mod destructuring;
 mod expression_lowering;
 #[path = "builder/expressions.rs"]
 mod expressions;
+#[path = "builder/kept_operands.rs"]
+mod kept_operands;
 #[path = "builder/ownership.rs"]
 pub(crate) mod ownership;
 #[path = "builder/places.rs"]
@@ -27,6 +29,7 @@ mod tested_names;
 #[path = "builder/typed_call.rs"]
 mod typed_call;
 
+use crate::lowering::program_lowering::INIT_RUNS_CODE;
 pub(super) use expression_lowering::ExpressionLowering;
 
 impl<'a> Builder<'a> {
@@ -215,6 +218,10 @@ impl<'a> Builder<'a> {
             class: class.into(),
             span,
         });
+        // Its initializers run here, and one may stop.
+        if self.methods.contains(&format!("{class}{INIT_RUNS_CODE}")) {
+            self.stop_check(span);
+        }
     }
 
     pub(super) fn load(&mut self, symbol: SymbolId, ty: Type, span: Span) -> ValueId {
@@ -273,7 +280,13 @@ impl<'a> Builder<'a> {
                     base = nested;
                 }
                 path.reverse();
-                if let ExpressionKind::Name { .. } = &base.kind {
+                // `G.node.text`, with an object in the `STATIC` field `node`, is a
+                // member of that object, not a `STATIC` field.
+                let below_static = is_namespace_type(&expression_type(self.model, base)?)
+                    && !is_namespace_type(&expression_type(self.model, object)?);
+                if let ExpressionKind::Name { .. } = &base.kind
+                    && !below_static
+                {
                     let object_type = expression_type(self.model, base)?;
                     if is_namespace_type(&object_type) {
                         let class = self
@@ -385,10 +398,7 @@ impl<'a> Builder<'a> {
                 "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
             )
         {
-            let values = arguments
-                .iter()
-                .map(|argument| self.expression(argument))
-                .collect::<Result<Vec<_>, _>>()?;
+            let values = self.operands(arguments, false)?;
             let function = if name == bn_ir::names::REQUIRE_LIVE {
                 let destination = self.value();
                 self.emit(Instruction::Constant {
@@ -422,9 +432,7 @@ impl<'a> Builder<'a> {
                     .ok_or_else(|| ir_error("SUPER member has no receiver", callee.span))?;
                 let receiver = self.load(receiver, receiver_type, callee.span);
                 let mut values = vec![receiver];
-                for argument in arguments {
-                    values.push(self.expression(argument)?);
-                }
+                values.extend(self.operands(arguments, true)?);
                 return Ok((
                     self.function_constant(
                         &format!("@super:{}{}.{}", self.prefix, owner, name),
@@ -436,7 +444,7 @@ impl<'a> Builder<'a> {
             let object_type = expression_type(self.model, object)?;
             let member_type = expression_type(self.model, callee)?;
             if matches!(member_type, Type::Function { .. }) && !is_namespace_type(&object_type) {
-                let receiver = self.expression(object)?;
+                let receiver = self.operand(object, &[], true)?;
                 let owner = self
                     .model
                     .expression(callee.id)
@@ -453,17 +461,13 @@ impl<'a> Builder<'a> {
                 };
                 let callee = self.function_constant(&qualified, callee.span);
                 let mut values = vec![receiver];
-                for argument in arguments {
-                    values.push(self.expression(argument)?);
-                }
+                values.extend(self.operands(arguments, true)?);
                 return Ok((callee, values));
             }
         }
+        let runs_code = !self.is_plain_call(callee, arguments);
         let callee = self.expression(callee)?;
-        let mut values = Vec::new();
-        for argument in arguments {
-            values.push(self.expression(argument)?);
-        }
+        let values = self.operands(arguments, runs_code)?;
         Ok((callee, values))
     }
 
@@ -474,10 +478,7 @@ impl<'a> Builder<'a> {
         ty: Type,
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
-        let arguments = arguments
-            .iter()
-            .map(|argument| self.expression(argument))
-            .collect::<Result<Vec<_>, _>>()?;
+        let arguments = self.operands(arguments, true)?;
         let destination = self.value();
         let class = class_ir_name(&ty, type_name, &self.prefix);
         if type_name != "Error" && !is_numeric_type_name(type_name) {

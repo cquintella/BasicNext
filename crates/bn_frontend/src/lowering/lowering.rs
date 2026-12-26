@@ -49,6 +49,9 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
                     }
                 }
                 names.insert(format!("{prefix}{name}.$init"));
+                if statements.iter().any(static_initializer_runs_code) {
+                    names.insert(format!("{prefix}{name}{INIT_RUNS_CODE}"));
+                }
                 names.insert(format!("{prefix}{name}.$fields"));
                 names.insert(format!("{prefix}{name}.$release"));
                 if base_class.is_some()
@@ -902,4 +905,45 @@ fn lower_standard_class_methods(
         )?);
     }
     Ok(())
+}
+
+/// Marks, among the names of a class, that its `STATIC` initializers may run
+/// code of the program, and so stop it.
+pub(crate) const INIT_RUNS_CODE: &str = ".$init.$code";
+
+/// Whether `statement` is a `STATIC` field whose value is more than an
+/// expression over literals.
+fn static_initializer_runs_code(statement: &Statement) -> bool {
+    let Statement::Binding {
+        is_static: true,
+        initializer,
+        type_ref,
+        ..
+    } = statement
+    else {
+        return false;
+    };
+    initializer.as_ref().map_or_else(
+        // The default of a `STRUCT` runs the initializers of its fields.
+        || {
+            type_ref.alternatives.iter().any(|atom| {
+                !is_numeric_type_name(&atom.name)
+                    && !matches!(atom.name.as_str(), "STRING" | "BOOLEAN" | "NULL" | "NA")
+            })
+        },
+        |value| !is_literal_value(value),
+    )
+}
+
+fn is_literal_value(value: &Expression) -> bool {
+    crate::stack::guarded(|| match &value.kind {
+        ExpressionKind::Literal(_) => true,
+        ExpressionKind::Unary { operand, .. } => is_literal_value(operand),
+        ExpressionKind::Cast { value, .. } => is_literal_value(value),
+        ExpressionKind::Binary { left, right, .. } => {
+            is_literal_value(left) && is_literal_value(right)
+        }
+        ExpressionKind::Vector { values } => values.iter().all(is_literal_value),
+        _ => false,
+    })
 }

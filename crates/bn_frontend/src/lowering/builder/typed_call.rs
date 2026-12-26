@@ -20,9 +20,9 @@ impl Builder<'_> {
         span: Span,
     ) -> Result<(ValueId, Vec<ValueId>), Diagnostic> {
         let callee = self.function_constant(&format!("#{}.{}", typed.module.0, typed.member), span);
+        let operands = self.operands(arguments, false)?;
         let mut values = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            let value = self.expression(argument)?;
+        for (argument, value) in arguments.iter().zip(operands) {
             let value = match &typed.operand {
                 Some(operand) if expression_type(self.model, argument)? != *operand => {
                     let destination = self.value();

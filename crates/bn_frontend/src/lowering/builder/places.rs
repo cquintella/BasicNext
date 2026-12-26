@@ -35,6 +35,12 @@ pub(super) struct Through<'e> {
     target: &'e Expression,
 }
 
+impl<'e> Through<'e> {
+    pub(super) const fn parent_mut(&mut self) -> &mut Place<'e> {
+        &mut self.parent
+    }
+}
+
 /// `target` without its trailing index suffixes, and those suffixes,
 /// innermost first: each index expression with the suffix it belongs to.
 fn peel_indices(target: &Expression) -> (&Expression, Vec<(&Expression, &Expression)>) {
@@ -95,7 +101,13 @@ impl Builder<'_> {
                 && self.struct_default_name(&object_type).is_some()
                 && !self.field_path_of_binding(object)?
             {
-                let parent = self.resolve_place(object)?;
+                let mut parent = self.resolve_place(object)?;
+                if index_nodes
+                    .iter()
+                    .any(|(index, _)| self.may_run_code(index))
+                {
+                    self.keep_objects(&mut parent);
+                }
                 let mut indices = Vec::with_capacity(index_nodes.len());
                 for (index, node) in index_nodes {
                     indices.push((self.expression(index)?, node));
@@ -311,6 +323,13 @@ impl Builder<'_> {
     ) -> Result<(), Diagnostic> {
         match place {
             Place::Direct { place, target } => {
+                // First: a `STOP` in an initializer of the class leaves the value
+                // with this statement, which releases it.
+                if let AssignPlace::Static { class, .. } | AssignPlace::StaticIndex { class, .. } =
+                    &place
+                {
+                    self.ensure_class(class, span);
+                }
                 let weak_target = matches!(&place, AssignPlace::Binding { symbol, .. } if self.weak_locals.contains(symbol))
                     || self.is_weak_field(target);
                 let (value, previous) = if self.is_arc(ty) && !weak_target {
@@ -495,7 +514,6 @@ impl Builder<'_> {
                 });
             }
             AssignPlace::Static { class, field } => {
-                self.ensure_class(&class, span);
                 self.emit(Instruction::StoreStatic {
                     previous,
                     value,
@@ -509,7 +527,6 @@ impl Builder<'_> {
                 field,
                 indices,
             } => {
-                self.ensure_class(&class, span);
                 self.emit(Instruction::SetStaticIndex {
                     previous,
                     indices,

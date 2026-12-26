@@ -10,7 +10,7 @@ impl Executor<'_, '_> {
             Some(ClassInit::Running) => {
                 return Err(runtime_error(
                     bn_diag::DiagId::STATIC_INITIALIZATION_CYCLE,
-                    format!("STATIC initialization of {class} reentered"),
+                    bn_diag::trap_texts::static_initialization_reentered(class),
                     span,
                 ));
             }
