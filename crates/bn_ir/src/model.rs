@@ -833,12 +833,29 @@ impl Module {
     /// `body` member): its name carries the library module's `#<id>.` prefix.
     #[must_use]
     pub fn is_library_body(&self, function: &Function) -> bool {
-        function
-            .name
-            .strip_prefix('#')
-            .and_then(|rest| rest.split_once('.'))
-            .and_then(|(id, _)| id.parse::<u32>().ok())
-            .is_some_and(|id| self.library_modules.contains_key(&ModuleId(id)))
+        self.library_body(function).is_some()
+    }
+
+    /// How a stop names `function`, a member a standard library writes in BN:
+    /// `Library.Class.Member`; `None` for any other function.
+    #[must_use]
+    pub fn library_body_name(&self, function: &Function) -> Option<String> {
+        let (library, member) = self.library_body(function)?;
+        let constructor = matches!(function.kind, FunctionKind::Init | FunctionKind::FieldInit)
+            .then(|| member.rsplit_once('.'))
+            .flatten()
+            .map(|(class, _)| crate::names::constructor_name(class));
+        Some(bn_diag::library_stop::member_name(
+            library,
+            constructor.as_deref().unwrap_or(member),
+        ))
+    }
+
+    /// The library that writes `function` in BN, and its name there.
+    fn library_body<'a>(&'a self, function: &'a Function) -> Option<(&'a str, &'a str)> {
+        let (id, member) = function.name.strip_prefix('#')?.split_once('.')?;
+        let library = self.standard_library_of(ModuleId(id.parse().ok()?))?;
+        Some((library, member))
     }
 
     /// Kind of the function named `name`, if it exists in this module.

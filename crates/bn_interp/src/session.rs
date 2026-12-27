@@ -283,7 +283,7 @@ impl InteractiveSession {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
-            in_library_body: false,
+            library_call: None,
             stop_in_program: false,
             session_bindings,
             session_captured_symbols: Some(session_captured),

@@ -294,8 +294,8 @@ const LABEL_END: char = '\u{6}';
 const SITE_FIELD: char = '\u{1f}';
 
 thread_local! {
-    /// The location of this thread's call into a library member written in
-    /// BN, `block\u{1f}indent`, set by emitted code around the call. Each
+    /// This thread's call into a library member written in BN,
+    /// `block\u{1f}indent\u{1f}member`: its location and how a stop names it, set by emitted code around the call. Each
     /// thread has its own: an `ASYNC` task's call never moves the place a
     /// trap on another thread is reported at.
     static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
@@ -310,23 +310,39 @@ pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char 
     LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
 }
 
-/// `text` with a library trap's marks replaced by the current call site.
+/// The text of the calling thread's call site, empty when it has none.
 #[allow(unsafe_code)] // Reads the call site's NUL-terminated constant.
+fn call_site_text() -> String {
+    let site = LIBRARY_CALL_SITE.with(Cell::get);
+    if site.is_null() {
+        return String::new();
+    }
+    // SAFETY: emitted code passes a NUL-terminated constant that lives
+    // as long as the program.
+    unsafe { CStr::from_ptr(site) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The library member written in BN the program called on this thread, as a
+/// stop names it; `None` outside one.
+pub(crate) fn called_member() -> Option<String> {
+    call_site_text()
+        .split(SITE_FIELD)
+        .nth(2)
+        .filter(|member| !member.is_empty())
+        .map(str::to_owned)
+}
+
+/// `text` with a library trap's marks replaced by the current call site.
 fn at_call_site(text: &str) -> String {
     if !text.contains(CALL_SITE) {
         return text.to_owned();
     }
-    let site = LIBRARY_CALL_SITE.with(Cell::get);
-    let site = if site.is_null() {
-        String::new()
-    } else {
-        // SAFETY: emitted code passes a NUL-terminated constant that lives
-        // as long as the program.
-        unsafe { CStr::from_ptr(site) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let (block, indent) = site.split_once(SITE_FIELD).unwrap_or((site.as_str(), "  "));
+    let site = call_site_text();
+    let mut fields = site.split(SITE_FIELD);
+    let block = fields.next().unwrap_or_default();
+    let indent = fields.next().unwrap_or("  ");
     let (head, rest) = text.split_once(CALL_SITE).unwrap_or((text, ""));
     let (label, notes) = rest.split_once(LABEL_END).unwrap_or(("", rest));
     let block = block.replace(SITE_LABEL, label);

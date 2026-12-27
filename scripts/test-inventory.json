@@ -7,6 +7,10 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::abi_c_library::a_broken_contract_names_the_member_called_and_the_native_one",
+    "bn::test/programs::abi_c_library::a_stop_in_a_callback_names_the_member_the_callback_called",
+    "bn::test/programs::abi_c_library::a_stop_names_the_member_that_ran_behind_an_indirect_call",
+    "bn::test/programs::abi_c_library::a_stop_names_the_member_the_program_called",
     "bn_ir::lib/bn_ir::binding::tests::binding_refuses_na_without_error_for_every_type_but_f64",
     "bn::test/gates::test_prereqs::a_build_beside_another_one_forgets_the_stamp",
     "bn_interp::lib/bn_interp::program_tests::host::what_is_kept_for_a_debugger_copies_no_vector_and_no_list_twice",

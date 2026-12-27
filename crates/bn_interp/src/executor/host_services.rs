@@ -45,6 +45,11 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
         (self.output, &mut self.arc)
     }
 
+    fn called_member(&self) -> Option<String> {
+        let program: &Module = self.module;
+        program.library_body_name(program.functions.get(self.library_call?)?)
+    }
+
     fn module(&self) -> &ValidatedModule {
         self.module
     }

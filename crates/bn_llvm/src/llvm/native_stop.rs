@@ -136,7 +136,9 @@ pub(crate) fn lower_stop_call(
             (T::I32, effective_status.clone()),
             (
                 T::Ptr,
-                O::global(crate::traps::stop_call_symbol(member, &declared)),
+                O::global(crate::traps::stop_call_symbol(
+                    site.state, member, &declared,
+                )),
             ),
         ],
     ));
@@ -145,13 +147,17 @@ pub(crate) fn lower_stop_call(
         &failed,
         I::icmp(ICmpCond::Ne, T::I32, effective_status, O::int(0)),
     );
+    // Inside a library member written in BN, the runtime names the member the
+    // program called (error.md; BDFL decision, 2026-12-26).
+    let called = (site.state.library_body.as_ref()).map(|_| crate::traps::called_member_slot());
+    let named = called.as_deref().unwrap_or(member);
     let mut entries = binding
         .stops
         .iter()
         .map(|id| {
             (
                 *id,
-                bn_diag::library_stop::facts(*id, member).unwrap_or_default(),
+                bn_diag::library_stop::facts(*id, named).unwrap_or_default(),
             )
         })
         .collect::<Vec<_>>();

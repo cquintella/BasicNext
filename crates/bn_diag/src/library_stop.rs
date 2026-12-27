@@ -87,6 +87,17 @@ pub fn member_name(library: &str, member: &str) -> String {
     format!("{library}.{public}")
 }
 
+/// The `detail` of a broken contract, `detail`, met while the program was in
+/// `called`: the member it called, then the native one `detail` names.
+#[must_use]
+pub fn reached_from(called: &str, detail: &str) -> String {
+    bn_catalog::fill(
+        "modules",
+        "library_stop.reached_from",
+        &[("called", &called), ("detail", &detail)],
+    )
+}
+
 /// Whether a descriptor may declare `id` as a stop: a host can fill its facts.
 #[must_use]
 pub fn is_declarable(id: DiagId) -> bool {

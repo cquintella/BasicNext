@@ -681,6 +681,86 @@ fn assert_stops_at_the_call(call: &str, code: &str) {
     assert_eq!(interpreted.2, compiled.2, "{call}: same diagnostic");
 }
 
+/// Runs `main` (declarations, then the body of `Start`, whose last line is the
+/// call): both backends give the same report, which has
+/// `named` in it and, when `private` is `None`, no private member.
+fn assert_stop_names(main: &str, named: &str, private: Option<&str>) {
+    let directory = shapes_program();
+    fs::write(
+        directory.join("main.bn"),
+        format!("IMPORT BNAbiShapes AS S\n\n{main}END FUNCTION\n"),
+    )
+    .expect("write the program");
+    let (status, _, interpreted) = outcome_of(&directory, "bni");
+    assert_eq!(status, Some(1), "bni: {interpreted}");
+    assert!(interpreted.contains(named), "not {named}: {interpreted}");
+    match private {
+        Some(native) => assert!(interpreted.contains(native), "not {native}: {interpreted}"),
+        None => assert!(!interpreted.contains("Native"), "private: {interpreted}"),
+    }
+    let (status, _, compiled) = outcome_of(&directory, "bnc");
+    assert_eq!(status, Some(1), "bnc: {compiled}");
+    assert_eq!(compiled, interpreted, "bnc and bni");
+}
+
+/// error.md: a stop names the member the program called, not the private one
+/// that signalled it, however deep it is.
+#[test]
+fn a_stop_names_the_member_the_program_called() {
+    for (call, named) in [
+        ("S.Guard.Check(-1)", "BNAbiShapes.Guard.Check"),
+        ("S.Guard.Check(-2)", "BNAbiShapes.Guard.Check"),
+        ("S.Guard.Outer(-1)", "BNAbiShapes.Guard.Outer"),
+    ] {
+        let main = format!("FUNCTION Start() AS VOID\n    PRINT {call}\n");
+        assert_stop_names(&main, named, None);
+    }
+}
+
+/// error.md: through an INTERFACE, a base class or a FUNCTION value, the
+/// member named is the one that ran.
+#[test]
+fn a_stop_names_the_member_that_ran_behind_an_indirect_call() {
+    for (made, declared, ran) in [
+        ("NEW S.Low()", "Gauge", "Low"),
+        ("NEW S.High()", "Gauge", "High"),
+        ("NEW S.Low()", "Low", "Low"),
+        ("S.HighAsLow()", "Low", "High"),
+    ] {
+        let main = format!(
+            "FUNCTION Measure(gauge AS S.{declared}) AS INT64\n    RETURN gauge.Read(-1)\nEND FUNCTION\n\n\
+             FUNCTION Start() AS VOID\n    PRINT Measure({made})\n"
+        );
+        assert_stop_names(&main, &format!("BNAbiShapes.{ran}.Read"), None);
+    }
+    for member in ["Check", "Outer"] {
+        let main = format!(
+            "FUNCTION Start() AS VOID\n    LET both AS FUNCTION(INT64) AS INT64 = S.Guard.Check\n    \
+             both = S.Guard.Outer\n    both = S.Guard.{member}\n    PRINT both(-1)\n"
+        );
+        assert_stop_names(&main, &format!("BNAbiShapes.Guard.{member}"), None);
+    }
+}
+
+/// error.md: the program's code between two library bodies calls the library
+/// itself, and that call is the one named.
+#[test]
+fn a_stop_in_a_callback_names_the_member_the_callback_called() {
+    let main = "FUNCTION Again(value AS INT64) AS INT64\n    RETURN S.Guard.Check(value)\nEND FUNCTION\n\n\
+                FUNCTION Start() AS VOID\n    PRINT S.Apply(Again)\n";
+    assert_stop_names(main, "BNAbiShapes.Guard.Check", None);
+}
+
+/// error.md: a broken contract names the member called, then the native one.
+#[test]
+fn a_broken_contract_names_the_member_called_and_the_native_one() {
+    assert_stop_names(
+        "FUNCTION Start() AS VOID\n    PRINT S.Guard.Silent(0)\n",
+        "BNAbiShapes.Guard.Silent: BNAbiShapes.Guard.NativeSilent",
+        Some("Guard.NativeSilent"),
+    );
+}
+
 #[test]
 fn a_member_that_does_not_stop_returns_its_value_on_both_backends() {
     let directory = stop_program("S.Shapes.StopDeclared(7)");

@@ -65,6 +65,13 @@ pub trait CoreContext {
     /// that need both without overlapping borrows.
     fn output_and_arc(&mut self) -> (&mut dyn std::io::Write, &mut bn_rt::arc::ArcCore);
 
+    /// The library member written in BN the program called and the run is
+    /// inside, as a stop names it (error.md; BDFL decision, 2026-12-26);
+    /// `None` when the program calls the native member itself.
+    fn called_member(&self) -> Option<String> {
+        None
+    }
+
     /// The validated IR being executed (import facts such as
     /// `filesystem_import`).
     fn module(&self) -> &ValidatedModule;

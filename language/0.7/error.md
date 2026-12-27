@@ -107,6 +107,14 @@ its module): a run-time stop inside that body is reported at the program's
 call to the member, with the stop's own diagnostic, not at a line of the
 library's module file (BDFL decision, 2026-11-26).
 
+A stop that names a library member names the one the program called at that
+place, never a member the library keeps for itself (BDFL decision, 2026-12-26).
+A call through an `INTERFACE`, a base class or a `FUNCTION` value names the
+member that ran. `LIBRARY_CONTRACT_BROKEN` names the member the program called
+and then the native member that broke the contract, which its author has to
+correct. A library body that calls program code is not on the way of a call that
+code makes: that call is the program's, and names the member it calls.
+
 ## No default value
 
 An `Error` has no default value (BDFL decision, 2026-10-05). A `LET`, a class or

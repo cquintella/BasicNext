@@ -2,7 +2,7 @@
 use super::*;
 use crate::ir::{ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use runtime_abi::*;
-use traps::Fact;
+use traps::{Fact, LibraryTarget};
 
 /// What an operation with a time zone can report.
 const ZONE_FAILURES: &[DiagId] = &[DiagId::INVALID_TIMEZONE, DiagId::FORMAT_OUT_OF_RANGE];
@@ -27,6 +27,45 @@ fn emit_temporal(
     );
     let ok = take_continuation(block_id, state);
     traps::emit_failure_trap(text, block_id, state, &O::reg(failed), ok, failures);
+}
+
+/// The library members a call of `target` may run, by the class of its
+/// receiver; `exact` when the call names its function.
+fn library_targets(module: &Module, target: &str, exact: bool) -> Vec<LibraryTarget> {
+    let body = |name: &str| {
+        let function = module
+            .functions
+            .iter()
+            .find(|function| function.name == name)?;
+        module.library_body_name(function)
+    };
+    let dispatched = (target.rsplit_once('.').filter(|_| !exact))
+        .map(|(owner, method)| bn_ir::dispatch::dispatch_targets(module, owner, method))
+        .unwrap_or_default();
+    let by_class = dispatched.into_iter().filter_map(|(class, function)| {
+        Some(LibraryTarget {
+            name: body(function)?,
+            selected_by: O::global(format!(".bn_cls_{}", crate::names::sanitize_symbol(class))),
+        })
+    });
+    let named = body(target).map(|name| LibraryTarget {
+        name,
+        selected_by: O::null(),
+    });
+    named.into_iter().chain(by_class).collect()
+}
+
+/// The library members written in BN the program uses as FUNCTION values.
+fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
+    (module.functions.iter())
+        .filter(|function| module.declared_parameters(&function.name).is_some())
+        .filter_map(|function| {
+            Some(LibraryTarget {
+                name: module.library_body_name(function)?,
+                selected_by: O::global(crate::names::llvm_function_symbol(&function.name)),
+            })
+        })
+        .collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -58,8 +97,11 @@ pub(crate) fn lower_call_instruction(
         // A FUNCTION value may name a library member written in BN: program
         // code names this call as the place a stop inside it is reported
         // (error.md; BDFL decision, 2026-11-26).
-        let may_enter_library = !state.library_body && analysis.module.has_library_body();
-        let previous = may_enter_library.then(|| crate::traps::enter_library_call(text, state));
+        let may_enter_library = state.library_body.is_none() && analysis.module.has_library_body();
+        let previous = may_enter_library.then(|| {
+            let targets = library_function_values(analysis.module);
+            crate::traps::enter_library_call(text, state, &targets, |_| v(*callee))
+        });
         lower_indirect_call(text, *destination, *callee, arguments, analysis);
         if let Some(previous) = previous {
             crate::traps::leave_library_call(text, &previous);
@@ -329,19 +371,22 @@ pub(crate) fn lower_call_instruction(
             // A call through an interface or a class enters the library when
             // any class the receiver may have runs a library body for it.
             let target = name.strip_prefix("@super:").unwrap_or(name);
-            let mut targets = vec![target];
-            if let Some((owner, method)) = target.rsplit_once('.') {
-                targets.extend(
-                    bn_ir::dispatch::dispatch_targets(module, owner, method)
-                        .into_iter()
-                        .map(|(_, function)| function),
-                );
-            }
-            let enters_library = !state.library_body
-                && module.functions.iter().any(|function| {
-                    targets.contains(&function.name.as_str()) && module.is_library_body(function)
-                });
-            let previous = enters_library.then(|| crate::traps::enter_library_call(text, state));
+            let targets = if state.library_body.is_some() {
+                Vec::new()
+            } else {
+                library_targets(
+                    module,
+                    target,
+                    !crate::calls::is_dispatched(module, name, arguments, analysis),
+                )
+            };
+            let previous = (!targets.is_empty()).then(|| {
+                crate::traps::enter_library_call(text, state, &targets, |text| {
+                    let class = format!("siteclass{}", text.fresh_tag());
+                    text.assign(&class, I::load(T::Ptr, v(arguments[0])));
+                    O::reg(class)
+                })
+            });
             lower_user_call(
                 text,
                 module,

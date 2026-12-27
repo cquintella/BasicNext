@@ -216,20 +216,20 @@ impl<'a> Executor<'a, '_> {
         // program code again: a stop there keeps its own location, and the
         // library boundary it unwinds through does not move it.
         let callee_in_library = self.module.is_library_body(&self.module.functions[index]);
-        let enters_library = !self.in_library_body && callee_in_library;
-        let returns_to_program = self.in_library_body && !callee_in_library;
+        let outer_call = self.library_call;
+        let enters_library = outer_call.is_none() && callee_in_library;
+        let returns_to_program = outer_call.is_some() && !callee_in_library;
         if enters_library || returns_to_program {
-            self.in_library_body = enters_library;
+            self.library_call = enters_library.then_some(index);
         }
         let mut result = self.function(&self.module.functions[index], arguments);
-        if returns_to_program {
-            self.in_library_body = true;
-            if result.is_err() {
-                self.stop_in_program = true;
-            }
+        if enters_library || returns_to_program {
+            self.library_call = outer_call;
+        }
+        if returns_to_program && result.is_err() {
+            self.stop_in_program = true;
         }
         if enters_library {
-            self.in_library_body = false;
             let located = std::mem::take(&mut self.stop_in_program);
             if let Err(diagnostic) = &mut result
                 && !located

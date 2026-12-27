@@ -50,10 +50,11 @@ const NAMED_END: char = '\u{2}';
 /// `CODE\u{1c}name\u{1e}value`; a fixed fact fills its slot when rendering.
 const FACT: char = '\u{1c}';
 /// The constant a `stop` call passes `bn_rt_library_stop`: the member's
-/// name and its declared ids, `member\u{1f}A+B`.
+/// name, its declared ids and, inside a library member written in BN, that
+/// member: `member\u{1f}A+B\u{1f}body`.
 const STOP_CALL_PREFIX: &str = "@.bn_stopcall_";
 /// The rendered location of a program call into a library member written in
-/// BN, `block\u{1f}indent`, which `bn_rt_library_call_site` holds while the
+/// BN and the member's name, `block\u{1f}indent\u{1f}member`, which `bn_rt_library_call_site` holds while the
 /// member runs.
 const CALL_SITE_PREFIX: &str = "@.bn_callsite_";
 /// Starts the payload of a trap raised inside such a member, and, in its
@@ -122,7 +123,7 @@ pub(crate) fn trap_symbol(
 ) -> (String, Vec<O>) {
     let mut runtime = Vec::new();
     let mut payload = String::new();
-    if state.library_body {
+    if state.library_body.is_some() {
         payload.push(CALL_SITE);
     }
     payload.push_str(id.code());
@@ -292,7 +293,7 @@ pub(crate) fn trap_set_symbol_with_facts(
     entries: &[(DiagId, Vec<(&'static str, String)>)],
 ) -> String {
     let mut payload = String::new();
-    if state.library_body {
+    if state.library_body.is_some() {
         payload.push(CALL_SITE);
     }
     payload.push_str(&span_payload(state));
@@ -306,11 +307,17 @@ pub(crate) fn trap_set_symbol_with_facts(
 }
 
 /// The constant of a `stop` call of `member` declaring `declared` (`A+B`).
-pub(crate) fn stop_call_symbol(member: &str, declared: &str) -> String {
-    format!(
-        "{STOP_CALL_PREFIX}{}",
-        hex(&format!("{member}{FIELD}{declared}"))
-    )
+pub(crate) fn stop_call_symbol(state: &EmissionState, member: &str, declared: &str) -> String {
+    let mut payload = format!("{member}{FIELD}{declared}");
+    if let Some(body) = &state.library_body {
+        let _ = write!(payload, "{FIELD}{body}");
+    }
+    format!("{STOP_CALL_PREFIX}{}", hex(&payload))
+}
+
+/// The slot the runtime fills with the library member the program called.
+pub(crate) fn called_member_slot() -> String {
+    format!("{SLOT}called{NAMED_END}")
 }
 
 /// Branches to `trap_bn_rt` when `failed` holds, printing the failure the
@@ -531,17 +538,17 @@ fn define_call_sites(
             .and_then(|payload| {
                 let mut fields = payload.split(FIELD);
                 let _ = fields.next();
-                decode_span(&mut fields)
-            })
-            .and_then(|span| {
-                Diagnostic::structured(
+                let span = decode_span(&mut fields)?;
+                let member = fields.next().unwrap_or_default();
+                let diagnostic = Diagnostic::structured(
                     DiagId::NUMERIC_OVERFLOW,
                     vec![("operation".into(), DiagnosticValue::Text(String::new()))],
                     primary(span),
                 )
-                .ok()
+                .ok()?;
+                let block = location_block(&render(&diagnostic));
+                Some(format!("{block}{FIELD}{member}"))
             })
-            .map(|diagnostic| location_block(&render(&diagnostic)))
             .unwrap_or_default();
         let bytes = site.bytes().chain(std::iter::once(0)).collect();
         text.global(crate::ir::LlvmGlobal::c_string(
@@ -615,18 +622,56 @@ fn at_call_site(rendered: &str) -> String {
     text
 }
 
-/// Names the program's call at the current span as the place a stop inside
-/// the library member it calls is reported; returns the register holding
-/// the previous call site, for [`leave_library_call`].
+/// A library member a call may run: how a stop names it, and the constant the
+/// call's `selector` equals when it does.
+pub(crate) struct LibraryTarget {
+    pub(crate) name: String,
+    pub(crate) selected_by: O,
+}
+
+/// Names the program's call at the current span, and the library member it
+/// calls, as what a stop inside is reported with; returns the register holding
+/// the previous call site, for [`leave_library_call`]. A call that may run
+/// more than one member picks its name by `selector`, a pointer: the
+/// receiver's class or the FUNCTION value.
 pub(crate) fn enter_library_call(
     text: &mut crate::ir::LlvmModule,
     state: &EmissionState,
+    targets: &[LibraryTarget],
+    selector: impl FnOnce(&mut crate::ir::LlvmModule) -> O,
 ) -> String {
-    let symbol = format!("{CALL_SITE_PREFIX}{}", hex(&span_payload(state)));
+    let site = |member: &str| {
+        let payload = format!("{}{FIELD}{member}", span_payload(state));
+        O::global(format!("{CALL_SITE_PREFIX}{}", hex(&payload)))
+    };
+    let first = targets.first().map_or("", |target| target.name.as_str());
+    let mut current = site(first);
+    if targets.iter().any(|target| target.name != first) {
+        let selector = selector(text);
+        for target in &targets[1..] {
+            let tag = text.fresh_tag();
+            let hit = format!("sitehit{tag}");
+            text.assign(
+                &hit,
+                I::icmp(
+                    ICmpCond::Eq,
+                    T::Ptr,
+                    selector.clone(),
+                    target.selected_by.clone(),
+                ),
+            );
+            let chosen = format!("site{tag}");
+            text.assign(
+                &chosen,
+                I::select(O::reg(hit), T::Ptr, site(&target.name), current),
+            );
+            current = O::reg(chosen);
+        }
+    }
     let previous = format!("callsite{}", text.fresh_tag());
     text.assign(
         previous.clone(),
-        crate::runtime_abi::LIBRARY_CALL_SITE.call([O::global(symbol)]),
+        crate::runtime_abi::LIBRARY_CALL_SITE.call([current]),
     );
     previous
 }

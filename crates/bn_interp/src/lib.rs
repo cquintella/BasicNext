@@ -451,8 +451,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) call_depth: usize,
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
     pub(crate) frame_pool: FramePool,
-    /// The run is inside a library member written in BN (see `call_named_resolved`).
-    pub(crate) in_library_body: bool,
+    /// The library member written in BN the program called and the run is
+    /// inside, by its index in the module (see `call_named_resolved`).
+    pub(crate) library_call: Option<usize>,
     /// A run-time error left program code that a library body had called:
     /// it keeps its own location (see `call_named_resolved`).
     pub(crate) stop_in_program: bool,
@@ -515,7 +516,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
-            in_library_body: false,
+            library_call: None,
             stop_in_program: false,
             session_bindings: HashMap::new(),
             session_captured_symbols: None,

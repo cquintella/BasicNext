@@ -227,6 +227,24 @@ fn call_operand(
     coerce_to_type(text, analysis.module, argument, arg_ty, param_ty)
 }
 
+/// Whether the class of the first argument, the receiver, may pick the function
+/// a call of `name` runs.
+pub(crate) fn is_dispatched(
+    module: &Module,
+    name: &str,
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+) -> bool {
+    !name.starts_with("@super:")
+        && !matches!(
+            module.kind_of(name),
+            Some(FunctionKind::Constructor | FunctionKind::FieldInit | FunctionKind::Init)
+        )
+        && arguments.first().is_some_and(|receiver| {
+            (analysis.values.get(receiver)).is_some_and(|ty| llvm_type(ty) == Some(LlvmType::Ptr))
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_user_call(
     text: &mut crate::ir::LlvmModule,
@@ -238,7 +256,6 @@ pub(crate) fn lower_user_call(
     analysis: &LoweringAnalysis<'_>,
     state: &mut EmissionState,
 ) {
-    let is_super = name.starts_with("@super:");
     let mut resolved = name.strip_prefix("@super:").unwrap_or(name);
     // `Interface.Method` has no body: every receiver is one of the classes
     // that implement it, so the last implementation is the fallback of the
@@ -284,17 +301,7 @@ pub(crate) fn lower_user_call(
         state,
     );
     let method = resolved.rsplit('.').next().unwrap_or(resolved);
-    let virtualish = !is_super
-        && !matches!(
-            module.kind_of(resolved),
-            Some(FunctionKind::Constructor | FunctionKind::FieldInit | FunctionKind::Init)
-        )
-        && !arguments.is_empty()
-        && analysis
-            .values
-            .get(&arguments[0])
-            .is_some_and(|ty| llvm_type(ty) == Some(LlvmType::Ptr));
-    if virtualish {
+    if is_dispatched(module, name, arguments, analysis) {
         let static_type = name
             .strip_prefix("@super:")
             .unwrap_or(name)

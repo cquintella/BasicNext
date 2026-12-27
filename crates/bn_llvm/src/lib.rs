@@ -118,7 +118,7 @@ struct BlockState {
 struct EmissionState {
     /// The function is a library member written in BN: its traps are
     /// reported at the program's call (`traps::enter_library_call`).
-    library_body: bool,
+    library_body: Option<String>,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -149,7 +149,7 @@ impl EmissionState {
     /// `bn_statics_account`) or a unit test of one emitter.
     pub(crate) fn empty() -> Self {
         Self {
-            library_body: false,
+            library_body: None,
             print_count: 0,
             input_cleanup_count: 0,
             continuation_count: 0,
