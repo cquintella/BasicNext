@@ -125,10 +125,11 @@ pub(crate) fn pack_callback_value(value: &bn_value::Value) -> BnCallbackValue {
 /// Extracts `(provider, kind)` pairs for any imported library handle
 /// parameters declared on callback `task`.
 pub(crate) fn callback_handle_params(module: &Module, task: &str) -> Vec<Option<(String, String)>> {
-    let params = module.declared_parameters(task).unwrap_or(&[]);
-    params
+    (module.functions.iter())
+        .find(|function| function.name == task)
+        .map_or(&[][..], |function| function.parameters.as_slice())
         .iter()
-        .map(|ty| match ty {
+        .map(|parameter| match &parameter.ty {
             Type::ImportedNamed {
                 module: imported_id,
                 name,

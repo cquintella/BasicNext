@@ -636,6 +636,8 @@
     "bn::test/frontend::native_member_fixtures::bodyless_member_outside_native_type_or_module_is_rejected",
     "bn::test/frontend::native_member_fixtures::native_handle_class_forbids_fields_static_vars_destructor_and_subclassing",
     "bn::test/frontend::native_member_fixtures::missing_import_host_native_handle_is_rejected",
+    "bn_ir::lib/bn_ir::validate::parameters::tests::a_parameter_is_read_as_its_type_or_as_a_part_of_it",
+    "bn_ir::lib/bn_ir::validate::parameters::tests::a_parameter_is_written_with_its_declared_type",
     "bn_source::lib/bn_source::tests::an_unknown_span_is_the_empty_range_at_line_one_column_one_of_no_source",
     "bn_cli::lib/bn_cli::config::tests::module_path_key_reads_paths_relative_to_the_config_file",
     "bn_cli::lib/bn_cli::config::tests::module_path_key_refuses_the_legacy_spelling_and_names_its_replacement",

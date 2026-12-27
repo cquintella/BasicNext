@@ -339,6 +339,14 @@ pub enum FunctionKind {
     ReleaseFields,
 }
 
+/// A parameter and the type its declaration gives it. A test in the body may
+/// narrow a `Load` of it; the parameter itself keeps this type.
+#[derive(Clone, Debug)]
+pub struct Parameter {
+    pub symbol: SymbolId,
+    pub ty: Type,
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
@@ -348,7 +356,7 @@ pub struct Function {
     /// (`Counter`, `#3.Box`); `None` for free functions and the entry point.
     pub owner: Option<String>,
     pub asynchronous: bool,
-    pub parameters: Vec<SymbolId>,
+    pub parameters: Vec<Parameter>,
     /// Local bindings declared with `AS WEAK`.
     pub weak_symbols: HashSet<SymbolId>,
     pub return_type: Type,
@@ -359,6 +367,24 @@ pub struct Function {
     /// the debugger reads it.
     pub jumps: HashMap<BlockId, Jump>,
     pub span: Span,
+}
+
+impl Function {
+    /// Whether `symbol` is a parameter of this function.
+    #[must_use]
+    pub fn is_parameter(&self, symbol: SymbolId) -> bool {
+        self.parameters
+            .iter()
+            .any(|parameter| parameter.symbol == symbol)
+    }
+
+    /// Whether `symbol` is the first parameter: the receiver of a method.
+    #[must_use]
+    pub fn is_first_parameter(&self, symbol: SymbolId) -> bool {
+        self.parameters
+            .first()
+            .is_some_and(|parameter| parameter.symbol == symbol)
+    }
 }
 
 /// A `RETURN` without a value, an `EXIT` or a `CONTINUE`: the one statement of
@@ -867,21 +893,23 @@ impl Module {
             .map(|function| function.kind)
     }
 
-    /// Declared parameter types of `name`, from the function type a constant
-    /// reference to it carries in the IR.
+    /// Whether code of the module names the function `name`, to call it or as
+    /// a FUNCTION value.
     #[must_use]
-    pub fn declared_parameters(&self, name: &str) -> Option<&[Type]> {
+    pub fn names_function(&self, name: &str) -> bool {
         self.functions
             .iter()
             .flat_map(|function| &function.blocks)
             .flat_map(|block| &block.instructions)
-            .find_map(|instruction| match instruction {
-                Instruction::Constant {
-                    value: Constant::Function(callee),
-                    ty: Type::Function { parameters, .. },
-                    ..
-                } if callee == name => Some(parameters.as_slice()),
-                _ => None,
+            .any(|instruction| {
+                matches!(
+                    instruction,
+                    Instruction::Constant {
+                        value: Constant::Function(callee),
+                        ty: Type::Function { .. },
+                        ..
+                    } if callee == name
+                )
             })
     }
 }

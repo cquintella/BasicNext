@@ -16,6 +16,7 @@ mod kinds;
 mod operands;
 #[path = "validate/ownership.rs"]
 mod ownership;
+mod parameters;
 #[path = "validate/upcast.rs"]
 mod upcast;
 use dominance::{Availability, Dominators};
@@ -50,6 +51,7 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
     ownership::validate_ownership(module)?;
     validate_field_layouts(module)?;
     kinds::validate_function_kinds(module)?;
+    parameters::validate_parameters(module)?;
     for function in &module.functions {
         let block_count = u32::try_from(function.blocks.len())
             .map_err(|_| invalid_ir("function has too many basic blocks", function.span))?;

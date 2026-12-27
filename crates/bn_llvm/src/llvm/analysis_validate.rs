@@ -300,7 +300,7 @@ pub(crate) fn validate_instruction(
                 .zip(path.last())
                 .and_then(|(field, name)| field_type(module, &field.owner, name));
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
-                || function.parameters.first() == Some(symbol);
+                || function.is_first_parameter(*symbol);
             receiver_supported
                 && field_ty.as_ref().is_some_and(|field| {
                     is_native_vector(field) && vector_store_supported(field, indices.len(), ty)

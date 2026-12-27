@@ -174,6 +174,14 @@ Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
 A `STATIC` method, an instance method and a `CONSTRUCTOR` take a parameter of
 a `FUNCTION` type, as a function does; a comma without a parameter is refused.
 
+### `narrowed_parameters` — a parameter keeps its declared type
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A parameter of an alternative type whose first use is a narrowed one, on the
+right of an `AND`, keeps its value in functions and methods; one a method does not
+read leaves the others in place when the call goes through an `INTERFACE` or a
+base class.
+
 ### `native_or_na` — the only `OR NA` result of a native member
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.

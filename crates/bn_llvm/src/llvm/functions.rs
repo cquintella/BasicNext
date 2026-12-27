@@ -363,13 +363,13 @@ pub(crate) fn emit_function(
                 }
                 if general_alternative(ty).is_some()
                     && arc_ops::holds_references(module, ty)
-                    && !function.parameters.contains(symbol)
+                    && !function.is_parameter(*symbol)
                 {
                     // Tag 0 holds no value, so the first Store releases nothing.
                     let layout = crate::general_alternative::layout();
                     text.emit(I::store(layout, O::zero_initializer(), slot.clone()));
                 }
-                if is_region_type(ty) && !function.parameters.contains(symbol) {
+                if is_region_type(ty) && !function.is_parameter(*symbol) {
                     // The first Store releases the "previous" region; a zeroed
                     // slot makes that a no-op instead of a garbage pointer.
                     text.emit(I::store(vector_ty(), O::zero_initializer(), slot.clone()));
@@ -380,7 +380,7 @@ pub(crate) fn emit_function(
             let mut released = analysis.released_symbols.iter().collect::<Vec<_>>();
             released.sort_by_key(|symbol| symbol.0);
             for symbol in released {
-                let initial = function.parameters.contains(symbol) && !is_start;
+                let initial = function.is_parameter(*symbol) && !is_start;
                 emit_flag_slot(text, &live_flag_name(*symbol), T::I1, O::bool(initial));
             }
             // Each call site receives a STRUCT result into storage of its own
@@ -415,7 +415,7 @@ pub(crate) fn emit_function(
                 frame.emit_slots(text, analysis);
             }
             if !is_start {
-                store_parameters(text, module, function, analysis, &symbol_names);
+                store_parameters(text, module, function, &symbol_names);
             }
         }
         let mut block_state = BlockState {

@@ -34,7 +34,7 @@ pub use capability::capability_ceiling;
 pub use model::{
     BasicBlock, BinaryOp, BlockId, Constant, FieldId, FieldLayout, FieldLayoutEntry, FieldPath,
     FieldRef, FieldSlot, Function, FunctionKind, HostUses, Instruction, Jump, MemberRef, Module,
-    ModuleId, OutputStream, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
+    ModuleId, OutputStream, Parameter, StaticRef, SymbolId, Terminator, UnaryOp, ValueId,
 };
 pub use validate::{
     OwnedValues, defined_value_types, instruction_result, instruction_uses, validate,

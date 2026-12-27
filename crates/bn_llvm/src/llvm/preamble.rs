@@ -284,7 +284,7 @@ pub(crate) fn emit_preamble(
         write_declarations(text, &[&runtime_abi::TASK_STOPPED]);
     }
     for task in &runs.tasks {
-        let Some((task_fn, task_analysis)) = functions
+        let Some((task_fn, _)) = functions
             .iter()
             .find(|(function, _)| function.name == *task)
         else {
@@ -296,7 +296,6 @@ pub(crate) fn emit_preamble(
             text,
             module,
             task_fn,
-            task_analysis,
             &symbol,
             &wrapper,
             may_stop,
@@ -306,7 +305,7 @@ pub(crate) fn emit_preamble(
         );
     }
     for callback in &runs.callbacks {
-        let Some((cb_fn, cb_analysis)) = functions
+        let Some((cb_fn, _)) = functions
             .iter()
             .find(|(function, _)| function.name == *callback)
         else {
@@ -318,7 +317,6 @@ pub(crate) fn emit_preamble(
             text,
             module,
             cb_fn,
-            cb_analysis,
             &symbol,
             &wrapper,
             may_stop,
@@ -371,7 +369,6 @@ fn emit_trampoline(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     task_fn: &Function,
-    task_analysis: &LoweringAnalysis<'_>,
     symbol: &str,
     wrapper: &str,
     may_stop: bool,
@@ -433,7 +430,7 @@ fn emit_trampoline(
     let r = |name: &str| O::reg(name.to_string());
     let mut dispatch_arguments = Vec::new();
     for (index, parameter) in task_fn.parameters.iter().enumerate() {
-        let parameter_ty = &task_analysis.symbols[parameter];
+        let parameter_ty = &parameter.ty;
         let llvm_ty = llvm_type(parameter_ty).expect("validated dispatch parameter type");
         let payload = O::reg(format!("dispatch_arg_payload{index}"));
         let raw = O::reg(format!("dispatch_arg_raw{index}"));

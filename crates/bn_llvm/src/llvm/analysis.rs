@@ -43,6 +43,13 @@ pub(crate) fn analyze_function<'a>(
         })
         .collect::<HashSet<_>>();
 
+    // A parameter has the type of its declaration, whatever a test narrows it to.
+    symbols.extend(
+        (function.parameters.iter())
+            .filter(|parameter| llvm_type(&parameter.ty).is_some())
+            .map(|parameter| (parameter.symbol, parameter.ty.clone())),
+    );
+
     for block in &function.blocks {
         for instruction in &block.instructions {
             if let Instruction::SetField {
@@ -408,34 +415,11 @@ pub(crate) fn analyze_function<'a>(
                 | Instruction::EndBinding { .. }
                 | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
-                    // A parameter used only as an indexed assignment has no
-                    // Load from which to recover its container type. The
-                    // SetIndex `ty` is the element type, so retain the pointer
-                    // shape instead of incorrectly recording the parameter as
-                    // a scalar element.
-                    // The declared type comes from a call of the function: a
-                    // fixed vector parameter is a value, not a region.
-                    let declared = function
-                        .parameters
-                        .iter()
-                        .position(|parameter| parameter == symbol)
-                        .and_then(|index| declared_parameter(module, &function.name, index));
-                    symbols.entry(*symbol).or_insert_with(|| {
-                        declared.unwrap_or_else(|| Type::Pointer {
-                            element: Box::new(ty.clone()),
-                            length: bn_types::PointerLength::Dynamic,
-                        })
+                    // `ty` is the element type: the binding holds the region.
+                    symbols.entry(*symbol).or_insert_with(|| Type::Pointer {
+                        element: Box::new(ty.clone()),
+                        length: bn_types::PointerLength::Dynamic,
                     });
-                }
-                Instruction::SetField { symbol, .. }
-                | Instruction::SetFieldIndex { symbol, .. }
-                    if function.parameters.first() == Some(symbol) =>
-                {
-                    if let Some((owner, _)) = function.name.rsplit_once('.') {
-                        symbols
-                            .entry(*symbol)
-                            .or_insert_with(|| Type::Named(owner.to_string()));
-                    }
                 }
                 Instruction::SetMember { .. }
                 | Instruction::SetMemberIndex { .. }
@@ -468,15 +452,6 @@ pub(crate) fn analyze_function<'a>(
                 | Instruction::Beep { .. }
                 | Instruction::Default { .. } => {}
             }
-        }
-    }
-    // A parameter the body never reads has no Load: its type comes from a
-    // call, so the signature, the callers and a dispatch trampoline agree.
-    for (index, parameter) in function.parameters.iter().enumerate() {
-        if !symbols.contains_key(parameter)
-            && let Some(ty) = declared_parameter(module, &function.name, index)
-        {
-            symbols.insert(*parameter, ty);
         }
     }
 
@@ -677,14 +652,6 @@ pub(crate) fn analyze_function<'a>(
             .collect(),
         intrinsics,
     })
-}
-
-/// The declared type of parameter `index` of `name`, from the function type a
-/// call of it carries (the IR keeps no parameter types of its own).
-pub(crate) fn declared_parameter(module: &Module, name: &str, index: usize) -> Option<Type> {
-    module
-        .declared_parameters(name)
-        .and_then(|parameters| parameters.get(index).cloned())
 }
 
 /// `ty`, or `fallback` when `ty` has no native form of its own (`POINTER TO

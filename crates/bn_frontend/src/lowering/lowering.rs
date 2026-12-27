@@ -415,6 +415,14 @@ const SYNTHETIC_SELF: SymbolId = {
     SymbolId::from_raw(u32::MAX)
 };
 
+/// The receiver parameter of a function generated for `class_name`.
+fn synthetic_self(class_name: &str) -> bn_ir::Parameter {
+    bn_ir::Parameter {
+        symbol: SYNTHETIC_SELF,
+        ty: Type::Named(class_name.into()),
+    }
+}
+
 pub(crate) fn lower_instance_fields(
     model: &SemanticModel,
     module_id: FrontendModuleId,
@@ -448,7 +456,7 @@ pub(crate) fn lower_instance_fields(
         kind: FunctionKind::FieldInit,
         owner: Some(format!("{prefix}{class_name}")),
         asynchronous: false,
-        parameters: vec![SYNTHETIC_SELF],
+        parameters: vec![synthetic_self(class_name)],
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),
         entry: BlockId(0),
@@ -549,7 +557,7 @@ pub(crate) fn lower_field_release(
         kind: FunctionKind::ReleaseFields,
         owner: Some(owner),
         asynchronous: false,
-        parameters: vec![SYNTHETIC_SELF],
+        parameters: vec![synthetic_self(class_name)],
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),
         entry: BlockId(0),
@@ -580,7 +588,7 @@ pub(crate) fn lower_inherited_constructor(
         kind: FunctionKind::Constructor,
         owner: Some(format!("{prefix}{class_name}")),
         asynchronous: false,
-        parameters: vec![SYNTHETIC_SELF],
+        parameters: vec![synthetic_self(class_name)],
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),
         entry: BlockId(0),
@@ -623,7 +631,7 @@ pub(crate) fn lower_inherited_destructor(
         kind: FunctionKind::Destructor,
         owner: Some(format!("{prefix}{class_name}")),
         asynchronous: false,
-        parameters: vec![SYNTHETIC_SELF],
+        parameters: vec![synthetic_self(class_name)],
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),
         entry: BlockId(0),

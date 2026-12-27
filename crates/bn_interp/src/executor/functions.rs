@@ -26,9 +26,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 .map(|(param, val)| {
                     let name = function
                         .symbol_names
-                        .get(param)
+                        .get(&param.symbol)
                         .cloned()
-                        .unwrap_or_else(|| format!("symbol#{}", param.value()));
+                        .unwrap_or_else(|| format!("symbol#{}", param.symbol.value()));
                     (name, format!("{val:?}"))
                 })
                 .collect()
@@ -36,7 +36,11 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
             Vec::new()
         };
         let (mut symbols, mut values) = self.frame_pool.take();
-        symbols.extend(function.parameters.iter().copied().zip(arguments));
+        symbols.extend(
+            (function.parameters.iter())
+                .map(|parameter| parameter.symbol)
+                .zip(arguments),
+        );
         if self.call_depth == 0 {
             symbols.extend(self.session_bindings.drain());
         }

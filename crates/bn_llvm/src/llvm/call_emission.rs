@@ -58,7 +58,7 @@ fn library_targets(module: &Module, target: &str, exact: bool) -> Vec<LibraryTar
 /// The library members written in BN the program uses as FUNCTION values.
 fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
     (module.functions.iter())
-        .filter(|function| module.declared_parameters(&function.name).is_some())
+        .filter(|function| module.names_function(&function.name))
         .filter_map(|function| {
             Some(LibraryTarget {
                 name: module.library_body_name(function)?,
