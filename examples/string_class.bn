@@ -16,7 +16,8 @@
 // Implementation: LEN + character index + loops only — no new runtime.
 //
 // Error values: user code cannot NEW Error in 0.4.7, so fail-closed paths use
-// NULL (Tokenizer) or NULL (CharAt OOB) instead of OR Error. IndexOf uses NA.
+// NULL (Tokenizer) instead of OR Error. IndexOf uses NA. CharAt outside the text
+// stops with INDEX_OUT_OF_BOUNDS, as s[i].
 // When Error construction is available, prefer OR Error as in the proposal.
 
 
@@ -118,11 +119,8 @@ CLASS String
         RETURN LEN(SELF.value)
     END FUNCTION
 
-    // One Unicode scalar at i as STRING length 1; NULL if out of range.
-    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING OR NULL
-        IF i < 0 OR i >= LEN(SELF.value) THEN
-            RETURN NULL
-        END IF
+    // One Unicode scalar at i as STRING length 1.
+    PUBLIC FUNCTION CharAt(i AS INTEGER) AS STRING
         RETURN SELF.value[i]
     END FUNCTION
 
@@ -233,10 +231,6 @@ FUNCTION Start() AS VOID
     END IF
 
     LET hi AS String = NEW String("ab")
-    LET c0 AS STRING OR NULL = hi.CharAt(0)
-    LET c9 AS STRING OR NULL = hi.CharAt(9)
-    PRINT "CharAt0=", c0
-    IF c9 IS NULL THEN
-        PRINT "CharAt9=NULL (ok)"
-    END IF
+    PRINT "CharAt0=", hi.CharAt(0)
+    PRINT "CharAt1=", hi.CharAt(1)
 END FUNCTION

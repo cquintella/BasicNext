@@ -38,10 +38,7 @@ FUNCTION Start() AS VOID
     PRINT "S.ToLower=", S.ToLower("ΟΔΟΣ")
     PRINT "S.ToUpper=", S.ToUpper("água")
 
-    LET ch AS STRING OR NULL = acaoLow.CharAt(1)
-    IF ch IS STRING THEN
-        PRINT "CharAt(1)=", ch
-    END IF
+    PRINT "CharAt(1)=", acaoLow.CharAt(1)
     PRINT "Concat=", acaoLow.Concat("!").ToString()
     PRINT "Contains world? ", s.Contains("world")
     LET idx AS INTEGER OR NA = s.IndexOf("world")
