@@ -620,7 +620,7 @@ pub(crate) fn lower_scalar_instruction(
             let operand = if function.weak_symbols.contains(symbol) {
                 arc_ops::weak_store_operand(text, &operand, state)
             } else {
-                vectors::emit_vector_copy(
+                vectors::emit_binding_copy(
                     text,
                     module,
                     &O::reg(format!("vstore{slot}")),

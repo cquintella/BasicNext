@@ -79,6 +79,17 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
         );
 
         match &field.ty {
+            alt if crate::alternative_vectors::has_member(alt) => {
+                let layout = crate::general_alternative::layout();
+                let held = format!("alt_held_{slot_val}");
+                let copied = format!("alt_copied_{slot_val}");
+                curr_blk.push_assign(&held, LlvmInst::load(layout.clone(), reg(&src_field)));
+                curr_blk.push_assign(
+                    &copied,
+                    crate::alternative_vectors::copy_call(alt, reg(&held)),
+                );
+                curr_blk.push(LlvmInst::store(layout, reg(&copied), reg(&dst_field)));
+            }
             linked if is_linked(module, linked) => {
                 let name = matrix_witness::witness_name(owner, field.reference.slot, true);
                 curr_blk.push(LlvmInst::call(
@@ -253,6 +264,17 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
         );
 
         match &field.ty {
+            alt if crate::alternative_vectors::has_member(alt) => {
+                let layout = crate::general_alternative::layout();
+                let held = format!("alt_held_{slot_val}");
+                curr_blk.push_assign(&held, LlvmInst::load(layout.clone(), reg(&field_ptr)));
+                curr_blk.push(crate::alternative_vectors::free_call(alt, reg(&held)));
+                curr_blk.push(LlvmInst::store(
+                    layout,
+                    LlvmOperand::zero_initializer(),
+                    reg(&field_ptr),
+                ));
+            }
             linked if is_linked(module, linked) => {
                 let name = matrix_witness::witness_name(owner, field.reference.slot, false);
                 curr_blk.push(LlvmInst::call(
@@ -327,6 +349,7 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
 }
 
 pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Module) {
+    crate::alternative_vectors::emit_witnesses(text, module);
     if !layout::all_struct_owners(module).is_empty() {
         crate::ir::write_declarations(
             text,

@@ -294,11 +294,13 @@ pub(crate) fn emit_function(
                 if let Instruction::Call {
                     destination, ty, ..
                 } = instruction
-                    && let Some(vector) = vectors::returned_vector(ty)
-                    && let Some((array, _)) = vectors::fixed_vector_array(vector)
                 {
                     let name = format!("vret{}", destination.0);
-                    if !struct_elements::reserve(text, module, &name, vector, &mut state) {
+                    if crate::alternative_vectors::has_member(ty) {
+                        crate::alternative_vectors::reserve(text, module, ty, &name, &mut state);
+                    } else if let Some((array, _)) = vectors::fixed_vector_array(ty)
+                        && !struct_elements::reserve(text, module, &name, ty, &mut state)
+                    {
                         text.assign(name, I::alloca(array));
                     }
                 }

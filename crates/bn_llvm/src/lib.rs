@@ -471,6 +471,8 @@ use analysis::analyze_function;
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
 use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
+#[path = "llvm/alternative_vectors.rs"]
+mod alternative_vectors;
 #[path = "llvm/general_alternative.rs"]
 mod general_alternative;
 use general_alternative::general_alternative;

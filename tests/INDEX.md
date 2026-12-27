@@ -189,6 +189,12 @@ fields of a `STRUCT`, and a numeric literal, which is the member it takes.
 This target also checks alternative function results, optional function
 bindings, and equality of function values held in an alternative.
 
+### `alternative_vector_storage` — copies of fixed vectors in alternative types
+
+Type: conformance, in the three modes, and native leak detection on Unix.
+When: bucket close and CI. Status: wired. Assignments and returns keep a
+separate vector in each binding, instance field, and STATIC field.
+
 ### `embedded_descriptor` — a linked provider and its descriptor
 
 Type: conformance, `bni`. When: bucket close and CI. Status: wired.

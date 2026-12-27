@@ -33,7 +33,7 @@ pub(crate) fn storage_for_type(module: &Module, ty: &Type) -> Option<ReturnStora
     if let Some(owner) = struct_owner(module, ty) {
         return Some(ReturnStorage::Struct(owner));
     }
-    vectors::returned_vector(ty).map(|_| ReturnStorage::Vector)
+    vectors::has_fixed_storage(ty).then_some(ReturnStorage::Vector)
 }
 
 /// How `function` returns its result; `Start` keeps its own convention.

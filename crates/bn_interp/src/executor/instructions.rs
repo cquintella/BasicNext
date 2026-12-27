@@ -226,8 +226,9 @@ impl Executor<'_, '_> {
                     return Ok(());
                 }
                 let stored = self.coerce_to(source_val.clone(), ty, *span)?;
-                if let (Some(Value::Vector(previous)), Value::Vector(next)) =
-                    (symbols.get(*symbol), &stored)
+                if matches!(ty, Type::Vector { .. })
+                    && let (Some(Value::Vector(previous)), Value::Vector(next)) =
+                        (symbols.get(*symbol), &stored)
                     && previous.len() != next.len()
                 {
                     return Err(Diagnostic::vector_assignment_length(*span));

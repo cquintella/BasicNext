@@ -19,35 +19,11 @@ mod support;
 
 use std::fmt::Write as _;
 use std::fs;
-use std::process::Command;
 use std::time::Duration;
 
-use support::{TestDir, bnc, bni, run};
+use support::{TestDir, assert_all_print, bnc, bni, run};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
-
-fn assert_all_print(label: &str, program: &str, expected: &str) {
-    let directory = TestDir::new(label).expect("a directory");
-    let source = directory.join("main.bn");
-    fs::write(&source, program).expect("the program");
-    let same = |how: &str, command: &mut Command| {
-        let output = run(command, None, TOOL_TIMEOUT).expect("run");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{how}: {stderr}");
-        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-        assert_eq!(stdout, expected, "{how}");
-    };
-    same("bni", bni().arg("run").arg(&source));
-    for options in [&[][..], &["--dynamic-libraries"]] {
-        let program = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
-        let mut build = bnc();
-        build.args(options).arg(&source).arg("-o").arg(&program);
-        let output = run(&mut build, None, TOOL_TIMEOUT).expect("bnc");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "bnc {options:?}: {stderr}");
-        same(&format!("bnc {options:?}"), &mut Command::new(&program));
-    }
-}
 
 /// An alternative type, two values, and whether they are equal.
 const PAIRS: [(&str, &str, &str, bool); 33] = [
@@ -264,7 +240,7 @@ END FUNCTION
 fn function_returns_alternative() {
     assert_all_print(
         "function-return-alternative",
-        r#"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
+        r"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
     IF number = 0 THEN
         RETURN NULL
     END IF
@@ -279,7 +255,7 @@ FUNCTION Start() AS VOID
     LET choose AS FUNCTION(INTEGER) AS INTEGER OR NULL = Pass(Pick)
     PRINT choose(0) IS NULL, choose(42)
 END FUNCTION
-"#,
+",
         "TRUE 42\n",
     );
 }
@@ -327,7 +303,7 @@ END FUNCTION
 fn optional_function_values_with_distinct_signatures() {
     assert_all_print(
         "distinct-function-signatures",
-        r#"FUNCTION Number(value AS INTEGER) AS INTEGER
+        r"FUNCTION Number(value AS INTEGER) AS INTEGER
     RETURN value
 END FUNCTION
 
@@ -348,7 +324,7 @@ FUNCTION Start() AS VOID
     chosen = NULL
     PRINT chosen IS NULL
 END FUNCTION
-"#,
+",
         "TRUE FALSE\nFALSE TRUE\nTRUE\n",
     );
 }
@@ -359,7 +335,7 @@ fn function_return_diagnostics_distinguish_the_optional_binding() {
     let source = directory.join("main.bn");
     fs::write(
         &source,
-        r#"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
+        r"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
     RETURN number
 END FUNCTION
 
@@ -367,7 +343,7 @@ FUNCTION Start() AS VOID
     LET pick AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = Pick
     PRINT pick IS NULL
 END FUNCTION
-"#,
+",
     )
     .expect("the program");
     let mut interpreted = bni();

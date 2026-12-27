@@ -62,7 +62,7 @@ pub(crate) fn store_parameters(
         let incoming = LlvmOperand::reg(format!("p{index}"));
         // A vector argument is a copy: the callee owns its elements.
         let storage = LlvmOperand::reg(format!("vstore{slot}"));
-        let value = vectors::emit_vector_copy(text, module, &storage, &incoming, &parameter.ty);
+        let value = vectors::emit_binding_copy(text, module, &storage, &incoming, &parameter.ty);
         text.emit(LlvmInst::store(
             parameter_type(parameter),
             value.unwrap_or(incoming),
@@ -305,7 +305,7 @@ pub(crate) fn lower_user_call(
     } else {
         // A vector result of a body that does not write caller storage
         // (`return_storage`) is copied out of it at once.
-        let relocated = vectors::returned_vector(&callee.return_type).is_some()
+        let relocated = vectors::has_fixed_storage(&callee.return_type)
             && super::return_storage::storage_of(module, callee).is_none();
         let raw = format!("v{}{}", if relocated { "raw" } else { "" }, destination.0);
         text.assign(raw.clone(), call);

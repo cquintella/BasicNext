@@ -76,10 +76,19 @@ pub(crate) fn lower_ownership_emission(
                 );
                 if (function.kind == FunctionKind::ReleaseFields
                     && matches!(ty, Type::Vector { .. }))
-                    || analysis.previous_field_vector_storage.contains(value)
+                    || (matches!(ty, Type::Vector { .. })
+                        && analysis.previous_field_vector_storage.contains(value))
                 {
                     emit_free_vector_buffer(text, module, *value, ty);
                 }
+            }
+            if analysis.previous_field_vector_storage.contains(value)
+                && crate::alternative_vectors::has_member(ty)
+            {
+                text.emit(crate::alternative_vectors::free_call(
+                    ty,
+                    O::reg(format!("v{}", value.0)),
+                ));
             }
             if analysis.previous_struct_storage.contains(value)
                 && let Some(owner) = struct_owner(module, ty)
@@ -225,7 +234,7 @@ pub(crate) fn lower_ownership_emission(
                     );
                 }
                 let operand =
-                    vectors::emit_vector_copy(text, module, &O::global(&storage), &operand, ty)
+                    vectors::emit_binding_copy(text, module, &O::global(&storage), &operand, ty)
                         .unwrap_or(operand);
                 text.emit(I::store(llvm_ty, operand, O::global(global)));
             }
@@ -300,7 +309,15 @@ pub(crate) fn lower_ownership_emission(
                         I::load(llvm_ty.clone(), fieldptr.clone()),
                     );
                 }
-                if matches!(ty, Type::Vector { .. }) {
+                if crate::alternative_vectors::has_member(ty) {
+                    crate::alternative_vectors::store(
+                        text,
+                        fieldptr,
+                        value_op,
+                        ty,
+                        previous.is_some(),
+                    );
+                } else if matches!(ty, Type::Vector { .. }) {
                     vectors::emit_vector_field_store(
                         text,
                         module,

@@ -408,6 +408,14 @@ fn drop_function(
                 indices: vec![(LlvmType::I64, LlvmOperand::uint(offset))],
             },
         );
+        if crate::alternative_vectors::has_member(&ty) {
+            run.push_assign(
+                &fval,
+                LlvmInst::load(crate::general_alternative::layout(), reg(&fptr)),
+            );
+            run.push(crate::alternative_vectors::free_call(&ty, reg(&fval)));
+            continue;
+        }
         run.push_assign(
             &fval,
             LlvmInst::load(crate::layout::vector_ty(), reg(&fptr)),

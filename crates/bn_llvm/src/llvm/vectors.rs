@@ -556,6 +556,10 @@ pub(crate) fn emit_set_member(
             I::load(llvm_ty.clone(), member.clone()),
         );
     }
+    if crate::alternative_vectors::has_member(field_ty) {
+        crate::alternative_vectors::store(text, member, value_op, field_ty, previous.is_some());
+        return;
+    }
     if matches!(field_ty, Type::Vector { .. }) {
         let defer = previous.is_some();
         emit_vector_field_store(text, module, member, value_op, field_ty, defer, state);
@@ -780,7 +784,7 @@ pub(crate) fn emit_store_elements(
 }
 
 /// The size of one `block`, which the target decides.
-fn emit_size(text: &mut crate::ir::LlvmModule, block: &T) -> O {
+pub(crate) fn emit_size(text: &mut crate::ir::LlvmModule, block: &T) -> O {
     let tag = text.fresh_tag();
     let size = I::gep(block.clone(), O::null(), vec![(T::I32, O::int(1))]);
     text.assign(format!("vsize{tag}"), size);
@@ -835,10 +839,22 @@ pub(crate) fn emit_vector_storage(
     references: bool,
     state: &mut EmissionState,
 ) {
+    let (name, kept) = (format!("vstore{slot}"), format!("vprev{slot}"));
+    if crate::alternative_vectors::has_member(ty) {
+        crate::alternative_vectors::reserve(text, module, ty, &name, state);
+        if references {
+            crate::alternative_vectors::reserve(text, module, ty, &kept, state);
+        }
+        text.emit(I::store(
+            general_alternative::layout(),
+            O::zero_initializer(),
+            O::reg(format!("s{slot}")),
+        ));
+        return;
+    }
     let Some((array, count)) = fixed_vector_array(ty) else {
         return;
     };
-    let (name, kept) = (format!("vstore{slot}"), format!("vprev{slot}"));
     let storage = O::reg(&name);
     if struct_elements::reserve(text, module, &name, ty, state) {
         if references {
@@ -871,6 +887,16 @@ pub(crate) fn emit_vector_keep_previous(
     (storage, previous, binding): (&O, &O, &O),
     ty: &Type,
 ) {
+    if crate::alternative_vectors::has_member(ty) {
+        let tag = text.fresh_tag();
+        let layout = general_alternative::layout();
+        let old = format!("vpold{tag}");
+        text.assign(&old, I::load(layout.clone(), binding.clone()));
+        let moved = format!("vpfat{tag}");
+        emit_vector_relocate(text, module, &O::reg(old), ty, previous, &moved);
+        text.emit(I::store(layout, O::reg(moved), binding.clone()));
+        return;
+    }
     if fixed_vector_array(ty).is_some() {
         emit_copy_elements(text, module, ty, previous.clone(), storage.clone());
         let tag = text.fresh_tag();
@@ -881,6 +907,22 @@ pub(crate) fn emit_vector_keep_previous(
         let fat = O::reg(format!("vpfat{tag}"));
         text.emit(I::store(vector_ty(), fat, binding.clone()));
     }
+}
+
+/// Copies a vector or the active vector member of an alternative into its binding.
+pub(crate) fn emit_binding_copy(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    storage: &O,
+    value: &O,
+    ty: &Type,
+) -> Option<O> {
+    if !matches!(ty, Type::Alternative(_)) {
+        return emit_vector_copy(text, module, storage, value, ty);
+    }
+    let out = format!("vcbinding{}", text.fresh_tag());
+    emit_vector_relocate(text, module, value, ty, storage, &out)?;
+    Some(O::reg(out))
 }
 
 /// Copies the elements of `value` (a `{ ptr, i32 }`) into `storage`; the
@@ -914,18 +956,13 @@ pub(crate) fn nested_default(ty: &Type, dimensions: &[usize], dynamic: &[ValueId
 /// Whether a value of `ty` carries a vector of two or more dimensions, whose
 /// copies call `bn_rt_vector_nest`.
 pub(crate) fn carries_nested_vector(ty: &Type) -> bool {
-    returned_vector(ty).and_then(nest).is_some()
+    nest(ty).is_some()
+        || crate::alternative_vectors::members(ty).any(|vector| nest(vector).is_some())
 }
 
-/// The fixed vector a value of `ty` carries out of a function: `ty` itself,
-/// or the vector member of a general alternative.
-pub(crate) fn returned_vector(ty: &Type) -> Option<&Type> {
-    match ty {
-        Type::Alternative(_) => general_alternative(ty)?
-            .iter()
-            .find(|member| fixed_vector_array(member).is_some()),
-        _ => fixed_vector_array(ty).map(|_| ty),
-    }
+/// Whether a vector payload needs fixed storage.
+pub(crate) fn has_fixed_storage(ty: &Type) -> bool {
+    fixed_vector_array(ty).is_some() || crate::alternative_vectors::has_member(ty)
 }
 
 /// Moves a returned vector (of `ty`) out of storage about to die into
@@ -940,33 +977,12 @@ pub(crate) fn emit_vector_relocate(
     buffer: &O,
     out: &str,
 ) -> Option<()> {
-    let vector = returned_vector(ty)?;
-    if vector == ty {
-        let moved = emit_vector_copy(text, module, buffer, value, ty)?;
-        let fat = I::insert(vector_ty(), moved, T::Ptr, buffer.clone(), 0);
-        text.assign(out, fat);
+    if crate::alternative_vectors::has_member(ty) {
+        crate::alternative_vectors::relocate(text, module, ty, value, buffer, out);
         return Some(());
     }
-    fixed_vector_array(vector)?;
-    let code = bn_types::alternatives::member_code(vector)?;
-    let tag = text.fresh_tag();
-    let r = |name: &str| O::reg(format!("vr{name}{tag}"));
-    let layout = crate::general_alternative::layout();
-    text.assign(
-        format!("vrtag{tag}"),
-        I::extract(layout.clone(), value.clone(), 0),
-    );
-    let holds = I::icmp(ICmpCond::Eq, T::I32, r("tag"), O::uint(u64::from(code)));
-    text.assign(format!("vris{tag}"), holds);
-    text.assign(
-        format!("vrptr{tag}"),
-        I::extract(layout.clone(), value.clone(), 1),
-    );
-    let source = I::select(r("is"), T::Ptr, r("ptr"), buffer.clone());
-    text.assign(format!("vrsrc{tag}"), source);
-    emit_copy_elements(text, module, vector, buffer.clone(), r("src"));
-    let target = I::select(r("is"), T::Ptr, buffer.clone(), r("ptr"));
-    text.assign(format!("vrnew{tag}"), target);
-    text.assign(out, I::insert(layout, value.clone(), T::Ptr, r("new"), 1));
+    let moved = emit_vector_copy(text, module, buffer, value, ty)?;
+    let fat = I::insert(vector_ty(), moved, T::Ptr, buffer.clone(), 0);
+    text.assign(out, fat);
     Some(())
 }

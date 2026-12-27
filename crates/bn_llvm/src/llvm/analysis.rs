@@ -53,15 +53,16 @@ pub(crate) fn analyze_function<'a>(
     for block in &function.blocks {
         for instruction in &block.instructions {
             if let Instruction::SetField {
-                ty: Type::Vector { .. },
+                ty,
                 previous: Some(previous),
                 ..
             }
             | Instruction::SetMember {
-                ty: Type::Vector { .. },
+                ty,
                 previous: Some(previous),
                 ..
             } = instruction
+                && (matches!(ty, Type::Vector { .. }) || crate::alternative_vectors::has_member(ty))
             {
                 previous_field_vector_storage.insert(*previous);
             }
@@ -445,7 +446,7 @@ pub(crate) fn analyze_function<'a>(
                     {
                         previous_struct_storage.insert(*previous);
                     }
-                    if vectors::fixed_vector_array(ty).is_some() {
+                    if vectors::has_fixed_storage(ty) {
                         intrinsics.insert(crate::runtime_abi::memmove());
                     }
                     uses_bn_rt |= vectors::carries_nested_vector(ty);
@@ -586,10 +587,8 @@ pub(crate) fn analyze_function<'a>(
             }
         }
     }
-    if symbols
-        .values()
-        .any(|ty| vectors::fixed_vector_array(ty).is_some())
-        || vectors::returned_vector(&function.return_type).is_some()
+    if symbols.values().any(vectors::has_fixed_storage)
+        || vectors::has_fixed_storage(&function.return_type)
     {
         intrinsics.insert(crate::runtime_abi::memmove());
     }

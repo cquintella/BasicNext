@@ -33,6 +33,7 @@ enum Initial {
     Value(O),
     /// The storage of a fixed vector of this type, zeroed and linked.
     Vector(Type),
+    AlternativeVectors(Type),
 }
 
 /// Each `STATIC` global (name without `@`), its type, and its value before
@@ -114,6 +115,9 @@ impl StaticState {
             let global = O::global(name);
             match initial {
                 Initial::Vector(vector) => struct_elements::emit_new(text, module, vector, &global),
+                Initial::AlternativeVectors(ty) => {
+                    crate::alternative_vectors::initialize(text, module, ty, &global, None);
+                }
                 Initial::Value(O::ZeroInitializer) if matches!(ty, T::Array(..)) => {
                     vectors::emit_zero(text, ty, global);
                 }
@@ -606,6 +610,18 @@ fn field_globals(
             (storage, array.clone(), Initial::Vector(ty.clone())),
             (kept, array, Initial::Vector(ty.clone())),
             (slot, crate::layout::vector_ty(), Initial::Value(fat)),
+        ]);
+    }
+    if crate::alternative_vectors::has_member(ty) {
+        let storage_type = crate::alternative_vectors::frame_layout(module, ty);
+        return Some(vec![
+            (
+                storage,
+                storage_type.clone(),
+                Initial::AlternativeVectors(ty.clone()),
+            ),
+            (kept, storage_type, Initial::AlternativeVectors(ty.clone())),
+            (slot, value_ty, zero()),
         ]);
     }
     if let Some(owner) = struct_owner(module, ty) {
