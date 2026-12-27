@@ -83,7 +83,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     /// (`return_storage`), destroyed at the return.
     caller_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
-    previous_field_vector_storage: HashSet<ValueId>,
+    previous_owned_field_payloads: HashSet<ValueId>,
     dynamic_vector_defaults: HashSet<ValueId>,
     consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
@@ -471,6 +471,8 @@ use analysis::analyze_function;
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
 use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
+#[path = "llvm/alternative_structs.rs"]
+mod alternative_structs;
 #[path = "llvm/alternative_vectors.rs"]
 mod alternative_vectors;
 #[path = "llvm/general_alternative.rs"]

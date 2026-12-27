@@ -195,7 +195,14 @@ Type: conformance, in the three modes, and native leak detection on Unix.
 When: bucket close and CI. Status: wired. Assignments and returns keep a
 separate vector in each binding, instance field, and STATIC field.
 
-### `embedded_descriptor` — a linked provider and its descriptor
+### `alternative_struct_storage` — copies of STRUCTs in alternative types
+
+Type: conformance, in the three modes, and native leak detection on Unix.
+When: bucket close and CI. Status: wired. Assignments, fields, parameters,
+and function results copy the STRUCT and keep its references alive.
+
+### `embedded_descriptor`
+ — a linked provider and its descriptor
 
 Type: conformance, `bni`. When: bucket close and CI. Status: wired.
 A provider linked into `bni` is refused before `Start` when the module the

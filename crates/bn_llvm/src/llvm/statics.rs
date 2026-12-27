@@ -612,17 +612,30 @@ fn field_globals(
             (slot, crate::layout::vector_ty(), Initial::Value(fat)),
         ]);
     }
+    let mut aggregates = Vec::new();
+    if let Some((_, owner)) = crate::alternative_structs::member(module, ty) {
+        let name = format!("bn_ss_{suffix}");
+        let storage_type = crate::return_storage::struct_storage_type(module, &owner);
+        aggregates.push((name, storage_type, zero()));
+    }
     if crate::alternative_vectors::has_member(ty) {
         let storage_type = crate::alternative_vectors::frame_layout(module, ty);
-        return Some(vec![
+        aggregates.extend([
             (
-                storage,
+                storage.clone(),
                 storage_type.clone(),
                 Initial::AlternativeVectors(ty.clone()),
             ),
-            (kept, storage_type, Initial::AlternativeVectors(ty.clone())),
-            (slot, value_ty, zero()),
+            (
+                kept.clone(),
+                storage_type,
+                Initial::AlternativeVectors(ty.clone()),
+            ),
         ]);
+    }
+    if !aggregates.is_empty() {
+        aggregates.push((slot, value_ty, zero()));
+        return Some(aggregates);
     }
     if let Some(owner) = struct_owner(module, ty) {
         // A block too large for the host's `usize` gets no global, so the

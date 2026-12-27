@@ -101,7 +101,7 @@ fn collect_vector_fields(module: &Module, owner: &str, base: u64, fields: &mut V
         let relative = field_byte_offset(module, &field.reference).expect("validated field");
         let offset = base + u64::from(relative);
         if matches!(field.ty, Type::Vector { .. })
-            || crate::alternative_vectors::has_member(&field.ty)
+            || crate::alternative_vectors::has_field_storage(module, &field.ty)
         {
             fields.push((offset, field.ty));
         } else if let Some(nested) = struct_owner(module, &field.ty) {
@@ -170,7 +170,7 @@ fn struct_managed_fields_inner(
         .into_iter()
         .filter(|field| {
             if matches!(field.ty, Type::Vector { .. })
-                || crate::alternative_vectors::has_member(&field.ty)
+                || crate::alternative_vectors::has_field_storage(module, &field.ty)
             {
                 return true;
             }

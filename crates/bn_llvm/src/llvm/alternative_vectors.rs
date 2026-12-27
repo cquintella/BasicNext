@@ -149,16 +149,66 @@ pub(crate) fn free_call(ty: &Type, value: O) -> I {
     I::call(T::Void, &free_name(ty), vec![(layout(), value)])
 }
 
-pub(crate) fn store(text: &mut LlvmModule, field: O, value: O, ty: &Type, defer_free: bool) {
+pub(crate) fn store(
+    text: &mut LlvmModule,
+    module: &Module,
+    field: O,
+    value: O,
+    ty: &Type,
+    defer_free: bool,
+) {
     let tag = text.fresh_tag();
-    let copied = format!("alt_field_copy{tag}");
-    text.assign(&copied, copy_call(ty, value));
+    let value_type = crate::llvm_type(ty).expect("validated alternative field");
+    let value = clone_field(module, ty, value, &tag.to_string(), |name, instruction| {
+        text.assign(name, instruction);
+    });
     if !defer_free {
         let old = format!("alt_field_old{tag}");
-        text.assign(&old, I::load(layout(), field.clone()));
-        text.emit(free_call(ty, O::reg(old)));
+        text.assign(&old, I::load(value_type.clone(), field.clone()));
+        for free in field_frees(module, ty, &O::reg(old)) {
+            text.emit(free);
+        }
     }
-    text.emit(I::store(layout(), O::reg(copied), field));
+    text.emit(I::store(value_type, value, field));
+}
+
+pub(crate) fn has_field_storage(module: &Module, ty: &Type) -> bool {
+    has_member(ty) || crate::alternative_structs::member(module, ty).is_some()
+}
+
+/// Clones the active aggregate payload for a field without counting its references.
+pub(crate) fn clone_field(
+    module: &Module,
+    ty: &Type,
+    mut value: O,
+    tag: &str,
+    mut assign: impl FnMut(&str, I),
+) -> O {
+    if has_member(ty) {
+        let copied = format!("alt_field_vector_{tag}");
+        assign(&copied, copy_call(ty, value));
+        value = O::reg(copied);
+    }
+    if let Some((_, owner)) = crate::alternative_structs::member(module, ty) {
+        let copied = format!("alt_field_struct_{tag}");
+        assign(
+            &copied,
+            crate::alternative_structs::clone_field_call(&owner, ty, value),
+        );
+        value = O::reg(copied);
+    }
+    value
+}
+
+pub(crate) fn field_frees(module: &Module, ty: &Type, value: &O) -> impl Iterator<Item = I> {
+    has_member(ty)
+        .then(|| free_call(ty, value.clone()))
+        .into_iter()
+        .chain(
+            crate::alternative_structs::member(module, ty).map(|(_, owner)| {
+                crate::alternative_structs::dispose_field_call(&owner, ty, value.clone())
+            }),
+        )
 }
 
 pub(crate) fn emit_witnesses(text: &mut LlvmModule, module: &Module) {

@@ -556,8 +556,15 @@ pub(crate) fn emit_set_member(
             I::load(llvm_ty.clone(), member.clone()),
         );
     }
-    if crate::alternative_vectors::has_member(field_ty) {
-        crate::alternative_vectors::store(text, member, value_op, field_ty, previous.is_some());
+    if crate::alternative_vectors::has_field_storage(module, field_ty) {
+        crate::alternative_vectors::store(
+            text,
+            module,
+            member,
+            value_op,
+            field_ty,
+            previous.is_some(),
+        );
         return;
     }
     if matches!(field_ty, Type::Vector { .. }) {

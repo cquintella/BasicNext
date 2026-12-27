@@ -610,7 +610,24 @@ pub(crate) fn lower_scalar_instruction(
             }
             // Explicit ownership: the write gives back the previous content
             // (the IR releases it) and stores a value it owns.
-            if let Some(previous) = previous.filter(|_| struct_owner(module, slot_ty).is_none()) {
+            let alternative_struct = crate::alternative_structs::member(module, slot_ty);
+            let operand = if let Some((_, owner)) = &alternative_struct {
+                crate::alternative_structs::replace(
+                    text,
+                    module,
+                    owner,
+                    slot_ty,
+                    O::reg(format!("structslot{slot}")),
+                    O::reg(format!("s{slot}")),
+                    operand,
+                    *previous,
+                )
+            } else {
+                operand
+            };
+            if let Some(previous) = previous
+                .filter(|_| struct_owner(module, slot_ty).is_none() && alternative_struct.is_none())
+            {
                 crate::ir::InstSink::assign(
                     text,
                     format!("v{}", previous.0),

@@ -72,13 +72,13 @@ and assignment"). Native layouts:
 | `INTEGER OR NULL` | `{ i1, i32 }` | field 0 `true` for `NULL` | implemented |
 | `FLOAT OR NA` | `{ i1, double }` | field 0 `true` for `NA` | implemented |
 | `T OR Error` and the `HOST.Net` / `FS.File` results | `{ i1, ptr, i64 }`, `{ i1, ptr }`, `{ i1, ptr, i32 }` | field 0 `true` for `Error` (field 1: error record) | implemented |
-| `Class OR NULL` | `ptr` | `null` for `NULL` | implemented |
+| `Class OR NULL`, `STRUCT OR NULL` | `ptr` | `null` for `NULL` | implemented |
 | `STRING OR NULL` | `{ i32 tag, ptr, i64 }` | `null` pointer for `NULL`; a STRING payload otherwise | implemented |
 | `STRING OR EOF` | `ptr` | payload of the static `EOF` sentinel (`@.bn_eof`, offset 16) or a STRING payload | implemented |
 | every other alternative | `{ i32, ptr, i64 }` | field 0: `bn_types::alternatives::member_code` of the member held | implemented |
 
 In the general layout, a pointer payload (`STRING` buffer, object, `Error` record, function address,
-vector data) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
+vector data, STRUCT storage) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
 by their signedness, `FLOAT64` bit-cast, `FLOAT32` extended to `double`,
 `BOOLEAN` as 0 or 1, a vector or string length. `NULL`, `NA` and `EOF` have no payload.
 Member codes depend only on the member, so moving a value between general
@@ -86,6 +86,12 @@ layouts never rewrites its tag; a conversion happens only between a kept
 layout and the general one. Two class members share the object code; `IS`
 compares the class name the object carries, as virtual dispatch does.
 Function members share the function tag and compare by function address.
+
+The payload of a fixed vector or STRUCT points to storage of its own when
+kept in a binding, parameter, or field. A native function returning such
+an alternative receives a pointer to result storage from the caller. It
+copies the active aggregate there before returning the alternative value.
+References within that aggregate transfer with the returned value.
 
 ### ARC object ownership rows
 

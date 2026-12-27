@@ -62,10 +62,18 @@ pub(crate) fn store_parameters(
         let incoming = LlvmOperand::reg(format!("p{index}"));
         // A vector argument is a copy: the callee owns its elements.
         let storage = LlvmOperand::reg(format!("vstore{slot}"));
-        let value = vectors::emit_binding_copy(text, module, &storage, &incoming, &parameter.ty);
+        let value = vectors::emit_binding_copy(text, module, &storage, &incoming, &parameter.ty)
+            .unwrap_or(incoming);
+        let value =
+            if let Some((_, owner)) = crate::alternative_structs::member(module, &parameter.ty) {
+                let storage = LlvmOperand::reg(format!("structslot{slot}"));
+                crate::alternative_structs::relocate(text, &owner, &parameter.ty, value, storage)
+            } else {
+                value
+            };
         text.emit(LlvmInst::store(
             parameter_type(parameter),
-            value.unwrap_or(incoming),
+            value,
             LlvmOperand::reg(format!("s{slot}")),
         ));
     }

@@ -30,7 +30,7 @@ pub(crate) fn analyze_function<'a>(
     let mut def_counts = HashMap::<ValueId, usize>::new();
     let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
-    let mut previous_field_vector_storage = HashSet::new();
+    let mut previous_owned_field_payloads = HashSet::new();
     let mut dynamic_vector_defaults = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
@@ -62,9 +62,19 @@ pub(crate) fn analyze_function<'a>(
                 previous: Some(previous),
                 ..
             } = instruction
-                && (matches!(ty, Type::Vector { .. }) || crate::alternative_vectors::has_member(ty))
+                && (matches!(ty, Type::Vector { .. })
+                    || crate::alternative_vectors::has_field_storage(module, ty))
             {
-                previous_field_vector_storage.insert(*previous);
+                previous_owned_field_payloads.insert(*previous);
+            }
+            if let Instruction::Store {
+                ty,
+                previous: Some(previous),
+                ..
+            } = instruction
+                && crate::alternative_structs::member(module, ty).is_some()
+            {
+                previous_struct_storage.insert(*previous);
             }
             if let Some(destination) = instruction_destination(instruction) {
                 *def_counts.entry(destination).or_insert(0) += 1;
@@ -442,7 +452,7 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::StoreStatic { ty, previous, .. } => {
                     if let Some(previous) = previous
-                        && struct_owner(module, ty).is_some()
+                        && crate::alternative_structs::storage_owner(module, ty).is_some()
                     {
                         previous_struct_storage.insert(*previous);
                     }
@@ -475,11 +485,13 @@ pub(crate) fn analyze_function<'a>(
         }
     }
     // A general alternative with an object member: the member must be a
-    // class or interface (an ARC object), not a `STRUCT` value.
+    // class, interface, or STRUCT with a native layout.
     let unsupported_object = |ty: &Type| {
         general_alternative(ty).is_some_and(|members| {
             members.iter().any(|member| {
-                crate::layout::pointer_member(member) && !arc_ops::is_object_type(module, member)
+                crate::layout::pointer_member(member)
+                    && !arc_ops::is_object_type(module, member)
+                    && struct_owner(module, member).is_none()
             })
         })
     };
@@ -636,7 +648,7 @@ pub(crate) fn analyze_function<'a>(
         released_symbols,
         caller_struct_results,
         previous_struct_storage,
-        previous_field_vector_storage,
+        previous_owned_field_payloads,
         dynamic_vector_defaults,
         consumable_string_concats,
         uses_string_concat,
@@ -693,7 +705,7 @@ fn returns_struct_to_caller(
     callee_ty: Option<&Type>,
     ty: &Type,
 ) -> bool {
-    if !is_struct_type(module, ty) {
+    if crate::alternative_structs::storage_owner(module, ty).is_none() {
         return false;
     }
     match named {

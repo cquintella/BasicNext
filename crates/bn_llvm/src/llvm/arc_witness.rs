@@ -79,16 +79,18 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
         );
 
         match &field.ty {
-            alt if crate::alternative_vectors::has_member(alt) => {
-                let layout = crate::general_alternative::layout();
+            alt if crate::alternative_vectors::has_field_storage(module, alt) => {
+                let value_type = crate::llvm_type(alt).expect("validated alternative field");
                 let held = format!("alt_held_{slot_val}");
-                let copied = format!("alt_copied_{slot_val}");
-                curr_blk.push_assign(&held, LlvmInst::load(layout.clone(), reg(&src_field)));
-                curr_blk.push_assign(
-                    &copied,
-                    crate::alternative_vectors::copy_call(alt, reg(&held)),
+                curr_blk.push_assign(&held, LlvmInst::load(value_type.clone(), reg(&src_field)));
+                let copied = crate::alternative_vectors::clone_field(
+                    module,
+                    alt,
+                    reg(&held),
+                    &slot_val.to_string(),
+                    |name, instruction| curr_blk.push_assign(name, instruction),
                 );
-                curr_blk.push(LlvmInst::store(layout, reg(&copied), reg(&dst_field)));
+                curr_blk.push(LlvmInst::store(value_type, copied, reg(&dst_field)));
             }
             linked if is_linked(module, linked) => {
                 let name = matrix_witness::witness_name(owner, field.reference.slot, true);
@@ -264,13 +266,15 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
         );
 
         match &field.ty {
-            alt if crate::alternative_vectors::has_member(alt) => {
-                let layout = crate::general_alternative::layout();
+            alt if crate::alternative_vectors::has_field_storage(module, alt) => {
+                let value_type = crate::llvm_type(alt).expect("validated alternative field");
                 let held = format!("alt_held_{slot_val}");
-                curr_blk.push_assign(&held, LlvmInst::load(layout.clone(), reg(&field_ptr)));
-                curr_blk.push(crate::alternative_vectors::free_call(alt, reg(&held)));
+                curr_blk.push_assign(&held, LlvmInst::load(value_type.clone(), reg(&field_ptr)));
+                for free in crate::alternative_vectors::field_frees(module, alt, &reg(&held)) {
+                    curr_blk.push(free);
+                }
                 curr_blk.push(LlvmInst::store(
-                    layout,
+                    value_type,
                     LlvmOperand::zero_initializer(),
                     reg(&field_ptr),
                 ));
@@ -350,6 +354,7 @@ fn destroy_witness(module: &Module, owner: &str) -> LlvmFunction {
 
 pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Module) {
     crate::alternative_vectors::emit_witnesses(text, module);
+    crate::alternative_structs::emit_field_witnesses(text, module);
     if !layout::all_struct_owners(module).is_empty() {
         crate::ir::write_declarations(
             text,
@@ -365,6 +370,7 @@ pub(crate) fn emit_witness_glue(text: &mut crate::ir::LlvmModule, module: &Modul
         text.function(copy_witness(module, &owner));
         text.blank();
         text.function(destroy_witness(module, &owner));
+        crate::alternative_structs::emit_witness(text, module, &owner);
         struct_elements::emit_functions(text, module, &owner);
         for field in layout::struct_managed_fields(module, &owner) {
             if is_linked(module, &field.ty) {

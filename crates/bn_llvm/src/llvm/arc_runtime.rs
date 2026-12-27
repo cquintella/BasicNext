@@ -408,12 +408,12 @@ fn drop_function(
                 indices: vec![(LlvmType::I64, LlvmOperand::uint(offset))],
             },
         );
-        if crate::alternative_vectors::has_member(&ty) {
-            run.push_assign(
-                &fval,
-                LlvmInst::load(crate::general_alternative::layout(), reg(&fptr)),
-            );
-            run.push(crate::alternative_vectors::free_call(&ty, reg(&fval)));
+        if crate::alternative_vectors::has_field_storage(module, &ty) {
+            let value_type = crate::llvm_type(&ty).expect("validated alternative field");
+            run.push_assign(&fval, LlvmInst::load(value_type, reg(&fptr)));
+            for free in crate::alternative_vectors::field_frees(module, &ty, &reg(&fval)) {
+                run.push(free);
+            }
             continue;
         }
         run.push_assign(

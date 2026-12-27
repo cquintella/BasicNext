@@ -172,6 +172,8 @@ pub(crate) fn emit_ownership(
         emit_object_count(text, op, operand, state);
     } else if let Some(members) = general_alternative(ty) {
         emit_general_alternative_ownership(text, module, op, members, operand, state);
+    } else if let Some((member, _)) = crate::alternative_structs::member(module, ty) {
+        emit_ownership(text, module, op, member, operand, state);
     } else if is_region_type(ty) || is_nullable_region(ty) {
         // `POINTER TO T OR NULL` is the same `{ ptr, i32 }` fat pointer. The
         // count lives in the header 16 bytes before the data, as for `POINTER TO T`.
@@ -606,6 +608,8 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
         || nullable_object(module, ty)
+        || crate::alternative_structs::member(module, ty)
+            .is_some_and(|(member, _)| holds_references(module, member))
         || general_alternative(ty).is_some_and(|members| {
             members
                 .iter()

@@ -77,28 +77,27 @@ pub(crate) fn lower_ownership_emission(
                 if (function.kind == FunctionKind::ReleaseFields
                     && matches!(ty, Type::Vector { .. }))
                     || (matches!(ty, Type::Vector { .. })
-                        && analysis.previous_field_vector_storage.contains(value))
+                        && analysis.previous_owned_field_payloads.contains(value))
                 {
                     emit_free_vector_buffer(text, module, *value, ty);
                 }
             }
-            if analysis.previous_field_vector_storage.contains(value)
-                && crate::alternative_vectors::has_member(ty)
-            {
-                text.emit(crate::alternative_vectors::free_call(
+            if analysis.previous_owned_field_payloads.contains(value) {
+                for free in crate::alternative_vectors::field_frees(
+                    module,
                     ty,
-                    O::reg(format!("v{}", value.0)),
-                ));
+                    &O::reg(format!("v{}", value.0)),
+                ) {
+                    text.emit(free);
+                }
             }
             if analysis.previous_struct_storage.contains(value)
-                && let Some(owner) = struct_owner(module, ty)
+                && let Some(owner) = crate::alternative_structs::storage_owner(module, ty)
             {
                 let dispose = arc_runtime::struct_destroy_storage_witness_name(&owner);
-                text.emit(I::call(
-                    T::Void,
-                    &dispose,
-                    vec![(T::Ptr, O::reg(format!("v{}", value.0)))],
-                ));
+                let value = O::reg(format!("v{}", value.0));
+                let pointer = crate::alternative_structs::payload(text, ty, &value);
+                text.emit(I::call(T::Void, &dispose, vec![(T::Ptr, pointer)]));
             }
             // Values holding no counted references (scalars, Error/T OR Error
             // without references, FUNCTION, EOF, non-ARC STRUCTs/vectors,
@@ -227,12 +226,28 @@ pub(crate) fn lower_ownership_emission(
                         ty,
                     );
                 }
-                if let Some(previous) = previous {
-                    text.assign(
-                        format!("v{}", previous.0),
-                        I::load(llvm_ty.clone(), O::global(&global)),
-                    );
-                }
+                let operand =
+                    if let Some((_, owner)) = crate::alternative_structs::member(module, ty) {
+                        let field = global.replacen("@bn_st_", "@bn_ss_", 1);
+                        crate::alternative_structs::replace(
+                            text,
+                            module,
+                            &owner,
+                            ty,
+                            O::global(field),
+                            O::global(&global),
+                            operand,
+                            *previous,
+                        )
+                    } else {
+                        if let Some(previous) = previous {
+                            text.assign(
+                                format!("v{}", previous.0),
+                                I::load(llvm_ty.clone(), O::global(&global)),
+                            );
+                        }
+                        operand
+                    };
                 let operand =
                     vectors::emit_binding_copy(text, module, &O::global(&storage), &operand, ty)
                         .unwrap_or(operand);
@@ -309,9 +324,10 @@ pub(crate) fn lower_ownership_emission(
                         I::load(llvm_ty.clone(), fieldptr.clone()),
                     );
                 }
-                if crate::alternative_vectors::has_member(ty) {
+                if crate::alternative_vectors::has_field_storage(module, ty) {
                     crate::alternative_vectors::store(
                         text,
+                        module,
                         fieldptr,
                         value_op,
                         ty,
