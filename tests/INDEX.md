@@ -162,6 +162,12 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `method_function_parameter` — a method takes a `FUNCTION`
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A `STATIC` method, an instance method and a `CONSTRUCTOR` take a parameter of
+a `FUNCTION` type, as a function does; a comma without a parameter is refused.
+
 ### `native_or_na` — the only `OR NA` result of a native member
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
