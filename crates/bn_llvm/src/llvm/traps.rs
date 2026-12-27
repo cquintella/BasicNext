@@ -264,11 +264,8 @@ pub(crate) const fn unknown_span() -> Span {
 /// The symbol of a failure set at the current span: the diagnostic of each
 /// identity in `ids`, rendered with named slots for all its arguments.
 pub(crate) fn trap_set_symbol(state: &EmissionState, ids: &[DiagId]) -> String {
-    let mut payload = span_payload(state);
-    for id in ids {
-        let _ = write!(payload, "{FIELD}{}", id.code());
-    }
-    format!("{SET_PREFIX}{}", hex(&payload))
+    let entries = ids.iter().map(|id| (*id, Vec::new())).collect::<Vec<_>>();
+    trap_set_symbol_with_facts(state, &entries)
 }
 
 /// The ten span numbers, each preceded by `FIELD`.
@@ -294,7 +291,11 @@ pub(crate) fn trap_set_symbol_with_facts(
     state: &EmissionState,
     entries: &[(DiagId, Vec<(&'static str, String)>)],
 ) -> String {
-    let mut payload = span_payload(state);
+    let mut payload = String::new();
+    if state.library_body {
+        payload.push(CALL_SITE);
+    }
+    payload.push_str(&span_payload(state));
     for (id, facts) in entries {
         let _ = write!(payload, "{FIELD}{}", id.code());
         for (name, value) in facts {
@@ -413,8 +414,22 @@ fn decode(payload: &str) -> Option<Diagnostic> {
     Diagnostic::structured(id, arguments, primary(span)).ok()
 }
 
+/// The diagnostic text of a trap site: one in a library body takes its place
+/// from the program's call when it fires.
+fn render_site(library: bool, text: String) -> String {
+    if library { at_call_site(&text) } else { text }
+}
+
+/// Splits the [`CALL_SITE`] mark of a library body from a trap's payload.
+fn split_library_mark(payload: &str) -> (bool, &str) {
+    payload
+        .strip_prefix(CALL_SITE)
+        .map_or((false, payload), |rest| (true, rest))
+}
+
 /// The entries of a failure set: `CODE\u{1e}text` joined by `\u{1d}`.
 fn render_set(payload: &str, render: &dyn Fn(&Diagnostic) -> String) -> Option<String> {
+    let (library, payload) = split_library_mark(payload);
     let mut fields = payload.split(FIELD).skip(1);
     let span = decode_span(&mut fields)?;
     let entries = fields
@@ -440,7 +455,8 @@ fn render_set(payload: &str, render: &dyn Fn(&Diagnostic) -> String) -> Option<S
                 })
                 .collect();
             let diagnostic = Diagnostic::structured(id, arguments, primary(span)).ok()?;
-            Some(format!("{code}{CODE_END}{}", render(&diagnostic)))
+            let text = render_site(library, render(&diagnostic));
+            Some(format!("{code}{CODE_END}{text}"))
         })
         .collect::<Option<Vec<_>>>()?;
     Some(entries.join(&ENTRY.to_string()))
@@ -494,15 +510,10 @@ pub(crate) fn define_trap_globals(
     }
     for hex in symbols {
         let payload = unhex(&hex).unwrap_or_default();
-        let (library, payload) = payload
-            .strip_prefix(CALL_SITE)
-            .map_or((false, payload.as_str()), |rest| (true, rest));
+        let (library, payload) = split_library_mark(&payload);
         let rendered = decode(payload).map_or_else(
             || "error: runtime failure".into(),
-            |diagnostic| {
-                let text = render(&diagnostic);
-                if library { at_call_site(&text) } else { text }
-            },
+            |diagnostic| render_site(library, render(&diagnostic)),
         );
         text.global(message(format!("{PREFIX}{hex}"), &rendered));
     }

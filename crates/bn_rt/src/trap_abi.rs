@@ -216,12 +216,14 @@ pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
 }
 
 /// The text for `failure`: the set's entry for its code with the facts in
-/// its slots, or `error[CODE]: facts` when the set has no such entry.
+/// its slots, or `error[CODE]: facts` when the set has no such entry. The place
+/// of a failure in a library body is filled before the facts, which may hold
+/// any character.
 fn failure_text(set: &str, failure: &RuntimeFailure) -> String {
     set.split(ENTRY)
         .find_map(|entry| {
             let (code, text) = entry.split_once(CODE_END)?;
-            (code == failure.code).then(|| fill_named(text, &failure.facts))
+            (code == failure.code).then(|| fill_named(&at_call_site(text), &failure.facts))
         })
         .unwrap_or_else(|| {
             let facts = failure
