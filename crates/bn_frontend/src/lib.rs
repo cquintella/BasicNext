@@ -34,6 +34,7 @@ pub use session::{
 };
 mod tested_names;
 pub mod token;
+mod type_syntax;
 pub(crate) mod use_version;
 pub mod watch;
 

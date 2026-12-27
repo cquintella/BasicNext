@@ -14,9 +14,9 @@ use crate::ir::{
     CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{Double, I1, I32, I64, Ptr},
 };
-use crate::layout::{AlternativeLayout, general_members, is_struct_type};
+use crate::layout::{AlternativeLayout, general_members, is_struct_type, pointer_payload_member};
 use bn_types::{Type, alternatives::member_code};
-use general_alternative::{extract, layout, pointer_member, stored_member, tag, wrap};
+use general_alternative::{extract, layout, stored_member, tag, wrap};
 
 /// The members of `ty` as an operand beside `other`: its alternatives, or the
 /// one member of `other` a value of `ty` is.
@@ -180,7 +180,7 @@ fn emit_member_equal(
         if has_value {
             extract(text, &name, operand, member);
         } else {
-            let field = if pointer_member(member) { 1 } else { 2 };
+            let field = if pointer_payload_member(member) { 1 } else { 2 };
             text.assign(
                 name.clone(),
                 LlvmInst::extract(layout(), operand.clone(), field),
@@ -206,7 +206,11 @@ fn emit_member_equal(
     } else {
         // An object is its address; an integer, `BOOLEAN`, `DATE` or `TIME`
         // its bits.
-        let ty = if pointer_member(member) { Ptr } else { I64 };
+        let ty = if pointer_payload_member(member) {
+            Ptr
+        } else {
+            I64
+        };
         text.assign(dest, LlvmInst::icmp(ICmpCond::Eq, ty, side(0), side(1)));
     }
 }

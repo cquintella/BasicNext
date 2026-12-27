@@ -132,12 +132,19 @@ parameter-type       = value-type | open-vector-type ;
 open-vector-type     = vector-element-type "[" "]" { "[" integer-literal "]" } ;
                        (* 0.6.5 (A8): a parameter vector whose first dimension is
                           the argument's; see 0.7.md "Vectors". *)
-value-type           = data-type { "OR" ( data-type | "NULL" | "NA" | "EOF" ) } ;
-local-value-type     = local-data-type { "OR" ( local-data-type | "NULL" | "NA" | "EOF" ) } ;
-data-type            = scalar-type | vector-type | pointer-type | function-type
+(* An unparenthesized function type takes the rest of its return type.
+   Parenthesize it to make the function itself a member of an alternative. *)
+value-type           = function-type | data-type [ "OR" alternative-tail ] ;
+alternative-tail     = function-type | ( data-type | absence-type ) [ "OR" alternative-tail ] ;
+local-value-type     = function-type | local-data-type [ "OR" local-alternative-tail ] ;
+local-alternative-tail = function-type
+                       | ( local-data-type | absence-type ) [ "OR" local-alternative-tail ] ;
+absence-type         = "NULL" | "NA" | "EOF" ;
+data-type            = scalar-type | vector-type | pointer-type | grouped-function-type
                        | weak-named-type | named-type ;
-local-data-type      = scalar-type | local-vector-type | pointer-type | function-type
+local-data-type      = scalar-type | local-vector-type | pointer-type | grouped-function-type
                        | weak-named-type | named-type ;
+grouped-function-type = "(" function-type ")" ;
 (* Weak references to class instances. Spelling: AS WEAK ClassName [OR NULL].
    Dead weak reads as NULL. Target must be a class named-type. *)
 weak-named-type      = "WEAK" named-type ;

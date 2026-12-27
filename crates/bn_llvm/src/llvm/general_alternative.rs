@@ -16,7 +16,8 @@ use crate::ir::{
     CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, Double, Float, I1, I32, I64, Ptr},
 };
-pub(crate) use crate::layout::{general_layout as layout, pointer_member, vector_member};
+use crate::layout::pointer_payload_member;
+pub(crate) use crate::layout::{general_layout as layout, vector_member};
 use bn_types::alternatives::member_code;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
@@ -68,7 +69,7 @@ pub(crate) fn wrap(
     let source = llvm_type(from);
     let (pointer, payload) = match member {
         Type::String => (operand, LlvmOperand::int(0)),
-        _ if pointer_member(member) => (operand, LlvmOperand::int(0)),
+        _ if pointer_payload_member(member) => (operand, LlvmOperand::int(0)),
         _ if vector_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
@@ -467,7 +468,7 @@ pub(crate) fn extract(
     let payload = || LlvmInst::extract(layout(), operand.clone(), 2);
     match member {
         Type::String => text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1)),
-        _ if pointer_member(member) => {
+        _ if pointer_payload_member(member) => {
             text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1));
         }
         _ if vector_member(member) => {

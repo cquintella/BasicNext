@@ -169,11 +169,20 @@ Two values are equal when they hold the same member with equal values: every
 kind of member, a value of a member, a narrower alternative, `Error`, the
 fields of a `STRUCT`, and a numeric literal, which is the member it takes.
 
+This target also checks alternative function results, optional function
+bindings, and equality of function values held in an alternative.
+
 ### `embedded_descriptor` — a linked provider and its descriptor
 
 Type: conformance, `bni`. When: bucket close and CI. Status: wired.
 A provider linked into `bni` is refused before `Start` when the module the
 program imports has another interface; comments do not change the interface.
+
+### `function_type_alternatives` — an alternative type inside a `FUNCTION` type
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A `FUNCTION` type whose parameter is an alternative type is the type of a local,
+of a parameter and of a result, also inside another `FUNCTION` type.
 
 ### `literal_arguments` — a literal argument has the type of the parameter
 

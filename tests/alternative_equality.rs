@@ -259,3 +259,132 @@ END FUNCTION
     );
     assert_all_print("alternative-literals", &program, &expected);
 }
+
+#[test]
+fn function_returns_alternative() {
+    assert_all_print(
+        "function-return-alternative",
+        r#"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
+    IF number = 0 THEN
+        RETURN NULL
+    END IF
+    RETURN number
+END FUNCTION
+
+FUNCTION Pass(callback AS FUNCTION(INTEGER) AS INTEGER OR NULL) AS FUNCTION(INTEGER) AS INTEGER OR NULL
+    RETURN callback
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET choose AS FUNCTION(INTEGER) AS INTEGER OR NULL = Pass(Pick)
+    PRINT choose(0) IS NULL, choose(42)
+END FUNCTION
+"#,
+        "TRUE 42\n",
+    );
+}
+
+#[test]
+fn optional_function_values() {
+    assert_all_print(
+        "optional-function-values",
+        r#"FUNCTION Next(number AS INTEGER) AS INTEGER
+    RETURN number + 1
+END FUNCTION
+
+FUNCTION Select(present AS BOOLEAN) AS (FUNCTION(INTEGER) AS INTEGER) OR NULL
+    IF present THEN
+        RETURN Next
+    END IF
+    RETURN NULL
+END FUNCTION
+
+FUNCTION Apply(callback AS (FUNCTION(INTEGER) AS INTEGER) OR NULL) AS INTEGER
+    IF callback IS NULL THEN
+        RETURN -1
+    ELSE
+        RETURN callback(41)
+    END IF
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET callback AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = Select(FALSE)
+    PRINT callback IS NULL, Apply(callback)
+    callback = Select(TRUE)
+    LET next AS FUNCTION(INTEGER) AS INTEGER = Next
+    PRINT callback <> NULL, callback = next, Apply(callback)
+    LET wider AS STRING OR (FUNCTION(INTEGER) AS INTEGER) OR NULL = callback
+    PRINT wider = next
+    wider = "text"
+    PRINT wider = next
+END FUNCTION
+"#,
+        "TRUE -1\nTRUE TRUE 42\nTRUE\nFALSE\n",
+    );
+}
+
+#[test]
+fn optional_function_values_with_distinct_signatures() {
+    assert_all_print(
+        "distinct-function-signatures",
+        r#"FUNCTION Number(value AS INTEGER) AS INTEGER
+    RETURN value
+END FUNCTION
+
+FUNCTION Flag(value AS BOOLEAN) AS INTEGER
+    IF value THEN
+        RETURN 1
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET number AS FUNCTION(INTEGER) AS INTEGER = Number
+    LET flag AS FUNCTION(BOOLEAN) AS INTEGER = Flag
+    LET chosen AS (FUNCTION(INTEGER) AS INTEGER) OR (FUNCTION(BOOLEAN) AS INTEGER) OR NULL = number
+    PRINT chosen = number, chosen = flag
+    chosen = flag
+    PRINT chosen = number, chosen = flag
+    chosen = NULL
+    PRINT chosen IS NULL
+END FUNCTION
+"#,
+        "TRUE FALSE\nFALSE TRUE\nTRUE\n",
+    );
+}
+
+#[test]
+fn function_return_diagnostics_distinguish_the_optional_binding() {
+    let directory = TestDir::new("function-return-diagnostics").expect("a directory");
+    let source = directory.join("main.bn");
+    fs::write(
+        &source,
+        r#"FUNCTION Pick(number AS INTEGER) AS INTEGER OR NULL
+    RETURN number
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET pick AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = Pick
+    PRINT pick IS NULL
+END FUNCTION
+"#,
+    )
+    .expect("the program");
+    let mut interpreted = bni();
+    interpreted.arg("check").arg(&source);
+    let mut compiled = bnc();
+    compiled
+        .arg(&source)
+        .arg("-o")
+        .arg(directory.join("native"));
+    for command in [&mut interpreted, &mut compiled] {
+        let output = run(command, None, TOOL_TIMEOUT).expect("run");
+        let diagnostic = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{diagnostic}");
+        assert!(
+            diagnostic.contains("Expected (FUNCTION(INT32) AS INT32) OR NULL")
+                && diagnostic.contains("found FUNCTION(INT32) AS INT32 OR NULL"),
+            "{diagnostic}"
+        );
+    }
+}

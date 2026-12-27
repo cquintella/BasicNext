@@ -240,7 +240,14 @@ pub fn display(ty: &Type) -> String {
         Type::Module(id) => format!("MODULE {}", id.0),
         Type::Alternative(alternatives) => alternatives
             .iter()
-            .map(display)
+            .map(|member| {
+                let rendered = display(member);
+                if matches!(member, Type::Function { .. }) {
+                    format!("({rendered})")
+                } else {
+                    rendered
+                }
+            })
             .collect::<Vec<_>>()
             .join(" OR "),
         Type::Function {

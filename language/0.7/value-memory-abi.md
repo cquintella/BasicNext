@@ -77,7 +77,7 @@ and assignment"). Native layouts:
 | `STRING OR EOF` | `ptr` | payload of the static `EOF` sentinel (`@.bn_eof`, offset 16) or a STRING payload | implemented |
 | every other alternative | `{ i32, ptr, i64 }` | field 0: `bn_types::alternatives::member_code` of the member held | implemented |
 
-In the general layout, a pointer payload (`STRING` buffer, object, `Error` record,
+In the general layout, a pointer payload (`STRING` buffer, object, `Error` record, function address,
 vector data) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
 by their signedness, `FLOAT64` bit-cast, `FLOAT32` extended to `double`,
 `BOOLEAN` as 0 or 1, a vector or string length. `NULL`, `NA` and `EOF` have no payload.
@@ -85,6 +85,7 @@ Member codes depend only on the member, so moving a value between general
 layouts never rewrites its tag; a conversion happens only between a kept
 layout and the general one. Two class members share the object code; `IS`
 compares the class name the object carries, as virtual dispatch does.
+Function members share the function tag and compare by function address.
 
 ### ARC object ownership rows
 

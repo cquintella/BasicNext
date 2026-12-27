@@ -478,8 +478,7 @@ pub(crate) fn analyze_function<'a>(
     let unsupported_object = |ty: &Type| {
         general_alternative(ty).is_some_and(|members| {
             members.iter().any(|member| {
-                general_alternative::pointer_member(member)
-                    && !arc_ops::is_object_type(module, member)
+                crate::layout::pointer_member(member) && !arc_ops::is_object_type(module, member)
             })
         })
     };
