@@ -8,6 +8,8 @@
 //! only fills the facts known when the trap fires and prints the text. No
 //! catalog text lives here.
 
+use crate::task_abi::{STATUS_STOPPED, STATUS_TASK_FAILED};
+use bn_abi::callback::BnCallbackError;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
@@ -419,6 +421,69 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     // SAFETY: emitted code passes a NUL-terminated constant.
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     end_run_or_program(&at_call_site(&fill(&text, [first, second])));
+}
+
+/// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on
+/// both backends.
+#[must_use]
+pub fn stopped_message(code: i32) -> String {
+    bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
+}
+
+/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
+/// failing status its trampoline returns: `TASK_FAILED`, which no returned
+/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
+/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
+    let text = crate::trap_abi::take_ended().unwrap_or_default();
+    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+}
+
+/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
+#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
+pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
+    if !out_error.is_null() && out_error.is_aligned() {
+        let text =
+            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
+        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_TASK_FAILED.cast_unsigned(),
+                cause: text(cause),
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_TASK_FAILED.cast_unsigned()
+}
+
+/// Writes the `STOPPED` outcome of a task that ran `STOP code` to
+/// `out_error` and returns the failing status a task trampoline returns.
+/// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
+    if !out_error.is_null() {
+        let message = stopped_message(code);
+        let text = crate::string::c_string_from_bytes(message.as_bytes());
+        let length = if text.is_null() {
+            0
+        } else {
+            u32::try_from(message.len()).unwrap_or(u32::MAX)
+        };
+        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_STOPPED.cast_unsigned(),
+                message: text,
+                message_length: length,
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_STOPPED.cast_unsigned()
 }
 
 #[cfg(test)]

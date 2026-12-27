@@ -15,18 +15,17 @@ use bn_abi::callback::{
     BnCallbackDropFn, BnCallbackError, BnCallbackFn, BnCallbackValue, BnCallbackValueKind,
 };
 use bn_abi::{bn_ctx, report_failure};
+use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-#[path = "task_pool.rs"]
-mod task_pool;
-#[cfg(test)]
-use task_pool::CoreTaskPool;
-use task_pool::core_pool;
+pub use crate::trap_abi::{bn_rt_task_stopped, stopped_message, write_task_failure};
 
 pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
+const CORE_TASK_WORKERS: usize = 8;
+const CORE_TASK_MAX_PENDING: usize = 256;
 pub(crate) const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
 const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
 const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
@@ -43,69 +42,6 @@ const STATUS_INVALID_HANDLE: i32 = 7;
 
 /// `Error.Code` of an `AWAIT` whose task ran `STOP` (0.7.md, "`STOP`").
 pub const STATUS_STOPPED: i32 = 9;
-
-/// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on
-/// both backends.
-#[must_use]
-pub fn stopped_message(code: i32) -> String {
-    bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
-}
-
-/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
-/// failing status its trampoline returns: `TASK_FAILED`, which no returned
-/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
-/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
-#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
-    let text = crate::trap_abi::take_ended().unwrap_or_default();
-    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
-}
-
-/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
-#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
-pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
-    if !out_error.is_null() && out_error.is_aligned() {
-        let text =
-            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
-        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
-        unsafe {
-            *out_error = BnCallbackError {
-                code: STATUS_TASK_FAILED.cast_unsigned(),
-                cause: text(cause),
-                ..BnCallbackError::empty()
-            };
-        }
-    }
-    STATUS_TASK_FAILED.cast_unsigned()
-}
-
-/// Writes the `STOPPED` outcome of a task that ran `STOP code` to
-/// `out_error` and returns the failing status a task trampoline returns.
-/// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
-#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
-    if !out_error.is_null() {
-        let message = stopped_message(code);
-        let text = crate::string::c_string_from_bytes(message.as_bytes());
-        let length = if text.is_null() {
-            0
-        } else {
-            u32::try_from(message.len()).unwrap_or(u32::MAX)
-        };
-        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
-        unsafe {
-            *out_error = BnCallbackError {
-                code: STATUS_STOPPED.cast_unsigned(),
-                message: text,
-                message_length: length,
-                ..BnCallbackError::empty()
-            };
-        }
-    }
-    STATUS_STOPPED.cast_unsigned()
-}
 
 #[derive(Clone, Copy, Debug)]
 struct SendValue(BnCallbackValue);
@@ -374,6 +310,74 @@ fn wait_terminal(cell: &TaskCell, timeout: Duration) -> Option<TaskState> {
         .wait_timeout_while(guard, timeout, |outcome| !outcome.state.is_terminal())
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.state.is_terminal().then_some(guard.state)
+}
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+struct CoreTaskPool {
+    queue: Arc<(Mutex<VecDeque<Job>>, Condvar)>,
+    /// Workers that started; a pool with none refuses every task.
+    workers: usize,
+}
+
+impl CoreTaskPool {
+    fn new() -> Self {
+        Self::with_workers(CORE_TASK_WORKERS)
+    }
+
+    fn with_workers(count: usize) -> Self {
+        let queue = Arc::new((Mutex::new(VecDeque::<Job>::new()), Condvar::new()));
+        let mut workers = 0;
+        for index in 0..count {
+            let worker_queue = Arc::clone(&queue);
+            let started = std::thread::Builder::new()
+                .name(format!("bn-core-task-{index}"))
+                .spawn(move || {
+                    for _ in 0..usize::MAX {
+                        let job = {
+                            let (lock, condvar) = &*worker_queue;
+                            let mut guard = lock
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            while guard.is_empty() {
+                                guard = condvar
+                                    .wait(guard)
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            }
+                            guard.pop_front()
+                        };
+                        if let Some(job) = job {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                        }
+                    }
+                });
+            if started.is_ok() {
+                workers += 1;
+            }
+        }
+        Self { queue, workers }
+    }
+
+    fn try_submit(&self, job: Job) -> Result<(), i32> {
+        if self.workers == 0 {
+            return Err(STATUS_TASK_FAILED);
+        }
+        let (lock, condvar) = &*self.queue;
+        let mut guard = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= CORE_TASK_MAX_PENDING {
+            return Err(STATUS_SATURATED);
+        }
+        guard.push_back(job);
+        condvar.notify_one();
+        Ok(())
+    }
+}
+
+fn core_pool() -> &'static CoreTaskPool {
+    static POOL: OnceLock<CoreTaskPool> = OnceLock::new();
+    POOL.get_or_init(CoreTaskPool::new)
 }
 
 #[allow(
