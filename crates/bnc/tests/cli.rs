@@ -41,7 +41,6 @@ use test_directory::TestDirectory;
 /// paths; crate integration tests start in the crate directory).
 fn bnc() -> Command {
     prerequisites::ensure_fresh(std::path::Path::new(WORKSPACE));
-    let _ = std::env::set_current_dir(WORKSPACE);
     let path = std::env::var_os("BN_COMPILER")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_bnc")));
@@ -54,6 +53,17 @@ fn bnc() -> Command {
     command
 }
 
+/// Compiles the deterministic exec helper to `helper`.
+fn compile_exec_helper(helper: &std::path::Path) {
+    let status = Command::new("rustc")
+        .current_dir(WORKSPACE)
+        .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
+        .arg(helper)
+        .status()
+        .expect("compile host exec helper");
+    assert!(status.success(), "rustc must build host_exec_helper");
+}
+
 /// Compiles the deterministic exec helper, substitutes its path into `body`
 /// (placeholder `{HELPER}`), builds the BN program natively, runs it under
 /// optional HOST.Exec policy, and returns the program's stdout.
@@ -62,13 +72,7 @@ fn native_exec_program(label: &str, body: &str, policy: Option<&str>) -> String 
     let _ = fs::remove_dir_all(&base);
     fs::create_dir_all(&base).expect("create native exec dir");
     let helper = base.join("helper");
-    let status = Command::new("rustc")
-        .current_dir(WORKSPACE)
-        .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
-        .arg(&helper)
-        .status()
-        .expect("compile host exec helper");
-    assert!(status.success(), "rustc must build host_exec_helper");
+    compile_exec_helper(&helper);
     let source = base.join("program.bn");
     let binary = base.join("program");
     let helper_bn = helper.to_string_lossy().replace('\\', "\\\\");
@@ -912,12 +916,7 @@ fn native_build_executes_host_exec_helper_streams_and_status() {
     let helper = base.join("helper");
     let source = base.join("program.bn");
     let binary = base.join("program");
-    let status = std::process::Command::new("rustc")
-        .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
-        .arg(&helper)
-        .status()
-        .expect("compile host exec helper");
-    assert!(status.success());
+    compile_exec_helper(&helper);
     let helper_text = helper
         .to_str()
         .expect("UTF-8 helper path")
@@ -1013,12 +1012,7 @@ fn native_host_exec_rejects_invalid_utf8_capture() {
     let helper = base.join("helper");
     let source = base.join("program.bn");
     let binary = base.join("program");
-    let status = std::process::Command::new("rustc")
-        .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
-        .arg(&helper)
-        .status()
-        .expect("compile host exec helper");
-    assert!(status.success());
+    compile_exec_helper(&helper);
     fs::write(
         &source,
         format!(
@@ -1154,13 +1148,7 @@ fn native_host_exec_e12_cwd_env_and_spaced_path() {
     let spaced_dir = base.join("host exec dir");
     fs::create_dir_all(&spaced_dir).expect("create spaced dir");
     let helper = spaced_dir.join("helper bin");
-    let status = Command::new("rustc")
-        .current_dir(WORKSPACE)
-        .args(["--edition=2021", "tests/fixtures/host_exec_helper.rs", "-o"])
-        .arg(&helper)
-        .status()
-        .expect("compile host exec helper");
-    assert!(status.success(), "rustc must build host_exec_helper");
+    compile_exec_helper(&helper);
     let helper_bn = helper.to_string_lossy().replace('\\', "\\\\");
     let source = base.join("program.bn");
     let binary = base.join("program");

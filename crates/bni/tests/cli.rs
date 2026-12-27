@@ -36,7 +36,6 @@ const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// Runs `bni` from the workspace root (the fixtures use workspace-relative
 /// paths; crate integration tests start in the crate directory).
 fn bni() -> Command {
-    let _ = std::env::set_current_dir(WORKSPACE);
     let path = std::env::var_os("BN_INTERPRETER")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_bni")));
