@@ -594,6 +594,11 @@ fn derive_result_convention(
     if matches!(abi, AbiType::Struct | AbiType::Vector | AbiType::Region) {
         return Err(bn_catalog::text("modules", "binding.detail.non_returnable").to_owned());
     }
+    // `FLOAT32` crosses as `f64`, but its `OR NA` value has another layout.
+    let na_payload = abi.may_be_na_without_error() && atom.name != "FLOAT32";
+    if has_na && !has_error && !na_payload {
+        return Err(bn_catalog::text("modules", "binding.detail.na_payload").to_owned());
+    }
     let declared = match abi {
         AbiType::Int32 | AbiType::Int64 | AbiType::Float64 => atom.name.clone(),
         AbiType::Handle => context.qualify_type(&atom_qualified_name(atom)),

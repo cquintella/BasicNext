@@ -123,6 +123,14 @@ impl AbiType {
         ("region", Self::Region),
     ];
 
+    /// Whether `T OR NA`, without an `Error` alternative, is a native result:
+    /// for `FLOAT` alone (value-memory-abi.md, "Native member result
+    /// statuses").
+    #[must_use]
+    pub const fn may_be_na_without_error(self) -> bool {
+        matches!(self, Self::Float64)
+    }
+
     /// The type a descriptor word names.
     #[must_use]
     pub fn from_word(word: &str) -> Option<Self> {
@@ -169,7 +177,8 @@ pub enum ResultConvention {
     /// `T OR Error`: an `i32` status, 0 on success, and the value through the
     /// last parameter, written only on success (the caller initialises it).
     ValueOrError(AbiType),
-    /// `T OR NA`: crosses as `ValueOrNaOrError` (an `i32` status, the value,
+    /// `FLOAT OR NA`, the only `T OR NA` result (see
+    /// [`AbiType::may_be_na_without_error`]): crosses as `ValueOrNaOrError` (an `i32` status, the value,
     /// then an `out_na` flag), but a non-zero status stops the program as
     /// `ValueOrStop` does: with a declared stop the report names, otherwise
     /// `LIBRARY_CONTRACT_BROKEN`. A status never means `NA`.
@@ -233,14 +242,15 @@ impl ResultConvention {
         )
     }
 
-    /// Resolves `flags` into a [`ResultConvention`].
+    /// Resolves `flags` into a [`ResultConvention`]; `None` when no native
+    /// result has that shape.
     #[must_use]
     pub const fn from_flags(abi: AbiType, flags: ResultFlags) -> Option<Self> {
         match (flags.has_stops, flags.has_na, flags.has_error) {
             (true, false, false) => Some(Self::ValueOrStop(abi)),
             // `FLOAT OR NA` stops on a failure with or without declared ids.
-            (_, true, false) => Some(Self::ValueOrNa(abi)),
-            (true, _, true) => None,
+            (_, true, false) if abi.may_be_na_without_error() => Some(Self::ValueOrNa(abi)),
+            (_, true, false) | (true, _, true) => None,
             (false, false, false) => Some(Self::Value(abi)),
             (false, false, true) => Some(Self::ValueOrError(abi)),
             (false, true, true) => Some(Self::ValueOrNaOrError(abi)),

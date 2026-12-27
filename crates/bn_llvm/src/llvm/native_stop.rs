@@ -97,9 +97,8 @@ pub(crate) fn lower_stop_call(
     text.assign(&status, I::call(T::I32, &binding.symbol, call_args));
 
     // A successful call must not publish a null native handle. Route a zero
-    // handle through the existing undeclared-stop contract diagnostic. (An
-    // `NA` result legitimately carries no handle.)
-    let effective_status = if value == Some(AbiType::Handle) && !not_available {
+    // handle through the existing undeclared-stop contract diagnostic.
+    let effective_status = if value == Some(AbiType::Handle) {
         let handle = format!("nbh{dest}");
         text.assign(&handle, I::load(T::I64, O::reg(&slot)));
         let missing = format!("nbhzero{dest}");
@@ -176,7 +175,7 @@ pub(crate) fn lower_stop_call(
             &is_na,
             I::icmp(ICmpCond::Ne, T::I8, O::reg(flag), O::int(0)),
         );
-        super::native_call::assign_value_or_na(text, dest, value, &loaded, &is_na);
+        super::native_call::assign_float_or_na(text, dest, &loaded, &is_na);
         return;
     }
     let load = I::load(slot_ty.clone(), O::reg(&slot));

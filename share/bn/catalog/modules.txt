@@ -80,6 +80,7 @@ binding.detail.multi_payload = multiple payload alternatives in return type
 binding.detail.void_alt = unsupported VOID alternative
 binding.detail.empty_return = unsupported empty return alternative
 binding.detail.non_returnable = STRUCT or vector cannot be returned natively
+binding.detail.na_payload = the only OR NA result without Error is FLOAT OR NA
 binding.detail.stop_alt = stop convention cannot combine with Error or NA
 binding.error.duplicate_archive = the descriptor names more than one archive
 binding.error.duplicate_abi = the descriptor names more than one abi version

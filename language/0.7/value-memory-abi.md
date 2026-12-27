@@ -273,6 +273,11 @@ One rule holds for every such member: **a non-zero status is never data**
 - A member that declares no `Error` alternative cannot return one: every
   non-zero status of `FLOAT OR NA` stops the program, so a broken provider
   contract is never read as `NA` or as a value.
+- `FLOAT OR NA` is the only `T OR NA` result a native member may have (BDFL
+  decision, 2026-12-26). `OR NA` over any other type, `FLOAT32` included, is
+  `BINDING_INVALID` before the program runs, declared by the module signature
+  or by a `native` record, with or without a `stop` record; `T OR NA OR Error`
+  is not restricted by this rule.
 - A `stop` record names the member and, optionally, the diagnostics it may
   stop with (`stop<TAB>Member<TAB>ID+ID`). Without diagnostics
   (`stop<TAB>Member`) the member still crosses with a status: its failures

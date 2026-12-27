@@ -889,6 +889,33 @@ fn binding_reads_a_value_or_na_result_with_stops() {
     }
 }
 
+/// `f64` is the only word with `|na` and no `|error`, with and without stops
+/// (value-memory-abi.md, "Native member result statuses").
+#[test]
+fn binding_refuses_na_without_error_for_every_type_but_f64() {
+    for (word, abi) in AbiType::WORDS {
+        for suffix in ["|na", "|na|stop:", "|na|stop:NUMERIC_OVERFLOW"] {
+            let result = format!("{word}{suffix}");
+            let parsed = BindingTable::parse(&format!(
+                "binding\t2\narchive\tbn_probe\nnative\tPick\tbn_probe_pick\tstatic\t-\t{result}\n"
+            ));
+            if abi == AbiType::Float64 {
+                assert!(parsed.is_ok(), "{result}: {parsed:?}");
+                continue;
+            }
+            let error = parsed.expect_err(&result);
+            assert_eq!(error.line, 3, "{result}");
+            assert_eq!(
+                error.reason,
+                BindingErrorReason::UnknownWord {
+                    word: result,
+                    category: super::WordCategory::Result,
+                }
+            );
+        }
+    }
+}
+
 /// A `stop` record without a diagnostic marks a member whose failures stop
 /// with no declared id; the explicit `T|stop:` word is the same contract.
 #[test]

@@ -162,6 +162,12 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `native_or_na` — the only `OR NA` result of a native member
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+`FLOAT OR NA` is accepted; any other `T OR NA`, in the module or in its
+descriptor, is `BINDING_INVALID` before the program runs.
+
 ### `large_vectors` — the length of a fixed vector and `bnc`
 
 Type: parity, and the emitted LLVM text. When: bucket close and CI. Status:
