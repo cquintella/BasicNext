@@ -26,6 +26,7 @@ pub(super) struct WatchScope<'a> {
 struct Operand {
     value: Value,
     ty: Type,
+    alternative: Option<Type>,
 }
 
 /// Stack an expression may use past what the calls of the program may: half of
@@ -35,7 +36,38 @@ const WATCH_STACK: usize = 512 * 1024;
 impl Operand {
     fn new(value: Value) -> Self {
         let ty = scalar_type(&value).unwrap_or(Type::Unknown);
-        Self { value, ty }
+        Self {
+            value,
+            ty,
+            alternative: None,
+        }
+    }
+
+    fn with_declaration(mut self, ty: Option<&Type>) -> Self {
+        self.alternative = ty.filter(|ty| matches!(ty, Type::Alternative(_))).cloned();
+        self
+    }
+
+    fn alternative_comparison_value(
+        self,
+        other: Option<&Type>,
+        span: Span,
+    ) -> Result<Value, Diagnostic> {
+        if let Some(Type::Alternative(members)) = other
+            && let Some(class) = bn_types::literals::NumericClass::of_literal(&self.ty)
+        {
+            let target =
+                bn_types::literals::numeric_alternative(members, class).ok_or_else(|| {
+                    super::type_mismatch(
+                        bn_catalog::text("protocol", "debug.unambiguous_numeric_member"),
+                        bn_catalog::text("protocol", "debug.numeric_literal"),
+                        "debugger",
+                        span,
+                    )
+                })?;
+            return coerce(self.value, target, span);
+        }
+        Ok(self.value)
     }
 
     const fn is_scalar(&self) -> bool {
@@ -97,13 +129,12 @@ impl Executor<'_, '_> {
             Watch::Constant { value, ty } => watched_constant(value, ty, span),
             Watch::Name(name) => self
                 .watched_binding(name, scope)
-                .map(Operand::new)
                 .ok_or_else(|| super::name_not_found(name, "debugger", span)),
             Watch::Member { object, name } => {
                 if let Watch::Name(class) = &**object
                     && self.watched_binding(class, scope).is_none()
                 {
-                    return self.watched_static(class, name, scope).map(Operand::new);
+                    return self.watched_static(class, name, scope);
                 }
                 let object = self.watched(object, scope)?.value;
                 let owner = match &object {
@@ -122,8 +153,16 @@ impl Executor<'_, '_> {
                 if owner.is_some() && field.is_none() {
                     return Err(super::name_not_found(name, "debugger", span));
                 }
-                self.member_of(&object, name, field.as_ref(), span)
-                    .map(Operand::new)
+                let declared = field.as_ref().and_then(|field| {
+                    self.module
+                        .field_layouts
+                        .get(&field.owner)?
+                        .fields
+                        .get(field.slot.value() as usize)
+                        .map(|entry| &entry.ty)
+                });
+                let value = self.member_of(&object, name, field.as_ref(), span)?;
+                Ok(Operand::new(value).with_declaration(declared))
             }
             Watch::Index { object, index } => {
                 let object = self.watched(object, scope)?.value;
@@ -139,7 +178,11 @@ impl Executor<'_, '_> {
                     Type::FloatLiteral => Type::FloatLiteral,
                     _ => ty,
                 };
-                Ok(Operand { value, ty })
+                Ok(Operand {
+                    value,
+                    ty,
+                    alternative: None,
+                })
             }
             Watch::Binary {
                 operator,
@@ -178,6 +221,26 @@ impl Executor<'_, '_> {
         }
         let right = self.watched(right, scope)?;
         let equality = matches!(operator, BinaryOp::Assign | BinaryOp::NotEqual);
+        if equality && (left.alternative.is_some() || right.alternative.is_some()) {
+            let left_alternative = left.alternative.clone();
+            let left = left.alternative_comparison_value(right.alternative.as_ref(), span)?;
+            let right = right.alternative_comparison_value(left_alternative.as_ref(), span)?;
+            let operator = if operator == BinaryOp::Assign {
+                BinaryOp::MemberEqual
+            } else {
+                BinaryOp::MemberNotEqual
+            };
+            return binary(
+                operator,
+                &left,
+                &right,
+                &Type::Boolean,
+                span,
+                self.module,
+                None,
+            )
+            .map(Operand::new);
+        }
         let ty = if equality && !(left.is_scalar() && right.is_scalar()) {
             Type::Boolean
         } else {
@@ -210,7 +273,7 @@ impl Executor<'_, '_> {
 
     /// The binding `name` of the frame. A name has one binding at a
     /// statement (0.7.md, "No shadowing").
-    fn watched_binding(&self, name: &str, scope: &WatchScope<'_>) -> Option<Value> {
+    fn watched_binding(&self, name: &str, scope: &WatchScope<'_>) -> Option<Operand> {
         let (symbol, value) = scope.symbols.iter().find(|(symbol, _)| {
             let known = scope.function.symbol_names.get(symbol);
             known.is_some_and(|known| known == name) && self.is_reached(*symbol, scope.span)
@@ -219,11 +282,12 @@ impl Executor<'_, '_> {
             .ownership_frames
             .last()
             .is_some_and(|frame| frame.is_weak(symbol));
-        Some(if weak {
+        let value = if weak {
             self.weak_read(value.clone())
         } else {
             value.clone()
-        })
+        };
+        Some(Operand::new(value).with_declaration(binding_type(scope.function, symbol)))
     }
 
     /// The `STATIC` field `class.field`, as the module of the paused function
@@ -233,17 +297,32 @@ impl Executor<'_, '_> {
         class: &str,
         field: &str,
         scope: &WatchScope<'_>,
-    ) -> Result<Value, Diagnostic> {
+    ) -> Result<Operand, Diagnostic> {
         let class = declared_name(class, scope);
         let mut owner = Some(class.as_str());
         while let Some(name) = owner {
             if let Some(value) = self.statics.get(name, field) {
                 let value = value.clone();
-                return Ok(if self.module.static_is_weak(name, field) {
+                let value = if self.module.static_is_weak(name, field) {
                     self.weak_read(value)
                 } else {
                     value
-                });
+                };
+                let declaration = self
+                    .module
+                    .functions
+                    .iter()
+                    .flat_map(|function| &function.blocks)
+                    .flat_map(|block| &block.instructions)
+                    .find_map(|instruction| match instruction {
+                        Instruction::StoreStatic { target, ty, .. }
+                            if target.class == name && target.field == field =>
+                        {
+                            Some(ty)
+                        }
+                        _ => None,
+                    });
+                return Ok(Operand::new(value).with_declaration(declaration));
             }
             owner = self.module.class_model.bases.get(name).map(String::as_str);
         }
@@ -265,6 +344,25 @@ impl Executor<'_, '_> {
             || self.module.interfaces.contains(&declared))
         .then_some(declared)
     }
+}
+
+/// A parameter's declaration, or the type stored in a local slot.
+fn binding_type(function: &Function, binding: SymbolId) -> Option<&Type> {
+    function
+        .parameters
+        .iter()
+        .find(|parameter| parameter.symbol == binding)
+        .map(|parameter| &parameter.ty)
+        .or_else(|| {
+            function
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .find_map(|instruction| match instruction {
+                    Instruction::Store { symbol, ty, .. } if *symbol == binding => Some(ty),
+                    _ => None,
+                })
+        })
 }
 
 /// The identity of a type the module of the paused function calls `name`:
@@ -304,5 +402,9 @@ fn watched_constant(
         Type::IntegerLiteral(_) | Type::FloatLiteral => ty.clone(),
         _ => scalar_type(&value).unwrap_or(Type::Unknown),
     };
-    Ok(Operand { value, ty })
+    Ok(Operand {
+        value,
+        ty,
+        alternative: None,
+    })
 }
