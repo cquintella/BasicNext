@@ -179,6 +179,46 @@ extern "C" fn probe_a6_copy_vector(
     }
 }
 
+extern "C" fn probe_a6_two_handles(
+    _ctx: *const bn_ctx,
+    first: u64,
+    second: u64,
+    name: *const c_char,
+    values: *const u8,
+    len: i32,
+    element: i32,
+) -> i32 {
+    let is_ours = !name.is_null() && !values.is_null() && values != name.cast();
+    if is_ours && (first, second, len, element) == (11, 12, 6, 10) {
+        BN_OK
+    } else {
+        -4
+    }
+}
+
+extern "C" fn probe_a8_search(
+    _ctx: *const bn_ctx,
+    h: u64,
+    name: *const c_char,
+    values: *const u8,
+    len: i32,
+    element: i32,
+    model: *const c_char,
+    limit: i32,
+    out: *mut u64,
+) -> i32 {
+    let has_texts = !name.is_null() && model == name && values != name.cast();
+    if out.is_null() || !has_texts || (h, len, element, limit) != (11, 6, 10, 3) {
+        return -4;
+    }
+    // SAFETY: `out` was checked non-null above and points to a test-owned slot.
+    #[allow(unsafe_code, reason = "test writes caller-owned u64 out slot")]
+    unsafe {
+        *out = 42;
+    }
+    BN_OK
+}
+
 extern "C" fn probe_a7_dot(
     _ctx: *const bn_ctx,
     _p1: *const u8,
@@ -230,6 +270,7 @@ fn call_symbol_dispatches_arities_zero_through_eight() {
     let dummy_bytes = [1_u8, 2, 3, 4];
     assert_arities_zero_to_four(&ctx, label.as_ptr(), &dummy_bytes);
     assert_arities_five_and_six(&ctx, label.as_ptr(), &dummy_bytes);
+    assert_vector_shapes(&ctx, label.as_ptr(), &dummy_bytes);
     assert_arities_seven_and_eight(&ctx, &dummy_bytes);
 }
 
@@ -381,7 +422,13 @@ fn assert_arities_five_and_six(ctx: &bn_ctx, label: *const c_char, dummy_bytes: 
     }
     .expect("slice");
     assert_eq!(v6_slice, Value::Handle(110));
+}
 
+#[allow(
+    unsafe_code,
+    reason = "unit tests verify call_symbol with exact matching extern C targets"
+)]
+fn assert_vector_shapes(ctx: &bn_ctx, label: *const c_char, dummy_bytes: &[u8; 4]) {
     let words = |length| VectorArgument {
         pointer: dummy_bytes.as_ptr(),
         length,
@@ -418,6 +465,39 @@ fn assert_arities_five_and_six(ctx: &bn_ctx, label: *const c_char, dummy_bytes: 
         )
     };
     assert_eq!(copied, Ok(Value::None));
+
+    // SAFETY: probe_a6_two_handles matches (Handle, Handle, String, Vector) -> VoidOrError.
+    let extended = unsafe {
+        call_symbol(
+            sym(probe_a6_two_handles as *const c_void),
+            ctx,
+            &[
+                Argument::Handle(11),
+                Argument::Handle(12),
+                Argument::String(label),
+                Argument::Vector(words(6)),
+            ],
+            ResultShape::VoidOrError,
+        )
+    };
+    assert_eq!(extended, Ok(Value::None));
+
+    // SAFETY: probe_a8_search matches (Handle, String, Vector, String, Int32) -> HandleOrError.
+    let found = unsafe {
+        call_symbol(
+            sym(probe_a8_search as *const c_void),
+            ctx,
+            &[
+                Argument::Handle(11),
+                Argument::String(label),
+                Argument::Vector(words(6)),
+                Argument::String(label),
+                Argument::Int32(3),
+            ],
+            ResultShape::HandleOrError,
+        )
+    };
+    assert_eq!(found, Ok(Value::Handle(42)));
 }
 
 #[allow(
