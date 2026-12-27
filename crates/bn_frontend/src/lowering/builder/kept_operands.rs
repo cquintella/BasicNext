@@ -20,6 +20,7 @@ use super::{
     Instruction, Span, Statement, Type, ValueId, expression_type, is_namespace_type, static_len,
 };
 use crate::ast::Block;
+use bn_types::literals::{NumericClass, numeric_alternative};
 
 impl Builder<'_> {
     /// Lowers `operands` in order. `used_by_call` says that what receives them
@@ -58,6 +59,33 @@ impl Builder<'_> {
         let outlives_code =
             used_by_call || later.iter().any(|expression| self.may_run_code(expression));
         self.read_operand(operand, later, outlives_code)
+    }
+
+    /// A numeric literal compared with an alternative type, as the member it
+    /// would be stored as (0.7.md, "Numeric literals in alternative types"); any
+    /// other operand as it is.
+    pub(super) fn literal_as_member(
+        &mut self,
+        value: ValueId,
+        ty: &Type,
+        other: &Type,
+        span: Span,
+    ) -> ValueId {
+        let (Some(class), Type::Alternative(members)) = (NumericClass::of_literal(ty), other)
+        else {
+            return value;
+        };
+        let Some(member) = numeric_alternative(members, class) else {
+            return value;
+        };
+        let destination = self.value();
+        self.emit(Instruction::Cast {
+            destination,
+            value,
+            ty: member.clone(),
+            span,
+        });
+        destination
     }
 
     fn read_operand(

@@ -162,6 +162,13 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `alternative_equality` — `=` of alternative types
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+Two values are equal when they hold the same member with equal values: every
+kind of member, a value of a member, a narrower alternative, `Error`, the
+fields of a `STRUCT`, and a numeric literal, which is the member it takes.
+
 ### `embedded_descriptor` — a linked provider and its descriptor
 
 Type: conformance, `bni`. When: bucket close and CI. Status: wired.

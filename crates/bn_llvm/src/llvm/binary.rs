@@ -20,7 +20,7 @@ use runtime_abi::{STR_CMP, STR_EQ};
 
 #[path = "composite_compare.rs"]
 mod composite_compare;
-pub(crate) use composite_compare::vector_needs_memcmp;
+pub(crate) use composite_compare::{emit_member_equality, emit_value_compare, needs_memcmp};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn emit_runtime_binary(
@@ -183,6 +183,17 @@ pub(crate) fn emit_runtime_binary(
             text.assign(
                 format!("v{}", destination.0),
                 LlvmInst::binary(logic_op(operator), result_llvm, left_op, right_op),
+            );
+        }
+        ("Equal" | "Assign" | "NotEqual", layout) if layout == handle_result_ty() => {
+            composite_compare::emit_record_compare(
+                text,
+                module,
+                destination,
+                operator == "NotEqual",
+                (value_reg(left), left_ty),
+                value_reg(right),
+                state,
             );
         }
         ("Equal" | "Assign" | "NotEqual", layout) if layout == vector_ty() => {

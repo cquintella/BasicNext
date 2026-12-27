@@ -91,7 +91,8 @@ use allocation::{add_sizes, display_element, pointer_element_default, pointer_el
 #[cfg(test)]
 use compare::is_value;
 use compare::{
-    equals, host_file_member, is_host_file_type, is_value_in_module, value_matches_type,
+    equals, host_file_member, is_host_file_type, is_value_in_module, same_member,
+    value_matches_type,
 };
 use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots};
 use helpers::{

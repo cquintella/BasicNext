@@ -103,6 +103,10 @@ fn binary(
             !equal
         }));
     }
+    if matches!(operator, BinaryOp::MemberEqual | BinaryOp::MemberNotEqual) {
+        let equal = same_member(left, right);
+        return Ok(Value::Boolean(equal == (operator == BinaryOp::MemberEqual)));
+    }
     if let (Value::Boolean(left), Value::Boolean(right)) = (left, right) {
         return match operator {
             BinaryOp::And => Ok(Value::Boolean(*left && *right)),

@@ -161,7 +161,7 @@ pub(crate) fn validate_instruction(
                 }
                 matches!(ty, Type::Boolean)
             } else {
-                binary_supported(operator_name, left_ty, right_ty, ty)
+                binary_supported(module, operator_name, left_ty, right_ty, ty)
             }
         }
         Instruction::Cast { value, ty, .. } => {
@@ -569,7 +569,13 @@ pub(crate) fn unary_supported(operator: &str, operand: Option<&Type>, ty: &Type)
     )
 }
 
-pub(crate) fn binary_supported(operator: &str, left: &Type, right: &Type, result: &Type) -> bool {
+pub(crate) fn binary_supported(
+    module: &Module,
+    operator: &str,
+    left: &Type,
+    right: &Type,
+    result: &Type,
+) -> bool {
     let Some(left_llvm) = llvm_type(left) else {
         return false;
     };
@@ -579,14 +585,22 @@ pub(crate) fn binary_supported(operator: &str, left: &Type, right: &Type, result
     let Some(result_llvm) = llvm_type(result) else {
         return false;
     };
-    // `=` / `<>` between a general alternative and a value of one of its
-    // members; two alternatives are not compared here.
-    if matches!(operator, "Assign" | "NotEqual")
-        && (comparable_alternative(left).is_some() != comparable_alternative(right).is_some())
-    {
-        return !matches!((left, right), (Type::Alternative(_), Type::Alternative(_)));
-    }
     match operator {
+        "MemberEqual" | "MemberNotEqual" => {
+            result_llvm == LlvmType::I1
+                && (crate::alternative_equality::compares_identity(module, left, right)
+                    || crate::alternative_equality::has_member_equality(left, right))
+        }
+        "Equal" | "Assign" | "NotEqual"
+            if matches!(left_llvm, LlvmType::Struct(_))
+                && ![
+                    crate::layout::vector_ty(),
+                    crate::layout::handle_result_ty(),
+                ]
+                .contains(&left_llvm) =>
+        {
+            false
+        }
         "Plus" | "Minus" | "Star" | "Multiply" => {
             left_llvm.is_integer() && right_llvm.is_integer() && result_llvm.is_integer()
                 || left_llvm.is_floating() && right_llvm.is_floating() && result_llvm.is_floating()

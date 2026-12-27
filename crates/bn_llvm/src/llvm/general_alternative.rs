@@ -32,20 +32,6 @@ pub(crate) fn general_alternative(ty: &Type) -> Option<&[Type]> {
     }
 }
 
-/// The members of `ty` when it is an alternative that can be compared with
-/// a member value.
-pub(crate) fn comparable_alternative(ty: &Type) -> Option<&[Type]> {
-    match ty {
-        Type::Alternative(members)
-            if llvm_type(ty) == Some(crate::general_alternative::layout())
-                || llvm_type(ty) == Some(crate::layout::handle_result_ty()) =>
-        {
-            Some(members)
-        }
-        _ => None,
-    }
-}
-
 pub(crate) fn tag(member: &Type) -> LlvmOperand {
     LlvmOperand::int(i64::from(
         member_code(member).expect("general alternative member has a code"),
@@ -260,22 +246,23 @@ fn widen_dedicated(
     let reg = |suffix: &str| format!("{name}_{suffix}");
     let source = llvm_type(from).expect("validated dedicated layout");
     if source == Ptr {
-        let object = members
+        let is_text = members.contains(&Type::EndOfFile);
+        let (unit, sentinel) = if is_text {
+            (Type::EndOfFile, crate::layout::string_payload(".bn_eof"))
+        } else {
+            (Type::Null, LlvmOperand::null())
+        };
+        let held = members
             .iter()
-            .find(|member| pointer_member(member))
-            .expect("`Class OR NULL` has a class member");
+            .find(|member| **member != unit)
+            .expect("a sentinel layout has a member besides the sentinel");
         text.assign(
             reg("null"),
-            LlvmInst::icmp(ICmpCond::Eq, Ptr, operand.clone(), LlvmOperand::null()),
+            LlvmInst::icmp(ICmpCond::Eq, Ptr, operand.clone(), sentinel),
         );
         text.assign(
             reg("tag"),
-            LlvmInst::select(
-                LlvmOperand::reg(reg("null")),
-                I32,
-                tag(&Type::Null),
-                tag(object),
-            ),
+            LlvmInst::select(LlvmOperand::reg(reg("null")), I32, tag(&unit), tag(held)),
         );
         text.assign(
             reg("withtag"),
@@ -696,5 +683,3 @@ pub(crate) fn emit_is(
         LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tested),
     );
 }
-
-pub(crate) use general_alternative_equality::{EqualsOperands, emit_equals};

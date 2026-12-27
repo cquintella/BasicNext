@@ -471,11 +471,11 @@ mod alternatives;
 use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
 #[path = "llvm/general_alternative.rs"]
 mod general_alternative;
-use general_alternative::{comparable_alternative, general_alternative};
+use general_alternative::general_alternative;
+#[path = "llvm/alternative_equality.rs"]
+mod alternative_equality;
 #[path = "llvm/analysis_calls.rs"]
 mod analysis_calls;
-#[path = "llvm/general_alternative_equality.rs"]
-mod general_alternative_equality;
 use analysis_calls::call_instruction_supported;
 #[path = "llvm/analysis_helpers.rs"]
 mod analysis_helpers;

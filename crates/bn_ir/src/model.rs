@@ -55,6 +55,11 @@ pub enum BinaryOp {
     Power,
     Assign,
     NotEqual,
+    /// `=` where an operand has an alternative type: the same member with equal
+    /// values.
+    MemberEqual,
+    /// `<>` where an operand has an alternative type.
+    MemberNotEqual,
     Less,
     LessEqual,
     Greater,
@@ -68,6 +73,18 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// The operator for operands of the types `left` and `right`: equality with
+    /// an alternative type also compares the members held.
+    #[must_use]
+    pub const fn between(self, left: &Type, right: &Type) -> Self {
+        let member = matches!(left, Type::Alternative(_)) || matches!(right, Type::Alternative(_));
+        match self {
+            Self::Assign if member => Self::MemberEqual,
+            Self::NotEqual if member => Self::MemberNotEqual,
+            _ => self,
+        }
+    }
+
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -80,6 +97,8 @@ impl BinaryOp {
             "Power" => Some(Self::Power),
             "Assign" => Some(Self::Assign),
             "NotEqual" => Some(Self::NotEqual),
+            "MemberEqual" => Some(Self::MemberEqual),
+            "MemberNotEqual" => Some(Self::MemberNotEqual),
             "Less" => Some(Self::Less),
             "LessEqual" => Some(Self::LessEqual),
             "Greater" => Some(Self::Greater),
@@ -106,6 +125,8 @@ impl BinaryOp {
             Self::Power => "Power",
             Self::Assign => "Assign",
             Self::NotEqual => "NotEqual",
+            Self::MemberEqual => "MemberEqual",
+            Self::MemberNotEqual => "MemberNotEqual",
             Self::Less => "Less",
             Self::LessEqual => "LessEqual",
             Self::Greater => "Greater",

@@ -810,31 +810,16 @@ pub(crate) fn lower_scalar_instruction(
                 assert!(lowered, "target validation accepted this IS form");
             } else if matches!(
                 operator,
-                bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
-            ) && let Some((alternative, members, other, other_ty, left_is_alt)) =
-                general_alternative::comparable_alternative(left_ty)
-                    .map(|members| (*left, members, *right, right_ty, true))
-                    .or_else(|| {
-                        general_alternative::comparable_alternative(right_ty)
-                            .map(|members| (*right, members, *left, left_ty, false))
-                    })
-            {
-                let (lhs, lhs_ty, rhs, rhs_ty) = if left_is_alt {
-                    (alternative, left_ty, other, other_ty)
-                } else {
-                    (other, other_ty, alternative, right_ty)
-                };
-                general_alternative::emit_equals(
+                bn_ir::BinaryOp::MemberEqual | bn_ir::BinaryOp::MemberNotEqual
+            ) {
+                crate::binary::emit_member_equality(
                     text,
-                    general_alternative::EqualsOperands {
-                        destination: *destination,
-                        left: lhs,
-                        left_ty: lhs_ty,
-                        members,
-                        right: rhs,
-                        right_ty: rhs_ty,
-                        not_equal: *operator == bn_ir::BinaryOp::NotEqual,
-                    },
+                    module,
+                    *destination,
+                    *operator == bn_ir::BinaryOp::MemberNotEqual,
+                    (value_reg(*left), left_ty),
+                    (value_reg(*right), right_ty),
+                    state,
                 );
             } else {
                 emit_runtime_binary(

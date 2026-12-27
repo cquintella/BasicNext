@@ -274,7 +274,10 @@ pub(crate) fn analyze_function<'a>(
                     }
                     if matches!(
                         operator,
-                        bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
+                        bn_ir::BinaryOp::Assign
+                            | bn_ir::BinaryOp::NotEqual
+                            | bn_ir::BinaryOp::MemberEqual
+                            | bn_ir::BinaryOp::MemberNotEqual
                     ) {
                         if [left, right].into_iter().any(|side| {
                             values
@@ -286,7 +289,7 @@ pub(crate) fn analyze_function<'a>(
                         if [left, right].into_iter().any(|side| {
                             values
                                 .get(side)
-                                .is_some_and(super::binary::vector_needs_memcmp)
+                                .is_some_and(|ty| super::binary::needs_memcmp(module, ty))
                         }) {
                             intrinsics.insert(crate::runtime_abi::memcmp());
                         }
@@ -667,6 +670,8 @@ fn representable(ty: &Type, fallback: Option<&Type>) -> Type {
 fn type_contains_string(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::String => true,
+        // Two of them compare by their message.
+        _ if is_error_type(ty) => true,
         Type::Vector { element, .. } => type_contains_string(module, element),
         Type::Alternative(members) => members.iter().any(|m| type_contains_string(module, m)),
         _ => {

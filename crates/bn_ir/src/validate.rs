@@ -4,6 +4,8 @@ use bn_types::{IntegerType, Type};
 
 use super::{Diagnostic, Module, Terminator, invalid_ir};
 
+#[path = "validate/comparison.rs"]
+mod comparison;
 #[path = "validate/dominance.rs"]
 mod dominance;
 #[path = "validate/fields.rs"]
@@ -16,9 +18,11 @@ mod kinds;
 mod operands;
 #[path = "validate/ownership.rs"]
 mod ownership;
+#[path = "validate/parameters.rs"]
 mod parameters;
 #[path = "validate/upcast.rs"]
 mod upcast;
+use comparison::{is_alternative, is_comparable};
 use dominance::{Availability, Dominators};
 use fields::{
     receiver_matches_owner, validate_class_bases, validate_field_layouts, validate_field_reference,
@@ -809,8 +813,16 @@ fn constant_matches_type(value: &super::Constant, ty: &Type) -> bool {
 fn valid_binary_types(operator: super::BinaryOp, left: &Type, right: &Type, result: &Type) -> bool {
     use super::BinaryOp;
     match operator {
-        BinaryOp::Assign | BinaryOp::NotEqual => {
-            is_comparable(left, right) && is_boolean_type(result)
+        BinaryOp::Assign
+        | BinaryOp::NotEqual
+        | BinaryOp::MemberEqual
+        | BinaryOp::MemberNotEqual => {
+            is_comparable(left, right)
+                && is_boolean_type(result)
+                && operator.between(left, right) == operator
+                && (is_alternative(left)
+                    || is_alternative(right)
+                    || matches!(operator, BinaryOp::Assign | BinaryOp::NotEqual))
         }
         BinaryOp::Less | BinaryOp::LessEqual | BinaryOp::Greater | BinaryOp::GreaterEqual => {
             is_boolean_type(result)
@@ -846,10 +858,6 @@ fn valid_cast_types(source: &Type, target: &Type) -> bool {
         || (numeric(source) || is_boolean_type(source)) && is_string_type(target)
         || matches!(source, Type::Null | Type::NotAvailable | Type::EndOfFile)
             && is_boolean_type(target)
-}
-
-fn is_comparable(left: &Type, right: &Type) -> bool {
-    types_compatible(left, right) || types_compatible(right, left) || is_numeric_pair(left, right)
 }
 
 fn is_numeric_pair(left: &Type, right: &Type) -> bool {
