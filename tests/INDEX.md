@@ -155,6 +155,12 @@ Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
 threads open 1600 terminals and run 200 children: each test keeps its own
 terminal. `support/pty.rs` is the only place that opens one.
 
+### `library_call_targets` — library function values and direct call targets
+
+Type: conformance and native IR. When: bucket close and CI. Status: wired.
+Direct calls add no comparison to an indirect call's diagnostic lookup.
+A library function returned as a value still reports the program's call site.
+
 ### `library_callbacks` — the place of a stop between a program and a library
 
 Type: parity, in the three modes. When: bucket close and CI. Status: wired. A

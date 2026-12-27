@@ -56,9 +56,39 @@ fn library_targets(module: &Module, target: &str, exact: bool) -> Vec<LibraryTar
 }
 
 /// The library members written in BN the program uses as FUNCTION values.
+/// The callee of a direct call or submit is a named target, not a stored value.
 fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
-    (module.functions.iter())
-        .filter(|function| module.names_function(&function.name))
+    let mut names = HashSet::new();
+    for function in &module.functions {
+        let mut used = HashSet::new();
+        let instructions = || function.blocks.iter().flat_map(|block| &block.instructions);
+        for instruction in instructions() {
+            match instruction {
+                Instruction::Call { arguments, .. } => used.extend(arguments.iter().copied()),
+                Instruction::DispatchSubmit { arguments, .. } => {
+                    used.extend(arguments.iter().copied());
+                }
+                _ => used.extend(bn_ir::instruction_uses(instruction)),
+            }
+        }
+        for block in &function.blocks {
+            if let bn_ir::Terminator::Return { value: Some(value) } = block.terminator {
+                used.insert(value);
+            }
+        }
+        names.extend(instructions().filter_map(|instruction| match instruction {
+            Instruction::Constant {
+                destination,
+                value: Constant::Function(name),
+                ..
+            } if used.contains(destination) => Some(name.as_str()),
+            _ => None,
+        }));
+    }
+    module
+        .functions
+        .iter()
+        .filter(|function| names.contains(function.name.as_str()))
         .filter_map(|function| {
             Some(LibraryTarget {
                 name: module.library_body_name(function)?,
@@ -97,11 +127,28 @@ pub(crate) fn lower_call_instruction(
         // A FUNCTION value may name a library member written in BN: program
         // code names this call as the place a stop inside it is reported
         // (error.md; BDFL decision, 2026-11-26).
-        let may_enter_library = state.library_body.is_none() && analysis.module.has_library_body();
-        let previous = may_enter_library.then(|| {
-            let targets = library_function_values(analysis.module);
-            crate::traps::enter_library_call(text, state, &targets, |_| v(*callee))
-        });
+        let previous = if state.library_body.is_none() && analysis.module.has_library_body() {
+            let mut targets = library_function_values(analysis.module);
+            if targets.is_empty() {
+                None
+            } else {
+                targets.insert(
+                    0,
+                    LibraryTarget {
+                        name: String::new(),
+                        selected_by: O::null(),
+                    },
+                );
+                Some(crate::traps::enter_library_call(
+                    text,
+                    state,
+                    &targets,
+                    |_| v(*callee),
+                ))
+            }
+        } else {
+            None
+        };
         lower_indirect_call(text, *destination, *callee, arguments, analysis);
         if let Some(previous) = previous {
             crate::traps::leave_library_call(text, &previous);
