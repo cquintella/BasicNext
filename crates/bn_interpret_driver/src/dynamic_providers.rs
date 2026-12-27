@@ -15,10 +15,11 @@ use bn_interp::InteractiveSession;
 use bn_interp::native_provider::{NativeProvider, StructLayouts};
 use bn_interp::provider::ProviderFactory;
 use bn_ir::ModuleId;
-use bn_ir::binding::{HandleBinding, MemberBinding};
+use bn_ir::binding::{BindingTable, HandleBinding, MemberBinding, library_info_symbol};
 use bn_native_loader::{LoadRefusal, ProviderRequest, bni_native_home, load_provider};
 
-/// Loads every used native provider not already registered on `host`.
+/// Loads every used native provider not already registered on `host`, and
+/// checks the interface of each one linked into the binary.
 ///
 /// # Errors
 ///
@@ -29,8 +30,7 @@ pub(crate) fn load_used_providers(
     host: &mut HostEnv,
 ) -> Result<(), LoadRefusal> {
     let roots = host.policy().native_roots().to_vec();
-    for (name, factory) in resolve_used_providers(frontend, &roots, |name| host.has_library(name))?
-    {
+    for (name, factory) in resolve_used_providers(frontend, &roots, host)? {
         host.register_library(name, factory);
     }
     Ok(())
@@ -50,7 +50,7 @@ pub(crate) fn load_session_providers(
 ) -> Result<(), LoadRefusal> {
     let roots = session.host().policy().native_roots().to_vec();
     let host = session.host();
-    let loaded = resolve_used_providers(frontend, &roots, |name| host.has_library(name))?;
+    let loaded = resolve_used_providers(frontend, &roots, host)?;
     for (name, factory) in loaded {
         session.register_library(name, factory);
     }
@@ -58,12 +58,13 @@ pub(crate) fn load_session_providers(
 }
 
 /// Verifies and opens the shared object of every native library `frontend`
-/// calls whose name `is_registered` does not already know, and returns one
-/// provider factory per library.
+/// calls that `host` does not hold yet, and returns one provider factory per
+/// library. A library linked into the binary has no shared object: only its
+/// interface hash is checked.
 fn resolve_used_providers(
     frontend: &Frontend,
     configured_roots: &[std::path::PathBuf],
-    is_registered: impl Fn(&str) -> bool,
+    host: &HostEnv,
 ) -> Result<Vec<(String, ProviderFactory)>, LoadRefusal> {
     let mut loaded_providers = Vec::new();
     let ir_module = frontend.validated.as_module();
@@ -83,7 +84,10 @@ fn resolve_used_providers(
         let Some(library_name) = ir_module.standard_library_of(module_id) else {
             continue;
         };
-        if is_registered(library_name) {
+        if host.has_library(library_name) {
+            if let Some(found) = host.linked_interface(library_name) {
+                require_interface(table, found)?;
+            }
             continue;
         }
         let mut symbols: Vec<&str> = Vec::new();
@@ -134,6 +138,20 @@ fn resolve_used_providers(
         loaded_providers.push((library_name.to_owned(), factory));
     }
     Ok(loaded_providers)
+}
+
+/// Refuses a library linked into the binary whose interface hash, `found`, is
+/// not the one of the module the program imports, `table`.
+fn require_interface(table: &BindingTable, found: [u8; 32]) -> Result<(), LoadRefusal> {
+    match table.interface_hash {
+        Some(expected) if expected != found => Err(LoadRefusal::InterfaceHashMismatch {
+            archive: table.archive.clone(),
+            symbol: library_info_symbol(&table.archive),
+            found,
+            expected,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// The field layout of every `STRUCT` `module` exports with C ABI storage, by

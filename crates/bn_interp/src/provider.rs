@@ -316,19 +316,43 @@ pub type ProviderFactory = Arc<dyn Fn() -> Box<dyn Provider> + Send + Sync>;
 #[derive(Clone, Default)]
 pub struct Providers {
     factories: HashMap<Cow<'static, str>, ProviderFactory>,
+    /// The interface hash of each library linked into the binary.
+    linked: HashMap<Cow<'static, str>, [u8; 32]>,
 }
 
 impl std::fmt::Debug for Providers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Providers")
             .field("names", &self.factories.keys().collect::<Vec<_>>())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
 impl Providers {
     pub fn register(&mut self, name: impl Into<Cow<'static, str>>, factory: ProviderFactory) {
-        self.factories.insert(name.into(), factory);
+        let name = name.into();
+        self.linked.remove(&name);
+        self.factories.insert(name, factory);
+    }
+
+    /// Registers a native library linked into the binary, with the hash of the
+    /// interface it was built for. It finds a member by its place in its own
+    /// descriptor, so a program is held to that interface before it starts.
+    pub fn register_linked(
+        &mut self,
+        name: impl Into<Cow<'static, str>>,
+        interface_hash: [u8; 32],
+        factory: ProviderFactory,
+    ) {
+        let name = name.into();
+        self.factories.insert(name.clone(), factory);
+        self.linked.insert(name, interface_hash);
+    }
+
+    /// The interface hash of `name`, when it is linked into the binary.
+    #[must_use]
+    pub fn linked_interface(&self, name: &str) -> Option<[u8; 32]> {
+        self.linked.get(name).copied()
     }
 
     #[must_use]

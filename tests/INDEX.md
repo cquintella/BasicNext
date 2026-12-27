@@ -162,6 +162,12 @@ library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
 
+### `embedded_descriptor` — a linked provider and its descriptor
+
+Type: conformance, `bni`. When: bucket close and CI. Status: wired.
+A provider linked into `bni` is refused before `Start` when the module the
+program imports has another interface; comments do not change the interface.
+
 ### `method_function_parameter` — a method takes a `FUNCTION`
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
