@@ -1156,6 +1156,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "history_and_examples_are_allowed",
             "restored_library_rule_reports_its_source_line",
+            "a_restored_data_rule_is_reported",
             "sibling_reference_is_reported",
             "absent_input_fails_closed",
         ],
