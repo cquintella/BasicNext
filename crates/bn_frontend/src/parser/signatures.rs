@@ -71,24 +71,35 @@ impl Parser<'_> {
         &self,
         header: &[Token],
     ) -> Result<(Vec<crate::ast::Parameter>, usize), Diagnostic> {
-        let mut nested = 0_i32;
+        if !matches!(
+            header.first().map(|token| &token.kind),
+            Some(TokenKind::Symbol(Symbol::LeftParen))
+        ) {
+            return Err(self.error("expected '(' in function declaration"));
+        }
+        let unclosed = || self.error("expected ')' in function declaration");
+        // What closes each list, type or dimension that is open.
+        let mut open = Vec::new();
         let mut commas = Vec::new();
         let mut close = None;
         for (index, token) in header.iter().enumerate() {
             match token.kind {
-                TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => nested += 1,
-                TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => {
-                    nested -= 1;
-                    if nested == 0 {
+                TokenKind::Symbol(Symbol::LeftParen) => open.push(Symbol::RightParen),
+                TokenKind::Symbol(Symbol::LeftBracket) => open.push(Symbol::RightBracket),
+                TokenKind::Symbol(symbol @ (Symbol::RightParen | Symbol::RightBracket)) => {
+                    if open.pop() != Some(symbol) {
+                        return Err(unclosed());
+                    }
+                    if open.is_empty() {
                         close = Some(index);
                         break;
                     }
                 }
-                TokenKind::Symbol(Symbol::Comma) if nested == 1 => commas.push(index),
+                TokenKind::Symbol(Symbol::Comma) if open.len() == 1 => commas.push(index),
                 _ => {}
             }
         }
-        let close = close.ok_or_else(|| self.error("expected ')' in function declaration"))?;
+        let close = close.ok_or_else(unclosed)?;
         if close <= 1 {
             return Ok((Vec::new(), close));
         }

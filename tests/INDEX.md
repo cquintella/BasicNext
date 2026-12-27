@@ -196,6 +196,12 @@ right of an `AND`, keeps its value in functions and methods; one a method does n
 read leaves the others in place when the call goes through an `INTERFACE` or a
 base class.
 
+### `parameter_parentheses` — the delimiters of a parameter list
+
+Type: conformance. When: bucket close and CI. Status: wired.
+A list opens with `(` and closes with `)`, in every place that declares
+parameters; a type with brackets or parentheses of its own is accepted.
+
 ### `native_or_na` — the only `OR NA` result of a native member
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
