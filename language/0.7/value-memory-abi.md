@@ -91,7 +91,15 @@ The payload of a fixed vector or STRUCT points to storage of its own when
 kept in a binding, parameter, or field. A native function returning such
 an alternative receives a pointer to result storage from the caller. It
 copies the active aggregate there before returning the alternative value.
-References within that aggregate transfer with the returned value.
+References within that aggregate transfer with the returned value. A
+STRUCT in the existing native status layout uses its counted heap box.
+
+The compiler sets the destructor name with `bn_rt_library_destructor(member)`
+and receives the previous name for restoration. It starts a worker run with
+`bn_rt_library_task_enter(context)`, which restores the originating call
+from that task's context. The names and call-site pointers are borrowed from
+constants in the compiled program. The context lives until the worker
+finishes or the task is cancelled.
 
 ### ARC object ownership rows
 
@@ -464,6 +472,8 @@ bn_rt_file_open
 bn_rt_file_new
 bn_rt_trap_report
 bn_rt_trap_report_failure
+bn_rt_library_destructor
+bn_rt_library_task_enter
 bn_rt_stack_check
 bn_rt_vector_nest
 bn_rt_alloc_checked

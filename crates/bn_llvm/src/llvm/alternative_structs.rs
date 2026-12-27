@@ -20,6 +20,10 @@ pub(crate) fn member<'a>(module: &Module, ty: &'a Type) -> Option<(&'a Type, Str
     let Type::Alternative(members) = ty else {
         return None;
     };
+    // Imported STRUCT OR Error already uses a counted heap box in the status ABI.
+    if crate::llvm_type(ty) != Some(T::Ptr) && general_alternative(ty).is_none() {
+        return None;
+    }
     members
         .iter()
         .find_map(|member| struct_owner(module, member).map(|owner| (member, owner)))

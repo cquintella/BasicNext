@@ -8,6 +8,11 @@
 //! search finds. The interpreter and both builds of the compiler give the same
 //! report.
 
+#![allow(
+    clippy::panic,
+    reason = "failed prerequisites and commands fail an integration test"
+)]
+
 use std::fs;
 use std::process::Command;
 use std::time::Duration;

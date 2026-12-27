@@ -75,7 +75,10 @@ impl Parser<'_> {
             header.first().map(|token| &token.kind),
             Some(TokenKind::Symbol(Symbol::LeftParen))
         ) {
-            return Err(self.error("expected '(' in function declaration"));
+            return Err(self.error(bn_catalog::text(
+                "frontend",
+                "parser.signature.open_parenthesis",
+            )));
         }
         let unclosed = || self.error("expected ')' in function declaration");
         // What closes each list, type or dimension that is open.

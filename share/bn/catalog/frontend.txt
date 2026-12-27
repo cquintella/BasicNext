@@ -167,3 +167,4 @@ msg.value_consumed = the value was consumed
 msg.unknown_binary_operator = unknown binary operator `{operator}`
 msg.unknown_unary_operator = unknown unary operator `{operator}`
 msg.static_initialization_reentered = STATIC initialization of {class} reentered
+parser.signature.open_parenthesis = expected '(' in function declaration

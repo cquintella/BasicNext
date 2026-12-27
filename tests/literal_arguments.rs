@@ -18,36 +18,8 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use std::fs;
-use std::process::Command;
-use std::time::Duration;
-
-use support::{TestDir, bnc, bni, run};
-
-const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
-
-fn assert_all_print(label: &str, program: &str, expected: &str) {
-    let directory = TestDir::new(label).expect("a directory");
-    let source = directory.join("main.bn");
-    fs::write(&source, program).expect("the program");
-    let same = |how: &str, command: &mut Command| {
-        let output = run(command, None, TOOL_TIMEOUT).expect("run");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{how}: {stderr}");
-        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-        assert_eq!(stdout, expected, "{how}");
-    };
-    same("bni", bni().arg("run").arg(&source));
-    for options in [&[][..], &["--dynamic-libraries"]] {
-        let program = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
-        let mut build = bnc();
-        build.args(options).arg(&source).arg("-o").arg(&program);
-        let output = run(&mut build, None, TOOL_TIMEOUT).expect("bnc");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "bnc {options:?}: {stderr}");
-        same(&format!("bnc {options:?}"), &mut Command::new(&program));
-    }
-}
+use std::fmt::Write as _;
+use support::assert_all_print;
 
 /// A parameter of an alternative type, a literal, and the member it takes.
 const MEMBERS: [(&str, &str, &str); 10] = [
@@ -69,7 +41,8 @@ const MEMBERS: [(&str, &str, &str); 10] = [
 fn a_literal_argument_is_the_member_it_takes() {
     let (mut program, mut calls, mut expected) = (String::new(), String::new(), String::new());
     for (index, (declared, literal, member)) in MEMBERS.into_iter().enumerate() {
-        program.push_str(&format!(
+        write!(
+            program,
             "INTERFACE Asker{index}
     FUNCTION Ask(value AS {declared}) AS VOID
 END INTERFACE
@@ -95,18 +68,23 @@ FUNCTION Behind{index}(asker AS Asker{index}) AS VOID
 END FUNCTION
 
 "
-        ));
-        calls.push_str(&format!(
+        )
+        .expect("write to String");
+        write!(
+            calls,
             "    Ask{index}({literal})
     Box{index}.Tell({literal})
     LET box{index} AS Box{index} = NEW Box{index}({literal})
     box{index}.Ask({literal})
     Behind{index}(box{index})
 "
-        ));
-        expected.push_str(&format!(
+        )
+        .expect("write to String");
+        write!(
+            expected,
             "{index} TRUE\nstatic TRUE\nconstructor TRUE\nmethod TRUE\nmethod TRUE\n"
-        ));
+        )
+        .expect("write to String");
     }
     let program = format!("{program}FUNCTION Start() AS VOID\n{calls}END FUNCTION\n");
     assert_all_print("literal-members", &program, &expected);

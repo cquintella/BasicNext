@@ -15,15 +15,18 @@ use bn_abi::callback::{
     BnCallbackDropFn, BnCallbackError, BnCallbackFn, BnCallbackValue, BnCallbackValueKind,
 };
 use bn_abi::{bn_ctx, report_failure};
-use std::collections::VecDeque;
 use std::ffi::{CStr, c_char, c_void};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
+
+#[path = "task_pool.rs"]
+mod task_pool;
+#[cfg(test)]
+use task_pool::CoreTaskPool;
+use task_pool::core_pool;
 
 pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
-const CORE_TASK_WORKERS: usize = 8;
-const CORE_TASK_MAX_PENDING: usize = 256;
 pub(crate) const CORE_TASK_MAX_ARGUMENTS: u32 = 8;
 const CORE_TASK_TIMEOUT_MIN_MS: i64 = 1;
 const CORE_TASK_TIMEOUT_MAX_MS: i64 = 60_000;
@@ -371,74 +374,6 @@ fn wait_terminal(cell: &TaskCell, timeout: Duration) -> Option<TaskState> {
         .wait_timeout_while(guard, timeout, |outcome| !outcome.state.is_terminal())
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     guard.state.is_terminal().then_some(guard.state)
-}
-
-type Job = Box<dyn FnOnce() + Send + 'static>;
-
-struct CoreTaskPool {
-    queue: Arc<(Mutex<VecDeque<Job>>, Condvar)>,
-    /// Workers that started; a pool with none refuses every task.
-    workers: usize,
-}
-
-impl CoreTaskPool {
-    fn new() -> Self {
-        Self::with_workers(CORE_TASK_WORKERS)
-    }
-
-    fn with_workers(count: usize) -> Self {
-        let queue = Arc::new((Mutex::new(VecDeque::<Job>::new()), Condvar::new()));
-        let mut workers = 0;
-        for index in 0..count {
-            let worker_queue = Arc::clone(&queue);
-            let started = std::thread::Builder::new()
-                .name(format!("bn-core-task-{index}"))
-                .spawn(move || {
-                    for _ in 0..usize::MAX {
-                        let job = {
-                            let (lock, condvar) = &*worker_queue;
-                            let mut guard = lock
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            while guard.is_empty() {
-                                guard = condvar
-                                    .wait(guard)
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            }
-                            guard.pop_front()
-                        };
-                        if let Some(job) = job {
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                        }
-                    }
-                });
-            if started.is_ok() {
-                workers += 1;
-            }
-        }
-        Self { queue, workers }
-    }
-
-    fn try_submit(&self, job: Job) -> Result<(), i32> {
-        if self.workers == 0 {
-            return Err(STATUS_TASK_FAILED);
-        }
-        let (lock, condvar) = &*self.queue;
-        let mut guard = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() >= CORE_TASK_MAX_PENDING {
-            return Err(STATUS_SATURATED);
-        }
-        guard.push_back(job);
-        condvar.notify_one();
-        Ok(())
-    }
-}
-
-fn core_pool() -> &'static CoreTaskPool {
-    static POOL: OnceLock<CoreTaskPool> = OnceLock::new();
-    POOL.get_or_init(CoreTaskPool::new)
 }
 
 #[allow(
