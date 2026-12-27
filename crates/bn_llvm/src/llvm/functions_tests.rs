@@ -8,7 +8,7 @@ fn constant(destination: u32) -> Instruction {
         destination: ValueId(destination),
         value: Constant::Integer("1".into()),
         ty: Type::Integer(bn_types::IntegerType::Int32),
-        span: crate::traps::unknown_span(),
+        span: bn_source::Span::unknown(),
     }
 }
 
@@ -32,7 +32,7 @@ fn a_synthetic_value_is_above_every_defined_value() {
         }],
         symbol_names: std::collections::HashMap::new(),
         jumps: std::collections::HashMap::new(),
-        span: crate::traps::unknown_span(),
+        span: bn_source::Span::unknown(),
     };
     assert_eq!(first_unused_value(&function, [ValueId(3)].into_iter()), 42);
     assert_eq!(
@@ -46,7 +46,7 @@ fn policy_bits_are_the_runtime_bits() {
     use bn_capability::CapabilitySet;
     use bn_ir::{Module, ModuleId};
 
-    let span = Some(crate::traps::unknown_span());
+    let span = Some(bn_source::Span::unknown());
     let cases = [
         (
             Module {

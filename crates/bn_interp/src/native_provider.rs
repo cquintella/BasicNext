@@ -15,7 +15,7 @@ use bn_ir::binding::{
     AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
 use bn_rt::Policy;
-use bn_source::{Position, Revision, SourceId, Span};
+use bn_source::Span;
 use bn_value::Value;
 
 use crate::LibraryCall;
@@ -267,7 +267,7 @@ impl NativeProvider {
         arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
         // A host calling a library outside a program has no source location.
-        let span = call_span();
+        let span = Span::unknown();
         let ready = self.find(member_id, member, span)?;
         if ready.constructor {
             return Ok(Value::Null);
@@ -910,7 +910,7 @@ fn shape(path: &str, symbol: &str) -> Diagnostic {
 }
 
 fn invalid(path: &str, detail: String) -> Diagnostic {
-    let span = call_span();
+    let span = Span::unknown();
     match Diagnostic::structured(
         bn_diag::DiagId::BINDING_INVALID,
         vec![
@@ -931,17 +931,6 @@ fn invalid(path: &str, detail: String) -> Diagnostic {
             structured: None,
         },
     }
-}
-
-fn call_span() -> Span {
-    let position = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
 }
 
 /// Builds a native provider from a pre-resolved [`BindingTable`] and thunk

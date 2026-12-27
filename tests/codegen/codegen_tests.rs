@@ -7,26 +7,11 @@ use std::fs;
 
 use bn_ir::{BasicBlock, BlockId, Constant, Function, Instruction, Module, Terminator, ValueId};
 use bn_llvm::lower_module;
-use bn_source::{Position, Span};
+use bn_source::Span;
 use bn_types::{FloatType, IntegerType, Type};
 
 fn span() -> Span {
-    Span::new(
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    )
+    Span::unknown()
 }
 
 fn start_module(blocks: Vec<BasicBlock>) -> Module {

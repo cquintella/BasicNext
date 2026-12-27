@@ -73,7 +73,7 @@ pub use {
     },
     compare::equals as equals_pub,
     diagnostics::{
-        default_span, index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
+        index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
         integer_from_i128_count, integer_from_i128_count as integer_from_i128_count_pub,
         name_not_found, runtime_error, runtime_error as runtime_error_pub, type_mismatch,
     },
@@ -608,7 +608,7 @@ fn execute_named_flow_with_host(
             runtime_error(
                 bn_diag::DiagId::FUNCTION_NOT_FOUND,
                 bn_catalog::fill("frontend", "msg.function_not_found", &[("name", &name)]),
-                default_span(),
+                Span::unknown(),
             )
         })?;
     // A fresh module copy: the handles it opens end with it (0.7.md,
@@ -624,7 +624,7 @@ fn execute_named_flow_with_host(
                             runtime_error(
                                 bn_diag::DiagId::INVALID_IR,
                                 error.to_string(),
-                                default_span(),
+                                Span::unknown(),
                             )
                         })?
                         .bits();
@@ -906,7 +906,7 @@ fn execute_with_host_inner(
         runtime_error(
             bn_diag::DiagId::START_NOT_FOUND,
             "executable module requires FUNCTION Start",
-            default_span(),
+            Span::unknown(),
         )
     })?;
     if !start.parameters.is_empty() {

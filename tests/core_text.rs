@@ -22,20 +22,13 @@ use std::fs;
 use std::time::Duration;
 
 use bn_diag::{DiagId, Diagnostic};
-use bn_source::{Position, Revision, SourceId, Span};
+use bn_source::Span;
 use support::{TestDir, bni, run, workspace_root};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn dummy_span() -> Span {
-    let pos = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(pos, pos)
+    Span::unknown()
 }
 
 #[test]

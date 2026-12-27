@@ -197,7 +197,7 @@ pub(crate) fn emit_function(
         md_temp: 0,
         needs_numeric_overflow_trap: false,
         needs_bn_rt_trap: false,
-        span: traps::unknown_span(),
+        span: Span::unknown(),
         is_start,
         synchronize_prints: true,
         library_body: module.library_body_name(function),

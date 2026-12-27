@@ -257,11 +257,6 @@ pub(crate) fn emit_overflow_trap(
     );
 }
 
-/// The span before the first instruction of a function is lowered.
-pub(crate) const fn unknown_span() -> Span {
-    Span::unknown()
-}
-
 /// The symbol of a failure set at the current span: the diagnostic of each
 /// identity in `ids`, rendered with named slots for all its arguments.
 pub(crate) fn trap_set_symbol(state: &EmissionState, ids: &[DiagId]) -> String {

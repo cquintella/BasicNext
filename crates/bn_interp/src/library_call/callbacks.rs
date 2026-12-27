@@ -195,7 +195,7 @@ pub(crate) fn run_library_callback(
                 "msg.function_not_found",
                 &[("name", &task_ctx.task)],
             ),
-            crate::default_span(),
+            bn_source::Span::unknown(),
         )),
     };
     let outcome =

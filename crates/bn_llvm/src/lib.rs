@@ -30,7 +30,7 @@ use bn_ir::{
     BlockId, Constant, Function, FunctionKind, Instruction, Module, SymbolId, Terminator,
     ValidatedModule, ValueId, validate_module,
 };
-use bn_source::{Position, Span};
+use bn_source::Span;
 use bn_types::{FloatType, IntegerType, Type};
 
 pub mod ir;
@@ -157,7 +157,7 @@ impl EmissionState {
             md_temp: 0,
             needs_numeric_overflow_trap: false,
             needs_bn_rt_trap: false,
-            span: traps::unknown_span(),
+            span: Span::unknown(),
             is_start: false,
             synchronize_prints: false,
             return_llvm: crate::ir::LlvmType::Void,
@@ -393,7 +393,7 @@ pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), D
             DiagId::TARGET_UNSUPPORTED_ENTRYPOINT,
             target,
             "LLVM target requires an executable Start function",
-            default_span(),
+            bn_source::Span::unknown(),
         ));
     };
     if !start.parameters.is_empty() {
@@ -448,25 +448,6 @@ fn target_name(target: Target) -> &'static str {
     match target {
         Target::Native => "native",
     }
-}
-
-fn default_span() -> Span {
-    Span::new(
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    )
 }
 
 fn render_start_type(ty: &Type) -> &'static str {

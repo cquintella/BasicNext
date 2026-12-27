@@ -4,8 +4,8 @@ use std::time::{Duration, UNIX_EPOCH};
 use bn_rt::FsEntryPolicy as _;
 
 use super::{
-    Executor, HostEnv, Instance, Module, Value, default_span, host_random_seed,
-    integer_from_i128_count, is_value, shared_string,
+    Executor, HostEnv, Instance, Module, Value, host_random_seed, integer_from_i128_count,
+    is_value, shared_string,
 };
 use crate::executor::coerce;
 use bn_types::{FloatType, IntegerType, Type};
@@ -177,7 +177,7 @@ fn system_timestamp_before_epoch_is_negative() {
 
 #[test]
 fn integer_count_rejects_values_above_the_language_limit() {
-    let error = integer_from_i128_count(i128::from(i32::MAX) + 1, default_span())
+    let error = integer_from_i128_count(i128::from(i32::MAX) + 1, bn_source::Span::unknown())
         .expect_err("INTEGER count overflow");
     assert_eq!(error.code, "NUMERIC_OVERFLOW");
 }
@@ -190,7 +190,7 @@ fn network_handles_match_their_explicit_alternative_types() {
             Type::Named("HOST.Net.TCPListener".into()),
             Type::Named("Error".into()),
         ]),
-        default_span(),
+        bn_source::Span::unknown(),
     );
     let udp = coerce(
         Value::UdpSocket(1),
@@ -198,7 +198,7 @@ fn network_handles_match_their_explicit_alternative_types() {
             Type::Named("HOST.Net.UDPSocket".into()),
             Type::Named("Error".into()),
         ]),
-        default_span(),
+        bn_source::Span::unknown(),
     );
     assert!(tcp.is_ok());
     assert!(udp.is_ok());
@@ -269,7 +269,7 @@ fn the_arc_verifier_reports_a_count_without_references() {
         bn_ir::FieldLayout {
             owner: "Box".into(),
             fields: Vec::new(),
-            span: default_span(),
+            span: bn_source::Span::unknown(),
         },
     );
     let mut input = std::io::Cursor::new(Vec::<u8>::new());
@@ -277,7 +277,7 @@ fn the_arc_verifier_reports_a_count_without_references() {
     let host = HostEnv::system(Vec::new());
     let module = bn_ir::validate_module(module).expect("a valid module");
     let mut executor = Executor::new(&module, &mut input, &mut output, &host, None, None, None);
-    let held = executor.register_allocation("Box", default_span());
+    let held = executor.register_allocation("Box", bn_source::Span::unknown());
     executor
         .objects
         .insert(
@@ -286,7 +286,7 @@ fn the_arc_verifier_reports_a_count_without_references() {
             Instance {
                 fields: Box::new([]),
             },
-            default_span(),
+            bn_source::Span::unknown(),
         )
         .expect("payload");
     executor.statics.insert(
@@ -298,9 +298,9 @@ fn the_arc_verifier_reports_a_count_without_references() {
         },
     );
     executor
-        .verify_arc(default_span())
+        .verify_arc(bn_source::Span::unknown())
         .expect("a STATIC holds the object");
-    let leaked = executor.register_allocation("Box", default_span());
+    let leaked = executor.register_allocation("Box", bn_source::Span::unknown());
     executor
         .objects
         .insert(
@@ -309,11 +309,11 @@ fn the_arc_verifier_reports_a_count_without_references() {
             Instance {
                 fields: Box::new([]),
             },
-            default_span(),
+            bn_source::Span::unknown(),
         )
         .expect("payload");
     let error = executor
-        .verify_arc(default_span())
+        .verify_arc(bn_source::Span::unknown())
         .expect_err("nothing holds the second object");
     assert_eq!(error.code, "INVALID_IR");
     assert!(
@@ -405,7 +405,7 @@ fn a_named_call_to_a_function_the_module_lacks_is_function_not_found() {
     assert_interpreter_diagnostic(
         &error,
         bn_diag::DiagId::FUNCTION_NOT_FOUND,
-        default_span(),
+        bn_source::Span::unknown(),
         "function-not-found",
     );
 }

@@ -4,13 +4,13 @@ use std::collections::HashSet;
 use bn_source::Span;
 use bn_types::Type;
 
-use super::{Diagnostic, Module, default_module_span, invalid_ir};
+use super::{Diagnostic, Module, invalid_ir};
 
 pub(super) fn validate_field_layouts(module: &Module) -> Result<(), Diagnostic> {
     let module_span = module
         .functions
         .first()
-        .map_or_else(default_module_span, |function| function.span);
+        .map_or_else(Span::unknown, |function| function.span);
     let mut names = HashSet::new();
     for name in &module.field_names {
         if name.is_empty() {
@@ -262,7 +262,7 @@ pub(super) fn validate_class_bases(module: &Module) -> Result<(), Diagnostic> {
     let span = module
         .functions
         .first()
-        .map_or_else(default_module_span, |function| function.span);
+        .map_or_else(Span::unknown, |function| function.span);
     for (class, base) in &module.class_model.bases {
         if class.is_empty() || base.is_empty() {
             return Err(invalid_ir(

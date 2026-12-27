@@ -17,18 +17,11 @@ use bn_interp::HostEnv;
 use bn_interp::session::InteractiveSession;
 use bn_ir::{BasicBlock, BlockId, Function, FunctionKind, Module, Terminator};
 use bn_rt::policy::{POLICY_FILESYSTEM, Policy, allows, install};
-use bn_source::{Position, Revision, SourceId, Span};
+use bn_source::Span;
 use bn_types::Type;
 
 fn span() -> Span {
-    let position = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
+    Span::unknown()
 }
 
 #[test]

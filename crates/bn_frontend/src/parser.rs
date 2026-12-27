@@ -63,17 +63,10 @@ pub(crate) fn parse_expression_at(
     if tokens.is_empty() {
         // Callers with a position use `Parser::expression_in`; this backstop only
         // guarantees the public entry point never panics on an empty slice.
-        let unknown = crate::source::Position {
-            source_id: crate::source::SourceId::UNKNOWN,
-            revision: crate::source::Revision::UNKNOWN,
-            offset: 0,
-            line: 1,
-            column: 1,
-        };
         return Err(Diagnostic::parse_error(
             "an expression",
             bn_catalog::text("frontend", "msg.current_declaration_or_statement"),
-            Span::new(unknown, unknown),
+            Span::unknown(),
         ));
     }
     let mut parser = ExpressionParser {

@@ -10,7 +10,6 @@ use bn_types::IntegerType;
 use bn_value::{Value, shared_string};
 
 use super::{is_temporal_builtin, temporal_call};
-use crate::default_span;
 
 fn text(value: &str) -> Value {
     Value::String(shared_string(value))
@@ -21,7 +20,8 @@ fn timestamp(value: i128) -> Value {
 }
 
 fn call(name: &str, arguments: &[Value]) -> Result<Value, String> {
-    temporal_call(name, arguments, default_span()).map_err(|error| error.code.to_string())
+    temporal_call(name, arguments, bn_source::Span::unknown())
+        .map_err(|error| error.code.to_string())
 }
 
 #[test]

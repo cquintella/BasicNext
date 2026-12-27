@@ -6,7 +6,7 @@
 use super::*;
 
 fn crossed(number: i128, kind: IntegerType) -> Option<i64> {
-    match int_argument(&Value::Integer(number, kind), super::super::call_span()) {
+    match int_argument(&Value::Integer(number, kind), bn_source::Span::unknown()) {
         Ok(Argument::Int64(bits)) => Some(bits),
         _ => None,
     }

@@ -1,4 +1,4 @@
-use bn_source::{Position, Span};
+use bn_source::Span;
 use bn_types::Type;
 
 use super::{BTreeSet, HashMap, State, VecDeque, merge, validate_ownership};
@@ -7,14 +7,7 @@ use crate::{
 };
 
 fn span() -> Span {
-    let position = Position {
-        source_id: Position::UNKNOWN_SOURCE,
-        revision: Position::UNKNOWN_REVISION,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
+    Span::unknown()
 }
 
 fn function(kind: FunctionKind, owner: Option<&str>, blocks: Vec<BasicBlock>) -> Function {

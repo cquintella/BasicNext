@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use bn_source::{Position, Revision, SourceId, Span};
 use bn_types::{IntegerType, Type};
 
 use super::{Diagnostic, Module, Terminator, invalid_ir};
@@ -215,17 +214,6 @@ pub fn validate(module: &Module) -> Result<(), Diagnostic> {
         }
     }
     Ok(())
-}
-
-fn default_module_span() -> Span {
-    let position = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
 }
 
 struct PhiContext<'a> {

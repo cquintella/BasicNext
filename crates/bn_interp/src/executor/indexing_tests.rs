@@ -2,7 +2,7 @@ use super::checked_index;
 
 #[test]
 fn switching_text_does_not_reuse_a_previous_byte_offset() {
-    let span = crate::default_span();
+    let span = bn_source::Span::unknown();
     let cache = std::cell::RefCell::new(crate::TextPositions::new());
     let wide = bn_value::shared_string("😀xyz");
     let narrow = bn_value::shared_string("abcdefg");
@@ -22,7 +22,7 @@ fn switching_text_does_not_reuse_a_previous_byte_offset() {
 /// ones included, and the length (the native trap's facts).
 #[test]
 fn checked_index_reports_the_index_and_length() {
-    let span = crate::default_span();
+    let span = bn_source::Span::unknown();
     assert_eq!(checked_index(2, 3, "vector", span).ok(), Some(2));
     for (index, text) in [
         (3, "Index 3 is outside vector (bound: 3)."),

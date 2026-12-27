@@ -5,7 +5,7 @@ use super::console_runtime_error;
 /// panic in `Diagnostic::structured`), and the code is kept.
 #[test]
 fn every_console_failure_builds_its_registry_diagnostic() {
-    let span = bn_interp::default_span();
+    let span = bn_source::Span::unknown();
     for error in [
         bn_rt::ConsoleError::Unavailable("PrintAt requires a TTY"),
         bn_rt::ConsoleError::OutOfBounds {

@@ -173,7 +173,11 @@ impl Executor<'_, '_> {
             .module
             .field_layouts
             .get(class.as_ref())
-            .zip(self.objects.get(*handle, 0, default_span()).ok())
+            .zip(
+                self.objects
+                    .get(*handle, 0, bn_source::Span::unknown())
+                    .ok(),
+            )
             .map(|(layout, instance)| {
                 layout
                     .fields
