@@ -958,6 +958,8 @@ unsafe fn invoke_plan(
         P::A6UUIIIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, i, i, u]),
         P::A6UUIUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, i, u, i, u]),
         P::A6IIIIIU => dispatch_arm!(ptr, ctx, ret, args, [i, i, i, i, i, u]),
+        P::A6UUUIII => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, i, i, i]),
+        P::A6UIUUII => dispatch_arm!(ptr, ctx, ret, args, [u, i, u, u, i, i]),
 
         P::A7UUUUUIU => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, i, u]),
         P::A7UUUUUUI => dispatch_arm!(ptr, ctx, ret, args, [u, u, u, u, u, u, i]),

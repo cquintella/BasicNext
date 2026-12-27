@@ -143,6 +143,42 @@ extern "C" fn probe_a6_slice(
     BN_OK
 }
 
+/// A column of vectors: each word has a value no other has, so a word read from
+/// the place of another fails.
+extern "C" fn probe_a6_add_vectors(
+    _ctx: *const bn_ctx,
+    h: u64,
+    name: *const c_char,
+    values: *const u8,
+    len: i32,
+    element: i32,
+    size: i32,
+) -> i32 {
+    let is_ours = h == 11 && !name.is_null() && !values.is_null() && values != name.cast();
+    if is_ours && (len, element, size) == (12, 10, 4) {
+        BN_OK
+    } else {
+        -4
+    }
+}
+
+extern "C" fn probe_a6_copy_vector(
+    _ctx: *const bn_ctx,
+    h: u64,
+    row: i32,
+    name: *const c_char,
+    dest: *mut u8,
+    len: i32,
+    element: i32,
+) -> i32 {
+    let is_ours = h == 11 && !name.is_null() && !dest.is_null() && dest.cast_const() != name.cast();
+    if is_ours && (row, len, element) == (2, 4, 10) {
+        BN_OK
+    } else {
+        -4
+    }
+}
+
 extern "C" fn probe_a7_dot(
     _ctx: *const bn_ctx,
     _p1: *const u8,
@@ -345,6 +381,43 @@ fn assert_arities_five_and_six(ctx: &bn_ctx, label: *const c_char, dummy_bytes: 
     }
     .expect("slice");
     assert_eq!(v6_slice, Value::Handle(110));
+
+    let words = |length| VectorArgument {
+        pointer: dummy_bytes.as_ptr(),
+        length,
+        element: 10,
+    };
+    // SAFETY: probe_a6_add_vectors matches (Handle, String, Vector, Int32) -> VoidOrError.
+    let added = unsafe {
+        call_symbol(
+            sym(probe_a6_add_vectors as *const c_void),
+            ctx,
+            &[
+                Argument::Handle(11),
+                Argument::String(label),
+                Argument::Vector(words(12)),
+                Argument::Int32(4),
+            ],
+            ResultShape::VoidOrError,
+        )
+    };
+    assert_eq!(added, Ok(Value::None));
+
+    // SAFETY: probe_a6_copy_vector matches (Handle, Int32, String, Region) -> VoidOrError.
+    let copied = unsafe {
+        call_symbol(
+            sym(probe_a6_copy_vector as *const c_void),
+            ctx,
+            &[
+                Argument::Handle(11),
+                Argument::Int32(2),
+                Argument::String(label),
+                Argument::Region(words(4)),
+            ],
+            ResultShape::VoidOrError,
+        )
+    };
+    assert_eq!(copied, Ok(Value::None));
 }
 
 #[allow(
