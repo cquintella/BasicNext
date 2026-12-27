@@ -296,6 +296,7 @@ thread_local! {
     /// thread has its own: an `ASYNC` task's call never moves the place a
     /// trap on another thread is reported at.
     static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
+    static LIBRARY_DESTRUCTOR: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
 }
 
 /// Sets the calling thread's call site, the one a trap inside a library body
@@ -307,28 +308,57 @@ pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char 
     LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
 }
 
-/// The text of the calling thread's call site, empty when it has none.
-#[allow(unsafe_code)] // Reads the call site's NUL-terminated constant.
-fn call_site_text() -> String {
-    let site = LIBRARY_CALL_SITE.with(Cell::get);
-    if site.is_null() {
+/// The call-site constant currently in use, whose storage is in the executable.
+pub(crate) fn current_library_call_site() -> *const c_char {
+    LIBRARY_CALL_SITE
+        .try_with(Cell::get)
+        .unwrap_or(std::ptr::null())
+}
+
+/// Names the destructor running for an implicit release, and returns the
+/// previous name. An explicit call site still takes precedence.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_library_destructor(member: *const c_char) -> *const c_char {
+    crate::ffi_boundary_abi::guarded(std::ptr::null(), || {
+        LIBRARY_DESTRUCTOR
+            .try_with(|slot| slot.replace(member))
+            .unwrap_or(std::ptr::null())
+    })
+}
+
+#[allow(unsafe_code, reason = "reads a generated diagnostic constant")]
+fn constant_text(text: *const c_char) -> String {
+    if text.is_null() || !text.is_aligned() {
         return String::new();
     }
     // SAFETY: emitted code passes a NUL-terminated constant that lives
     // as long as the program.
-    unsafe { CStr::from_ptr(site) }
+    unsafe { CStr::from_ptr(text) }
         .to_string_lossy()
         .into_owned()
 }
 
-/// The library member written in BN the program called on this thread, as a
-/// stop names it; `None` outside one.
+fn call_site_text() -> String {
+    constant_text(current_library_call_site())
+}
+
+/// The name of the explicitly called member, or the destructor an implicit
+/// release reached when there is no explicitly called member.
 pub(crate) fn called_member() -> Option<String> {
     call_site_text()
         .split(SITE_FIELD)
         .nth(2)
         .filter(|member| !member.is_empty())
         .map(str::to_owned)
+        .or_else(|| {
+            let member = constant_text(
+                LIBRARY_DESTRUCTOR
+                    .try_with(Cell::get)
+                    .unwrap_or(std::ptr::null()),
+            );
+            (!member.is_empty()).then_some(member)
+        })
 }
 
 /// `text` with a library trap's marks replaced by the current call site.

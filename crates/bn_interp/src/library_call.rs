@@ -759,6 +759,7 @@ pub(crate) fn build_async_callback(
     arc: &ArcCore,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,
+    library_origin: Option<(usize, bn_source::Span)>,
 ) -> BnCallback {
     let shares = arguments
         .iter()
@@ -776,6 +777,7 @@ pub(crate) fn build_async_callback(
         shares,
         host,
         output_sink,
+        library_origin,
     }))
     .cast::<c_void>();
     BnCallback {

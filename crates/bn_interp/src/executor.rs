@@ -21,6 +21,7 @@ mod host_services;
 mod indexing;
 mod instructions;
 mod library_calls;
+pub(crate) use library_calls::relocate as relocate_library_diagnostic;
 mod objects;
 mod observation;
 mod overflow;

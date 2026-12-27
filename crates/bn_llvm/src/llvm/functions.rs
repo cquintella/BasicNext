@@ -201,6 +201,9 @@ pub(crate) fn emit_function(
         is_start,
         synchronize_prints: true,
         library_body: module.library_body_name(function),
+        has_library_destructors: module.functions.iter().any(|function| {
+            function.kind == FunctionKind::Destructor && module.is_library_body(function)
+        }),
         return_llvm: if is_start {
             T::I32
         } else {

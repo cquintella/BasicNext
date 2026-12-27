@@ -600,6 +600,7 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let output_sink = core.register_async_output();
+        let origin = core.async_library_origin(task, span);
         let (module, host) = (core.module().clone(), core.host().fork_for_task());
         let callback = crate::library_call::build_async_callback(
             module,
@@ -608,6 +609,7 @@ impl NativeProvider {
             core.output_and_arc().1,
             host,
             Some(output_sink),
+            origin,
         );
         let policy = core.policy().clone();
         let files = core.host().library_files();

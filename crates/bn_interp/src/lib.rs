@@ -454,7 +454,7 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) frame_pool: FramePool,
     /// The library member written in BN the program called and the run is
     /// inside, by its index in the module (see `call_named_resolved`).
-    pub(crate) library_call: Option<usize>,
+    pub(crate) library_call: Option<(usize, Span)>,
     /// A run-time error left program code that a library body had called:
     /// it keeps its own location (see `call_named_resolved`).
     pub(crate) stop_in_program: bool,
@@ -578,7 +578,7 @@ pub fn execute_named_with_host(
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
     let module = validate_module(module.clone())?;
-    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host)? {
+    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host, None)? {
         Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
         Flow::Stop(code) => {
             let code = i32::try_from(code).unwrap_or(i32::MAX);
@@ -592,6 +592,7 @@ pub fn execute_named_with_host(
 
 /// Runs `name` on a fresh module copy. The argument at the position of each of
 /// `shares` names that library object in the copy.
+#[allow(clippy::too_many_arguments, reason = "isolated task execution inputs")]
 fn execute_named_flow_with_host(
     module: &ValidatedModule,
     name: &str,
@@ -600,6 +601,7 @@ fn execute_named_flow_with_host(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
+    library_origin: Option<(usize, Span)>,
 ) -> Result<Flow, Diagnostic> {
     let function = module
         .functions
@@ -631,7 +633,14 @@ fn execute_named_flow_with_host(
                         .bits();
                 }
             }
-            let outcome = executor.function(function, arguments);
+            executor.library_call = library_origin;
+            let mut outcome = executor.function(function, arguments);
+            if let Some((_, span)) = library_origin
+                && !executor.stop_in_program
+                && let Err(diagnostic) = &mut outcome
+            {
+                crate::executor::relocate_library_diagnostic(diagnostic, span);
+            }
             executor.drain_library_objects();
             outcome
         })

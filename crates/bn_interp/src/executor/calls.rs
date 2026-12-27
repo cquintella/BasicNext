@@ -4,6 +4,7 @@
 use super::dispatch::LibraryMethod;
 use super::library_calls::relocate;
 use super::*;
+use crate::provider::CoreContext;
 
 /// The context a missing callee names.
 const FUNCTION_DISPATCH: &str = "function dispatch";
@@ -220,7 +221,7 @@ impl<'a> Executor<'a, '_> {
         let enters_library = outer_call.is_none() && callee_in_library;
         let returns_to_program = outer_call.is_some() && !callee_in_library;
         if enters_library || returns_to_program {
-            self.library_call = enters_library.then_some(index);
+            self.library_call = enters_library.then_some((index, span));
         }
         let mut result = self.function(&self.module.functions[index], arguments);
         if enters_library || returns_to_program {
@@ -255,7 +256,7 @@ impl<'a> Executor<'a, '_> {
         &mut self,
         task: &str,
         arguments: Vec<Value>,
-        _span: Span,
+        span: Span,
     ) -> Value {
         let sink = self.async_output.clone();
         let callback = crate::library_call::build_async_callback(
@@ -265,6 +266,7 @@ impl<'a> Executor<'a, '_> {
             &self.arc,
             self.host.fork_for_task(),
             Some(sink),
+            self.async_library_origin(task, span),
         );
         let policy = self.policy.clone();
         let mut out_handle = 0_u64;

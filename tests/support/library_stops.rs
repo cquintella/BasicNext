@@ -34,6 +34,18 @@ impl Library {
     /// status 1 and reports `stop`, without a word about the library's file; the
     /// reports are equal.
     pub fn assert_stop(&self, name: &str, program: &str, stop: &Stop<'_>) {
+        self.assert_report(name, program, stop, 1, "before\n");
+    }
+
+    /// Checks diagnostics from a program that can continue after the stop.
+    pub fn assert_report(
+        &self,
+        name: &str,
+        program: &str,
+        stop: &Stop<'_>,
+        status: i32,
+        expected_stdout: &str,
+    ) {
         let directory = TestDir::new(name).expect("create a test directory");
         let library = directory.join("modules/bn");
         fs::create_dir_all(&library).expect("create the library folder");
@@ -74,9 +86,9 @@ impl Library {
                 .unwrap_or_else(|error| panic!("run {mode}: {error}"));
             output.accept_expected_status();
             let report = String::from_utf8_lossy(&output.stderr).into_owned();
-            assert_eq!(output.status.code(), Some(1), "{mode}: {report}");
+            assert_eq!(output.status.code(), Some(status), "{mode}: {report}");
             let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-            assert_eq!(stdout, "before\n", "{mode}");
+            assert_eq!(stdout, expected_stdout, "{mode}");
             assert!(
                 report.starts_with(&format!("error[{diagnostic}]")),
                 "{mode}: {report}"

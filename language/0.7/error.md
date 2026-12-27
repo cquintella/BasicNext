@@ -115,6 +115,10 @@ and then the native member that broke the contract, which its author has to
 correct. A library body that calls program code is not on the way of a call that
 code makes: that call is the program's, and names the member it calls.
 
+When a task started by a library member stops after that member has returned,
+the diagnostic keeps the program call that originated the task and the name
+of the public member (BDFL decision, 2026-12-27).
+
 ## No default value
 
 An `Error` has no default value (BDFL decision, 2026-10-05). A `LET`, a class or

@@ -287,7 +287,12 @@ pub(crate) fn drop_symbol(class: &str) -> String {
 /// Runs `destructor` on `%object`, then goes to `fields`. A run a diagnostic
 /// ended runs no `DESTRUCTOR`. A `STOP` already on its way is put aside for
 /// the call, or the checks inside the `DESTRUCTOR` would take it as theirs.
-fn call_destructor(function: &mut LlvmFunction, destructor: &str, exits: EarlyExits) {
+fn call_destructor(
+    function: &mut LlvmFunction,
+    destructor: &str,
+    library_member: Option<&LlvmOperand>,
+    exits: EarlyExits,
+) {
     let entry = function.add_block("entry");
     if exits.contains {
         entry.push_assign(
@@ -314,11 +319,21 @@ fn call_destructor(function: &mut LlvmFunction, destructor: &str, exits: EarlyEx
             flag(),
         ));
     }
+    let library_destructor = crate::runtime_abi::LIBRARY_DESTRUCTOR;
+    if let Some(member) = library_member.cloned() {
+        block.push_assign("previous_destructor", library_destructor.call([member]));
+    }
     block.push(LlvmInst::call(
         LlvmType::Void,
         destructor,
         vec![(LlvmType::Ptr, reg("object"))],
     ));
+    if library_member.is_some() {
+        block.push_assign(
+            "restored_destructor",
+            library_destructor.call([reg("previous_destructor")]),
+        );
+    }
     if exits.stops {
         block.push_assign("after", LlvmInst::load(LlvmType::I1, flag()));
         block.push_assign(
@@ -339,7 +354,12 @@ fn call_destructor(function: &mut LlvmFunction, destructor: &str, exits: EarlyEx
 
 /// The destruction of an object of `class`: its `DESTRUCTOR`, then its
 /// `$release`, then heap vector buffers in the class and its inline fields.
-fn drop_function(module: &Module, class: &str, exits: EarlyExits) -> LlvmFunction {
+fn drop_function(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    class: &str,
+    exits: EarlyExits,
+) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         drop_symbol(class),
         LlvmType::Void,
@@ -347,9 +367,20 @@ fn drop_function(module: &Module, class: &str, exits: EarlyExits) -> LlvmFunctio
     );
     function.set_linkage("private");
     if let Some(destructor) = module.function_of_kind(FunctionKind::Destructor, class) {
+        let library_member = module.library_body_name(destructor).map(|member| {
+            crate::ir::write_declarations(text, &[&crate::runtime_abi::LIBRARY_DESTRUCTOR]);
+            let symbol = format!(".bn_destructor_{}", bn_types::text::hex(&member));
+            text.global(crate::ir::LlvmGlobal::c_string(
+                format!("@{symbol}"),
+                member.bytes().chain(std::iter::once(0)).collect(),
+                true,
+            ));
+            LlvmOperand::global(symbol)
+        });
         call_destructor(
             &mut function,
             &llvm_function_symbol(&destructor.name),
+            library_member.as_ref(),
             exits,
         );
     }
@@ -552,7 +583,8 @@ pub(crate) fn emit_glue(
     }
     for class in destroyed_classes(module, allocated) {
         text.blank();
-        text.function(drop_function(module, class, exits));
+        let drop = drop_function(text, module, class, exits);
+        text.function(drop);
     }
     emit_witness_glue(text, module);
 }

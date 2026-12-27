@@ -161,6 +161,12 @@ Type: conformance and native IR. When: bucket close and CI. Status: wired.
 Direct calls add no comparison to an indirect call's diagnostic lookup.
 A library function returned as a value still reports the program's call site.
 
+### `library_stop_place` — origins of diagnostics in library destructors and tasks
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+Library destructors report the release site, and tasks retain the program call
+that launched them.
+
 ### `library_stop_control` — library stop reports with control characters
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.

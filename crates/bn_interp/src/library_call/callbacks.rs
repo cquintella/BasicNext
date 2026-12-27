@@ -18,6 +18,7 @@ pub(crate) struct AsyncTaskContext {
     pub(crate) shares: Vec<Option<bn_rt::arc::LibraryShare>>,
     pub(crate) host: crate::HostEnv,
     pub(crate) output_sink: Option<crate::task_output::TaskOutput>,
+    pub(crate) library_origin: Option<(usize, bn_source::Span)>,
 }
 
 /// Context for a library callback executed in an isolated interpreter.
@@ -158,6 +159,7 @@ pub(crate) fn run_async_task(task_ctx: &AsyncTaskContext) -> Result<crate::Flow,
             &mut input,
             &mut output,
             &task_ctx.host,
+            task_ctx.library_origin,
         )
     });
     let outcome =

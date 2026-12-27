@@ -218,6 +218,8 @@ signatures! {
     RUN_ENTER = "bn_rt_run_enter"() -> Void;
     RUN_LEAVE = "bn_rt_run_leave"() -> Void;
     LIBRARY_CALL_SITE = "bn_rt_library_call_site"(Ptr) -> Ptr;
+    LIBRARY_DESTRUCTOR = "bn_rt_library_destructor"(Ptr) -> Ptr;
+    LIBRARY_TASK_ENTER = "bn_rt_library_task_enter"(Ptr) -> Void;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
 }

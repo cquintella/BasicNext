@@ -118,6 +118,10 @@ pub trait CoreContext {
     /// The buffer that keeps what `ASYNC` tasks write until an `AWAIT`
     /// forwards it or the program ends.
     fn register_async_output(&mut self) -> crate::task_output::TaskOutput;
+    /// Origin retained by a task whose body belongs to a library.
+    fn async_library_origin(&self, _task: &str, _span: Span) -> Option<(usize, Span)> {
+        None
+    }
 
     /// The buffer that takes what a function a library runs (a server
     /// handler) writes; the end of the library call forwards it.

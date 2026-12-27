@@ -334,6 +334,7 @@ fn a_task_panic_fails_the_task_and_await_returns_its_error() {
         &bn_rt::arc::ArcCore::new(),
         HostEnv::system(Vec::new()),
         None,
+        None,
     );
     let mut output = Vec::new();
     let mut arc = bn_rt::arc::ArcCore::new();

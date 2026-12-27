@@ -47,7 +47,15 @@ impl crate::provider::CoreContext for Executor<'_, '_> {
 
     fn called_member(&self) -> Option<String> {
         let program: &Module = self.module;
-        program.library_body_name(program.functions.get(self.library_call?)?)
+        program.library_body_name(program.functions.get(self.library_call?.0)?)
+    }
+
+    fn async_library_origin(&self, task: &str, span: Span) -> Option<(usize, Span)> {
+        let index =
+            self.module.functions.iter().position(|function| {
+                function.name == task && self.module.is_library_body(function)
+            })?;
+        self.library_call.or(Some((index, span)))
     }
 
     fn module(&self) -> &ValidatedModule {

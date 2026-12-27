@@ -400,7 +400,12 @@ fn emit_trampoline(
         T::I32,
         params,
     ));
-    text.emit(runtime_abi::RUN_ENTER.call([]));
+    if kind == RunKind::Task && module.is_library_body(task_fn) {
+        write_declarations(text, &[&runtime_abi::LIBRARY_TASK_ENTER]);
+        text.emit(runtime_abi::LIBRARY_TASK_ENTER.call([O::reg("context")]));
+    } else {
+        text.emit(runtime_abi::RUN_ENTER.call([]));
+    }
     match kind {
         RunKind::Task => text.assign("dispatch_copy_token", runtime_abi::TASK_COPY_ENTER.call([])),
         RunKind::Callback => emit_callback_copy(text, statics),
