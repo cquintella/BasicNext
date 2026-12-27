@@ -161,6 +161,11 @@ Type: conformance and native IR. When: bucket close and CI. Status: wired.
 Direct calls add no comparison to an indirect call's diagnostic lookup.
 A library function returned as a value still reports the program's call site.
 
+### `library_stop_control` — library stop reports with control characters
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A control character in a source comment preserves the stop report and its caret.
+
 ### `library_callbacks` — the place of a stop between a program and a library
 
 Type: parity, in the three modes. When: bucket close and CI. Status: wired. A

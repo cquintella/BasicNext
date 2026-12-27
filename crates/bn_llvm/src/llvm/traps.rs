@@ -22,6 +22,7 @@ use crate::ir::{
 };
 use bn_diag::{DiagId, Diagnostic, DiagnosticValue, Label, LabelStyle};
 use bn_source::{Position, Revision, SourceId, Span};
+use bn_types::text::{hex, unhex};
 
 /// One argument of a trap diagnostic.
 pub(crate) enum Fact {
@@ -54,7 +55,7 @@ const FACT: char = '\u{1c}';
 /// member: `member\u{1f}A+B\u{1f}body`.
 const STOP_CALL_PREFIX: &str = "@.bn_stopcall_";
 /// The rendered location of a program call into a library member written in
-/// BN and the member's name, `block\u{1f}indent\u{1f}member`, which `bn_rt_library_call_site` holds while the
+/// BN and the member's name, `encoded location, indent, member and label offset`, which `bn_rt_library_call_site` holds while the
 /// member runs.
 const CALL_SITE_PREFIX: &str = "@.bn_callsite_";
 /// Starts the payload of a trap raised inside such a member, and, in its
@@ -62,11 +63,7 @@ const CALL_SITE_PREFIX: &str = "@.bn_callsite_";
 const CALL_SITE: char = '\u{3}';
 /// Starts a note line of such a trap: it takes the call site's indent.
 const NOTE_INDENT: char = '\u{4}';
-/// Stands, in a call site's location block, for the label after its carets:
-/// the label belongs to the trap, which the call site does not know.
-const SITE_LABEL: char = '\u{5}';
-/// Ends, in such a trap, the label that follows [`CALL_SITE`] and fills
-/// [`SITE_LABEL`].
+/// Ends the label that follows the call-site placeholder.
 const LABEL_END: char = '\u{6}';
 const ENTRY: char = '\u{1d}';
 const CODE_END: char = '\u{1e}';
@@ -364,21 +361,6 @@ pub(crate) fn emit_reported_trap(
     state.needs_bn_rt_trap = true;
 }
 
-fn hex(text: &str) -> String {
-    text.bytes().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    })
-}
-
-fn unhex(hex: &str) -> Option<String> {
-    let bytes = (0..hex.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok())
-        .collect::<Option<Vec<u8>>>()?;
-    String::from_utf8(bytes).ok()
-}
-
 /// The span encoded by `span_payload`, read from `fields`.
 fn decode_span<'a>(fields: &mut impl Iterator<Item = &'a str>) -> Option<Span> {
     let mut number = || fields.next()?.parse::<u64>().ok();
@@ -541,8 +523,12 @@ fn define_call_sites(
                     primary(span),
                 )
                 .ok()?;
-                let block = location_block(&render(&diagnostic));
-                Some(format!("{block}{FIELD}{member}"))
+                let (block, indent, label_offset) = location_block(&render(&diagnostic));
+                Some(format!(
+                    "{}{FIELD}{indent}{FIELD}{member}{FIELD}{}",
+                    bn_types::text::hex(&block),
+                    label_offset.map_or_else(String::new, |offset| offset.to_string())
+                ))
             })
             .unwrap_or_default();
         let bytes = site.bytes().chain(std::iter::once(0)).collect();
@@ -554,12 +540,12 @@ fn define_call_sites(
     }
 }
 
-/// The location lines of a rendered diagnostic (after its first line, before
-/// its notes), with the label after the carets replaced by [`SITE_LABEL`],
-/// and, after `\u{1f}`, the indent its notes take.
-fn location_block(rendered: &str) -> String {
+/// Location lines before the notes, their indent and the position of the label
+/// that follows the carets.
+fn location_block(rendered: &str) -> (String, String, Option<usize>) {
     let mut block = String::new();
     let mut indent = String::from("  ");
+    let mut label_offset = None;
     for line in rendered.lines().skip(1) {
         if line.trim_start().starts_with("= ") {
             break;
@@ -570,13 +556,13 @@ fn location_block(rendered: &str) -> String {
         match caret_end(line) {
             Some(end) => {
                 block.push_str(&line[..end]);
-                block.push(SITE_LABEL);
+                label_offset = Some(block.len());
             }
             None => block.push_str(line),
         }
         block.push('\n');
     }
-    format!("{block}{FIELD}{indent}")
+    (block, indent, label_offset)
 }
 
 /// The byte index just after the carets of a rendered caret line

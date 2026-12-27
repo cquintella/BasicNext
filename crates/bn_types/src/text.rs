@@ -88,3 +88,25 @@ pub fn is_timezone_id(text: &str) -> bool {
 #[cfg(test)]
 #[path = "text_tests.rs"]
 mod tests;
+
+/// Encodes text for a delimiter- and NUL-free native constant.
+#[must_use]
+pub fn hex(text: &str) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(text.len().saturating_mul(2));
+    for byte in text.bytes() {
+        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        encoded.push(char::from(DIGITS[usize::from(byte & 0x0F)]));
+    }
+    encoded
+}
+
+/// Decodes a native diagnostic constant to UTF-8 text.
+#[must_use]
+pub fn unhex(hex: &str) -> Option<String> {
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(hex.get(index..index + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    String::from_utf8(bytes).ok()
+}

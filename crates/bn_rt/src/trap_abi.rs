@@ -285,17 +285,14 @@ fn fill(text: &str, facts: [i128; 2]) -> String {
 const CALL_SITE: char = '\u{3}';
 /// Starts a note line of such a trap: it takes the call site's indent.
 const NOTE_INDENT: char = '\u{4}';
-/// Stands, in a call site's location block, for the label after its carets.
-const SITE_LABEL: char = '\u{5}';
-/// Ends, in a library trap, the label that follows [`CALL_SITE`]: the trap's
-/// own label, which fills [`SITE_LABEL`].
+/// Ends the label that follows the call-site placeholder.
 const LABEL_END: char = '\u{6}';
 /// Separates a call site's location block from its note indent.
 const SITE_FIELD: char = '\u{1f}';
 
 thread_local! {
     /// This thread's call into a library member written in BN,
-    /// `block\u{1f}indent\u{1f}member`: its location and how a stop names it, set by emitted code around the call. Each
+    /// `encoded location, indent, member and label offset`: its location and how a stop names it, set by emitted code around the call. Each
     /// thread has its own: an `ASYNC` task's call never moves the place a
     /// trap on another thread is reported at.
     static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
@@ -341,12 +338,21 @@ fn at_call_site(text: &str) -> String {
     }
     let site = call_site_text();
     let mut fields = site.split(SITE_FIELD);
-    let block = fields.next().unwrap_or_default();
+    let mut block = fields
+        .next()
+        .and_then(bn_types::text::unhex)
+        .unwrap_or_default();
     let indent = fields.next().unwrap_or("  ");
+    let offset = fields
+        .nth(1)
+        .and_then(|offset| offset.parse::<usize>().ok());
     let (head, rest) = text.split_once(CALL_SITE).unwrap_or((text, ""));
     let (label, notes) = rest.split_once(LABEL_END).unwrap_or(("", rest));
-    let block = block.replace(SITE_LABEL, label);
-    format!("{head}{block}{notes}").replace(NOTE_INDENT, indent)
+    if let Some(offset) = offset.filter(|offset| block.is_char_boundary(*offset)) {
+        block.insert_str(offset, label);
+    }
+    let notes = notes.replace(NOTE_INDENT, indent);
+    format!("{head}{block}{notes}")
 }
 
 /// Prints the diagnostic of a trap site to standard error. The emitted code
