@@ -180,7 +180,7 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
 fn native_binding_resolves_from_module_descriptors() {
     let mut module = Module::default();
     let module_id = bn_ir::ModuleId(1);
-    module.library_modules.insert(module_id, "BNWeb".into());
+    module.library_modules.insert(module_id, "BNKit".into());
 
     let mut members = BTreeMap::new();
     members.insert(
@@ -400,7 +400,7 @@ fn lower_native_call_infallible_scalar_and_boolean() {
 fn lower_native_call_no_branch_on_library_or_member_name() {
     let mut module = Module::default();
     let module_id = bn_ir::ModuleId(42);
-    module.library_modules.insert(module_id, "BNWeb".into());
+    module.library_modules.insert(module_id, "BNKit".into());
 
     let mut members = BTreeMap::new();
     members.insert(
