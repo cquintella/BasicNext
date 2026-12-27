@@ -8,7 +8,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
     fn function(
         &mut self,
         function: &'a Function,
-        arguments: Vec<Value>,
+        mut arguments: Vec<Value>,
     ) -> Result<Flow, Diagnostic> {
         if arguments.len() != function.parameters.len() {
             return Err(super::super::type_mismatch(
@@ -17,6 +17,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 format!("FUNCTION {}", function.name),
                 function.span,
             ));
+        }
+        for (argument, parameter) in arguments.iter_mut().zip(&function.parameters) {
+            take_parameter_width(argument, &parameter.ty, function.span)?;
         }
         let args = if self.emitter.is_some() {
             function

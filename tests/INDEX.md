@@ -168,6 +168,13 @@ Type: conformance, `bni`. When: bucket close and CI. Status: wired.
 A provider linked into `bni` is refused before `Start` when the module the
 program imports has another interface; comments do not change the interface.
 
+### `literal_arguments` — a literal argument has the type of the parameter
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A numeric literal given to a function, a method, a `CONSTRUCTOR`, a `FUNCTION`
+value, an `INTERFACE` call or a task is the member it takes of an alternative
+type, and has the width and the precision of the parameter.
+
 ### `method_function_parameter` — a method takes a `FUNCTION`
 
 Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
