@@ -348,7 +348,7 @@ pub(crate) fn lower_native_call_into(
         arg_idx += 1;
         call_args.push((
             T::I64,
-            extract_handle(text, dest, "recv", recv_val, analysis),
+            extract_handle(text, site, dest, "recv", recv_val, analysis),
         ));
     }
 
@@ -361,7 +361,10 @@ pub(crate) fn lower_native_call_into(
         match param {
             AbiType::Handle => {
                 let tag = format!("arg{p_idx}");
-                call_args.push((T::I64, extract_handle(text, dest, &tag, val_id, analysis)));
+                call_args.push((
+                    T::I64,
+                    extract_handle(text, site, dest, &tag, val_id, analysis),
+                ));
             }
             AbiType::Int32 => {
                 let val = extract_int32(text, dest, p_idx, val_id, analysis);

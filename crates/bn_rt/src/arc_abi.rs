@@ -544,6 +544,22 @@ pub extern "C" fn bn_rt_arc_box_library(id: u64, class: *const c_char) -> *mut c
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Returns `1` when `id` names a live library handle (`HOST.NativeHandle`) in
+/// this thread's ARC core, or `0` otherwise (zero, released, or an ordinary
+/// Basic Next `CLASS` object).
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_arc_is_library_handle(id: u64) -> i32 {
+    catch_unwind(|| {
+        if id == 0 {
+            return 0;
+        }
+        let object_id = ObjectId::from_bits(id);
+        i32::from(try_with_core(|core| core.is_live_library_handle(object_id)).unwrap_or(false))
+    })
+    .unwrap_or(0)
+}
+
 /// What a weak binding holding `id` reads: the object while it is alive,
 /// else null (it is gone, or its slot holds a newer object).
 #[allow(unsafe_code)] // C ABI export.

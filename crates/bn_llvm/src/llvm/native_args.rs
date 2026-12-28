@@ -9,7 +9,8 @@ use super::{BlockId, EmissionState, IntegerType, LoweringAnalysis, Module, Type,
 use crate::casts::emit_i128_fit_trunc;
 use crate::helpers::extend_to_i64;
 use crate::ir::{
-    CastOp, ExternalSignature, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
+    CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
+    LlvmType as T,
 };
 use crate::layout::{handle_result_ty, llvm_type};
 
@@ -297,6 +298,7 @@ pub(crate) fn assign_handle_result(
 
 pub(crate) fn extract_handle(
     text: &mut crate::ir::LlvmModule,
+    site: &mut CallSite<'_>,
     dest: u32,
     tag: &str,
     val_id: ValueId,
@@ -316,9 +318,65 @@ pub(crate) fn extract_handle(
     }
     if ty.is_some_and(|ty| {
         crate::type_names::boxed_library_handle_class(analysis.module, ty).is_some()
-            || crate::type_names::is_interface_type(analysis.module, ty)
     }) {
         crate::arc_ops::library_ownership::emit_unbox_library_handle(text, own, &reg_name);
+        return O::reg(reg_name);
+    }
+    if ty.is_some_and(|ty| {
+        crate::type_names::is_interface_type(analysis.module, ty)
+            || crate::arc::is_class_type(analysis.module, ty)
+    }) {
+        // An interface (such as `C.Value`) or a program class implementing it
+        // may hold a non-library object at run time; stop with `TYPE_MISMATCH`
+        // before crossing the native boundary, matching `bni` (`handle_argument`).
+        crate::arc_ops::library_ownership::emit_unbox_library_handle(text, own, &reg_name);
+        text.declare_external(ExternalSignature {
+            name: crate::runtime_abi::ARC_IS_LIBRARY.name.to_string(),
+            ret: T::I32,
+            params: vec![T::I64],
+            variadic: false,
+        });
+        let is_lib = format!("nbhislib{dest}_{tag}");
+        text.assign(
+            &is_lib,
+            I::call(
+                T::I32,
+                crate::runtime_abi::ARC_IS_LIBRARY.name,
+                vec![(T::I64, O::reg(&reg_name))],
+            ),
+        );
+        let not_lib = format!("nbhnotlib{dest}_{tag}");
+        text.assign(
+            &not_lib,
+            I::icmp(ICmpCond::Eq, T::I32, O::reg(is_lib), O::int(0)),
+        );
+        let ok = crate::names::take_continuation(site.block_id, site.state);
+        crate::traps::emit_trap(
+            text,
+            site.block_id,
+            site.state,
+            &O::reg(not_lib),
+            ok,
+            bn_diag::DiagId::TYPE_MISMATCH,
+            vec![
+                (
+                    "expected",
+                    crate::traps::Fact::Text(bn_catalog::text("modules", "type.handle").to_owned()),
+                ),
+                (
+                    "actual",
+                    crate::traps::Fact::Text(
+                        bn_catalog::text("modules", "type.non_handle").to_owned(),
+                    ),
+                ),
+                (
+                    "context",
+                    crate::traps::Fact::Text(
+                        bn_catalog::text("modules", "op.library_call").to_owned(),
+                    ),
+                ),
+            ],
+        );
         return O::reg(reg_name);
     }
     text.assign(&reg_name, I::cast(CastOp::PtrToInt, T::Ptr, own, T::I64));

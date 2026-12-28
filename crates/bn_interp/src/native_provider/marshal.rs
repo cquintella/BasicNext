@@ -433,8 +433,8 @@ pub(super) fn handle_argument(value: &Value, span: Span) -> Result<Argument, Dia
     }
     let Value::LibraryHandle { id, .. } = value else {
         return Err(crate::type_mismatch(
-            "handle",
-            "non-handle",
+            bn_catalog::text("modules", "type.handle"),
+            bn_catalog::text("modules", "type.non_handle"),
             library_call(),
             span,
         ));
