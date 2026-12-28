@@ -385,6 +385,9 @@ pub type BnSocketReserve = extern "C" fn(*mut c_void) -> i32;
 /// Gives back one place [`BnSocketReserve`] took, once its socket is closed.
 pub type BnSocketRelease = extern "C" fn(*mut c_void) -> i32;
 
+/// ARC identity of the borrowed region at a binding parameter index, or zero.
+pub type BnBorrowedRegionId = extern "C" fn(*mut c_void, u32) -> u64;
+
 /// Host services for one ABI version. Later versions only append fields.
 #[allow(non_camel_case_types, reason = "the C ABI spells this bn_host_v1")]
 #[repr(C)]
@@ -420,6 +423,7 @@ pub struct bn_host_v1 {
     pub program_directory: BnProgramDirectory,
     pub socket_reserve: BnSocketReserve,
     pub socket_release: BnSocketRelease,
+    pub borrowed_region_id: BnBorrowedRegionId,
 }
 
 /// Validates that a host table at `host_abi_version` with readable byte size
@@ -495,6 +499,7 @@ impl bn_host_v1 {
         program_directory: BnProgramDirectory,
         socket_reserve: BnSocketReserve,
         socket_release: BnSocketRelease,
+        borrowed_region_id: BnBorrowedRegionId,
     ) -> Self {
         Self {
             abi_version: ABI_VERSION,
@@ -527,6 +532,7 @@ impl bn_host_v1 {
             program_directory,
             socket_reserve,
             socket_release,
+            borrowed_region_id,
         }
     }
 }

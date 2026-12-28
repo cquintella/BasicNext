@@ -228,6 +228,8 @@ Interpret and compile must agree on these observables for the support subset.
   - A library may keep `socket_reserve` and `socket_release` and call them with a null `host`, on any thread and outside a library call: they are valid for the life of the process.
   - A library checks the table's `abi_version` and readable `size` before calling a slot.
 
+- **Borrowed region identity** (BDFL decision, 2026-12-28). The optional `borrowed_region_id(host, parameter) -> u64` slot follows `socket_release` in `bn_host_v1`. In an interpreter library call, the zero-based binding parameter index identifies a region only when a constructor is receiving a pinned buffer for that region. The slot returns the region's ARC identity, or `0` if there is none. It neither retains the region nor exposes its address. The library checks the table's version and size before calling the slot. A library that needs a borrow to outlive the call refuses it if the host cannot supply its identity. Compiled regions already carry their ARC identity in their allocation header.
+
 ### 3. Method dispatch, interfaces, and static initialization
 
 - How method / interface dispatch selects the implementation (vtable, dictionary, IR-level call targets).

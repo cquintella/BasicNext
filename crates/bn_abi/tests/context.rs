@@ -191,6 +191,9 @@ extern "C" fn socket_place(_host: *mut c_void) -> i32 {
 }
 
 fn host_table() -> bn_host_v1 {
+    extern "C" fn no_region(_host: *mut c_void, _parameter: u32) -> u64 {
+        0
+    }
     bn_host_v1::new(
         allows,
         console_write,
@@ -220,6 +223,7 @@ fn host_table() -> bn_host_v1 {
         program_directory,
         socket_place,
         socket_place,
+        no_region,
     )
 }
 

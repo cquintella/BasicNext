@@ -80,6 +80,7 @@ struct Frame<'a> {
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
+    borrowed_regions: Vec<(usize, ObjectId)>,
 }
 
 /// The context of one interpreter library call. Pointers into it are refreshed
@@ -149,6 +150,7 @@ impl<'a> LibraryCall<'a> {
                 last_error: None,
                 invoker: None,
                 arc: None,
+                borrowed_regions: Vec::new(),
             })),
             host: bn_rt::host_table_abi::table::<Frame<'a>>(),
             report: bn_report::empty(),
@@ -164,6 +166,11 @@ impl<'a> LibraryCall<'a> {
     /// Attaches the executor's ARC core for library object registration and lookup.
     pub fn set_arc(&mut self, arc: &'a mut ArcCore) {
         self.frame.get_mut().arc = Some(arc);
+    }
+
+    /// Records which binding parameters received a pinned buffer.
+    pub(crate) fn set_borrowed_regions(&mut self, regions: Vec<(usize, ObjectId)>) {
+        self.frame.get_mut().borrowed_regions = regions;
     }
 
     /// Writes exactly `bytes`. The caller adds a newline when it wants one.
@@ -468,6 +475,13 @@ impl<'a> HostServices for Frame<'a> {
             Ok(_) => ARC_OK,
             Err(_) => ARC_FAILED,
         }
+    }
+
+    fn borrowed_region_id(&self, parameter: u32) -> u64 {
+        self.borrowed_regions
+            .iter()
+            .find(|(index, _)| *index == parameter as usize)
+            .map_or(NO_OBJECT, |(_, id)| id.bits())
     }
 
     fn arc_release(&mut self, handle: u64) -> ArcRelease {
