@@ -708,6 +708,8 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
 
 #[path = "semantic/module_analysis.rs"]
 mod module_analysis;
+#[path = "semantic/unused_warnings.rs"]
+mod unused_warnings;
 pub(crate) use module_analysis::*;
 #[path = "semantic/assignment_targets.rs"]
 mod assignment_targets;

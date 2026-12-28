@@ -29,6 +29,8 @@ mod compound_assignment;
 mod diagnostic_codes;
 #[path = "frontend/host_fs_directories.rs"]
 mod host_fs_directories;
+#[path = "frontend/imported_interface_signature.rs"]
+mod imported_interface_signature;
 #[path = "frontend/inexact_integer_literal.rs"]
 mod inexact_integer_literal;
 #[path = "frontend/ir.rs"]

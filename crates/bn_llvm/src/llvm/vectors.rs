@@ -540,12 +540,10 @@ pub(crate) fn emit_set_member(
 ) {
     let llvm_ty = llvm_type(field_ty).expect("validated member type");
     let mut value_op = coerce_to_type(text, module, value, value_ty, field_ty);
-    let member = O::reg(format!("mbrptr{}", value.0));
+    let member_name = crate::fresh(state, "setmbrptr");
+    let member = O::reg(&member_name);
     let offset = vec![(T::I32, O::uint(u64::from(field_offset)))];
-    text.assign(
-        format!("mbrptr{}", value.0),
-        I::gep(T::I8, v(object), offset),
-    );
+    text.assign(member_name, I::gep(T::I8, v(object), offset));
     if let Some(owner) = struct_owner(module, field_ty) {
         emit_struct_replacement(text, module, &owner, member, value_op, previous, state);
         return;
