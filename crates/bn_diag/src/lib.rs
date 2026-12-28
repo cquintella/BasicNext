@@ -28,6 +28,7 @@ mod vector_length;
 
 pub use catalog::{Catalog, RenderedDiagnostic, diagnostic_directory_from_config};
 use catalog::{render_structured_message, validate_arguments};
+pub use library_stop::{index_bounds_cause, index_bounds_help};
 
 /// Stable diagnostic identity: a validated handle into the single
 /// [`REGISTRY`] table. Every identity is a `const` on this type
@@ -68,8 +69,13 @@ mod schema {
     pub(super) const NAME_CONTEXT_RELEASE: &[ArgumentSpec] =
         &[text("name"), text("context"), text("release")];
     pub(super) const OPERATION: &[ArgumentSpec] = &[text("operation")];
-    pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] =
-        &[text("index"), text("bound"), text("context")];
+    pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] = &[
+        text("index"),
+        text("bound"),
+        text("context"),
+        text("cause"),
+        text("help"),
+    ];
     pub(super) const TYPE_MISMATCH: &[ArgumentSpec] =
         &[text("expected"), text("actual"), text("context")];
     pub(super) const MODULE: &[ArgumentSpec] = &[text("module")];
@@ -729,6 +735,8 @@ impl Diagnostic {
                 ("index".into(), DiagnosticValue::Text(index.to_string())),
                 ("bound".into(), DiagnosticValue::Text(bound.to_string())),
                 ("context".into(), DiagnosticValue::Text(context.to_string())),
+                ("cause".into(), index_bounds_cause().into()),
+                ("help".into(), index_bounds_help().into()),
             ],
             vec![Label {
                 span,
@@ -829,6 +837,8 @@ impl Diagnostic {
                     ("index".into(), "unknown".into()),
                     ("bound".into(), "unknown".into()),
                     ("context".into(), self.message.to_string().into()),
+                    ("cause".into(), index_bounds_cause().into()),
+                    ("help".into(), index_bounds_help().into()),
                 ],
                 labels: vec![Label {
                     span: self.span,

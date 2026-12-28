@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_diag::lib/bn_diag::library_stop::tests::empty_input_index_stop_explains_the_empty_input_and_not_an_index",
     "bn_rt::lib/bn_rt::arc_abi::tests::bn_rt_arc_is_library_handle_distinguishes_library_handles_from_objects",
     "bn::test/programs::abi_c_library::a_broken_contract_names_the_member_called_and_the_native_one",
     "bn::test/programs::abi_c_library::a_stop_in_a_callback_names_the_member_the_callback_called",

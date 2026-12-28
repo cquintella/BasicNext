@@ -59,18 +59,12 @@ impl ConsoleError {
             Self::Overflow => bn_catalog::text("frontend", "msg.result_overflows_integer").into(),
         }
     }
-}
 
-fn format_color_out_of_range(value: u32) -> String {
-    let hex = format!("0x{value:08X}");
-    bn_catalog::fill("console", "err.color_out_of_range", &[("value", &hex)])
-}
-
-impl ConsoleError {
     /// The failure with its identity's facts, for both backends (`bni`
     /// builds its diagnostic from it; natively the call site prints it).
     #[must_use]
     pub fn failure(&self) -> crate::RuntimeFailure {
+        let mod_text = |key| bn_catalog::text("modules", key).to_owned();
         let facts = match self {
             Self::Unavailable(detail) => vec![("detail", (*detail).to_owned())],
             Self::OutOfBounds {
@@ -82,19 +76,26 @@ impl ConsoleError {
                 ("index", format!("({column}, {row})")),
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
+                ("cause", mod_text("index_bounds.cause")),
+                ("help", mod_text("index_bounds.help")),
             ],
             Self::OutOfRange(value) => vec![("detail", format_color_out_of_range(*value))],
             Self::Output(error) => vec![("message", cannot_write_output(error))],
-            Self::Overflow => vec![(
-                "operation",
-                "converting the window size to INTEGER".to_owned(),
-            )],
+            Self::Overflow => vec![("operation", "converting the window size to INTEGER".into())],
         };
         crate::RuntimeFailure {
             code: self.code(),
             facts,
         }
     }
+}
+
+fn format_color_out_of_range(value: u32) -> String {
+    bn_catalog::fill(
+        "console",
+        "err.color_out_of_range",
+        &[("value", &format!("0x{value:08X}"))],
+    )
 }
 
 /// Format an input read error consistently across backends (`INPUT_ERROR`).
@@ -110,11 +111,9 @@ pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
 }
 
 fn validate_color(color: u32) -> Result<(), ConsoleError> {
-    if color > MAX_RGB_COLOR {
-        Err(ConsoleError::OutOfRange(color))
-    } else {
-        Ok(())
-    }
+    (color <= MAX_RGB_COLOR)
+        .then_some(())
+        .ok_or(ConsoleError::OutOfRange(color))
 }
 
 /// Session state shared by `bni` (`ConsoleProvider`) and `bnc` (`PROCESS_CONSOLE`).

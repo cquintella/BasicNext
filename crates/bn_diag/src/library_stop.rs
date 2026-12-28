@@ -14,6 +14,18 @@ use crate::DiagId;
 /// `INDEX_OUT_OF_BOUNDS` are both zero.
 const EMPTY_INPUT_POSITION: &str = "0";
 
+/// Default cause text for an ordinary out-of-bounds index access.
+#[must_use]
+pub fn index_bounds_cause() -> &'static str {
+    bn_catalog::text("modules", "index_bounds.cause")
+}
+
+/// Default help text for an ordinary out-of-bounds index access.
+#[must_use]
+pub fn index_bounds_help() -> &'static str {
+    bn_catalog::text("modules", "index_bounds.help")
+}
+
 /// The facts of `id` named by `member` (`BNAbiShapes.Scale`), in the order of the
 /// id's schema; `None` for an id no host can fill, which a descriptor may not
 /// declare.
@@ -34,6 +46,18 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
                     "library_stop.empty_input",
                     &[("member", &member)],
                 ),
+            ),
+            (
+                "cause",
+                bn_catalog::fill(
+                    "modules",
+                    "library_stop.empty_input.cause",
+                    &[("member", &member)],
+                ),
+            ),
+            (
+                "help",
+                bn_catalog::text("modules", "library_stop.empty_input.help").to_owned(),
             ),
         ],
         DiagId::VECTOR_LENGTH_MISMATCH => vec![
