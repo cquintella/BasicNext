@@ -14,17 +14,19 @@ use std::{
 
 use bn_cli::{diagnostics::present_diagnostic, options::Options};
 use bn_frontend::{
-    SessionAccumulator, SubmissionCompleteness, SubmissionKind, classify_submission,
-    token::reserved_words,
+    SessionAccumulator, SubmissionCompleteness, SubmissionKind, ast::Item, classify_submission,
+    lexer::lex, parser::parse, token::reserved_words,
 };
 use bn_interp::{ArcInspection, InteractiveSession};
 use bn_interpret_driver::{
     environment::host_env,
-    interactive::{InteractiveCoordinator, TurnOutcome},
+    interactive::{InteractiveCoordinator, OUTPUT_TAIL_BYTES, TurnOutcome},
     options::InterpreterOptions,
 };
 use bn_ir::SymbolId;
 use bn_source::SourceFile;
+
+const PREVIEW_ROWS: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct BenchStats {
@@ -200,17 +202,16 @@ impl ReplSession {
                 let mut structured_preview = None;
                 if res.submission_kind == SubmissionKind::Expression
                     && let Some(ty) = res.result_type.as_deref()
+                    && let Some(val) = res.updated_variables.get("_")
                 {
-                    if let Some(val) = res.updated_variables.get("_") {
+                    if matches!(
+                        val,
+                        bn_value::Value::Object { .. } | bn_value::Value::LibraryHandle { .. }
+                    ) {
+                        structured_preview = self.preview_library_value();
+                    }
+                    if structured_preview.is_none() {
                         structured_preview = crate::format::format_structured_value(val, ty);
-                    }
-                    // The type's own name (its last segment), not a substring of it.
-                    let type_name = ty.rsplit('.').next().unwrap_or(ty);
-                    if structured_preview.is_none() && type_name == "Json" {
-                        structured_preview = self.preview_json();
-                    }
-                    if structured_preview.is_none() && type_name == "DataFrame" {
-                        structured_preview = self.preview_dataframe();
                     }
                 }
 
@@ -232,21 +233,21 @@ impl ReplSession {
     /// Runs a catalog preview query as a block of the session (it reads `_`)
     /// and returns what it printed. Its own bindings are block locals: they
     /// are forgotten, never carried.
-    fn run_preview(&mut self, key: &str) -> Option<String> {
-        let query_src = bn_catalog::text("cli", key);
-        let sub = self.accumulator.compile_submission(query_src).ok()?;
+    fn run_preview(&mut self, query: &str) -> Option<String> {
+        let sub = self.accumulator.compile_submission(query).ok()?;
         let mut var_symbol_map = HashMap::new();
         if let Some(model) = sub.prepared.root_model() {
             for sym in &model.symbols {
                 var_symbol_map.insert(sym.name.clone(), SymbolId::from_raw(sym.id.value()));
             }
         }
-        let mut stdout_buf = Vec::new();
-        let _ = self.session.execute_submission(
+        let mut bytes = vec![0; OUTPUT_TAIL_BYTES];
+        let mut stdout = io::Cursor::new(bytes.as_mut_slice());
+        let execution = self.session.execute_submission(
             &sub.prepared.validated,
             &var_symbol_map,
             &mut io::BufReader::new(io::empty()),
-            &mut stdout_buf,
+            &mut stdout,
         );
         #[expect(
             clippy::iter_over_hash_type,
@@ -257,37 +258,82 @@ impl ReplSession {
                 self.session.forget_variable(name);
             }
         }
-        Some(String::from_utf8_lossy(&stdout_buf).into_owned())
+        execution.ok()?;
+        let written = usize::try_from(stdout.position()).ok()?;
+        bytes.truncate(written);
+        String::from_utf8(bytes).ok()
     }
 
-    fn preview_json(&mut self) -> Option<String> {
-        let raw = self.run_preview("bnr.query.json_stringify")?;
-        crate::format::format_pretty_json(raw.trim())
-    }
-
-    fn preview_dataframe(&mut self) -> Option<String> {
-        let output = self.run_preview("bnr.query.dataframe_preview")?;
-        let mut lines = output.lines();
-        let row_count: usize = lines.next()?.parse().ok()?;
-        let col_count: usize = lines.next()?.parse().ok()?;
-        let mut col_names = Vec::with_capacity(col_count);
-        let mut col_types = Vec::with_capacity(col_count);
-        for _ in 0..col_count {
-            col_names.push(lines.next()?.to_string());
-            col_types.push(lines.next()?.to_string());
-        }
-        let preview_row_count = row_count.min(5);
-        let mut rows = Vec::with_capacity(preview_row_count);
-        for _ in 0..preview_row_count {
-            let mut row = Vec::with_capacity(col_count);
-            for _ in 0..col_count {
-                row.push(lines.next().unwrap_or("").to_string());
+    fn preview_library_value(&mut self) -> Option<String> {
+        let ty = self.accumulator.variables().get("_")?;
+        let source_type = ty
+            .split(" OR ")
+            .find(|part| part.ends_with(".Json") || part.ends_with(".DataFrame"))?;
+        let (wanted_alias, class) = source_type.rsplit_once('.')?;
+        let module = self.accumulator.imports().iter().find_map(|source| {
+            let tokens = lex(&SourceFile::new("<session-preview-import>", source)).ok()?;
+            let program = parse(&tokens).ok()?;
+            match program.items.as_slice() {
+                [Item::Import { path, alias, .. }] if alias == wanted_alias => {
+                    let [module] = path.as_slice() else {
+                        return None;
+                    };
+                    Some(module.clone())
+                }
+                _ => None,
             }
-            rows.push(row);
+        })?;
+        let bindings = self.accumulator.variables();
+        let local = (0..=bindings.len())
+            .map(|index| format!("bnrPreview{index}_"))
+            .find(|prefix| {
+                !bindings
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|(name, _)| name.starts_with(prefix))
+            })?;
+        match (module.as_str(), class) {
+            ("BNJson", "Json") => {
+                let query = bn_catalog::fill(
+                    "cli",
+                    "bnr.query.json_stringify",
+                    &[("alias", &wanted_alias), ("local", &local)],
+                );
+                let raw = self.run_preview(&query)?;
+                crate::format::format_pretty_json(raw.trim())
+            }
+            ("BNData", "DataFrame") => {
+                let rows = PREVIEW_ROWS.to_string();
+                let query = bn_catalog::fill(
+                    "cli",
+                    "bnr.query.dataframe_preview",
+                    &[("alias", &wanted_alias), ("rows", &rows), ("local", &local)],
+                );
+                let output = self.run_preview(&query)?;
+                Self::preview_dataframe(&output)
+            }
+            _ => None,
         }
-        Some(crate::format::format_dataframe_table(
-            &col_names, &col_types, &rows, row_count, col_count,
-        ))
+    }
+
+    fn preview_dataframe(mut output: &str) -> Option<String> {
+        let row_count: usize = preview_line(&mut output)?.parse().ok()?;
+        let col_count: usize = preview_line(&mut output)?.parse().ok()?;
+        let mut col_names = Vec::new();
+        let mut col_types = Vec::new();
+        let mut rows = vec![Vec::new(); row_count.min(PREVIEW_ROWS)];
+        for _ in 0..col_count {
+            col_names.push(preview_field(&mut output)?);
+            col_types.push(preview_line(&mut output)?.to_owned());
+            for row in &mut rows {
+                row.push(preview_field(&mut output)?);
+            }
+        }
+        output.is_empty().then(|| {
+            crate::format::format_dataframe_table(
+                &col_names, &col_types, &rows, row_count, col_count,
+            )
+        })
     }
 
     /// Resolves static type of an expression in the current session context.
@@ -508,6 +554,34 @@ impl ReplSession {
         }
         methods
     }
+}
+
+fn preview_line<'a>(output: &mut &'a str) -> Option<&'a str> {
+    let (line, rest) = output.split_once('\n')?;
+    *output = rest;
+    Some(line)
+}
+
+/// Text is byte-framed because a name or cell can contain a newline. The
+/// negative length marks a scalar already rendered on one line by `PRINT`.
+fn preview_field(output: &mut &str) -> Option<String> {
+    let length = preview_line(output)?;
+    let text = if length == "-1" {
+        preview_line(output)?
+    } else {
+        let (text, rest) = output.split_at_checked(length.parse().ok()?)?;
+        *output = rest.strip_prefix('\n')?;
+        text
+    };
+    let mut cell = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() {
+            cell.extend(ch.escape_debug());
+        } else {
+            cell.push(ch);
+        }
+    }
+    Some(cell)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@
 //! for multi-turn interactive environments (such as the Jupyter session server
 //! in `bni` and the interactive terminal REPL in `bnr`).
 
+pub use bn_core_text::output_tail::OUTPUT_TAIL_BYTES;
 use bn_core_text::output_tail::{OutputTail, TakenOutput};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Read, Write};

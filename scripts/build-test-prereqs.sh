@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Test prerequisites: the one place that builds what tests run or link but
-# `cargo test` does not rebuild — the `bni` and `bnc` executables and the
+# `cargo test` does not rebuild — the `bni`, `bnc` and `bnr` executables and the
 # static runtime archive native builds link (`bn_rt`).
 # Every other build instruction (CI, the agent brief, `test.sh`,
 # `test-battery.sh`) calls this file instead of repeating the package list.
@@ -114,7 +114,7 @@ prepare_test_artifacts() {
     cargo fetch --locked --quiet \
         --manifest-path "$TEST_PREREQS_ROOT/tests/fixtures/advisory_probe/Cargo.toml" \
         || return "$?"
-    artifacts=$(cargo build --locked -p bni -p bnc -p bn_rt \
+    artifacts=$(cargo build --locked -p bni -p bnc -p bnr -p bn_rt \
         --message-format=json-render-diagnostics "$@") || return "$?"
     interpreter=$(printf '%s\n' "$artifacts" | jq -bser '
         [.[] | select(.reason == "compiler-artifact" and .target.name == "bni"
