@@ -325,18 +325,7 @@ impl NativeProvider {
         if let Some(arc) = host.arc {
             frame.set_arc(arc);
         }
-        frame.set_borrowed_regions(
-            pinned_args
-                .iter()
-                .filter_map(|(index, _)| match arguments.get(*index) {
-                    Some(Value::Pointer { handle, .. }) => Some((
-                        *index,
-                        bn_rt::arc::ObjectId::from_parts(handle.slot, handle.generation),
-                    )),
-                    _ => None,
-                })
-                .collect(),
-        );
+        frame.record_borrowed_regions(pinned_args.iter().map(|(index, _)| *index), arguments);
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report_texts();
         let written = marshalled.written_regions();

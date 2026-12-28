@@ -292,8 +292,9 @@ impl ReplSession {
                     .next()
                     .is_some_and(|(name, _)| name.starts_with(prefix))
             })?;
-        match (module.as_str(), class) {
-            ("BNJson", "Json") => {
+        let qualified = format!("{module}.{class}");
+        match qualified.as_str() {
+            kind if kind == bn_catalog::text("cli", "bnr.preview.json_type") => {
                 let query = bn_catalog::fill(
                     "cli",
                     "bnr.query.json_stringify",
@@ -302,7 +303,7 @@ impl ReplSession {
                 let raw = self.run_preview(&query)?;
                 crate::format::format_pretty_json(raw.trim())
             }
-            ("BNData", "DataFrame") => {
+            kind if kind == bn_catalog::text("cli", "bnr.preview.frame_type") => {
                 let rows = PREVIEW_ROWS.to_string();
                 let query = bn_catalog::fill(
                     "cli",

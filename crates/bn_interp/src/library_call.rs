@@ -169,8 +169,20 @@ impl<'a> LibraryCall<'a> {
     }
 
     /// Records which binding parameters received a pinned buffer.
-    pub(crate) fn set_borrowed_regions(&mut self, regions: Vec<(usize, ObjectId)>) {
-        self.frame.get_mut().borrowed_regions = regions;
+    pub(crate) fn record_borrowed_regions(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+        arguments: &[bn_value::Value],
+    ) {
+        self.frame.get_mut().borrowed_regions = indices
+            .into_iter()
+            .filter_map(|index| match arguments.get(index) {
+                Some(bn_value::Value::Pointer { handle, .. }) => {
+                    Some((index, ObjectId::from_parts(handle.slot, handle.generation)))
+                }
+                _ => None,
+            })
+            .collect();
     }
 
     /// Writes exactly `bytes`. The caller adds a newline when it wants one.
