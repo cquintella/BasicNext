@@ -36,6 +36,10 @@ fn typed_member_word(ty: &Type) -> Option<&'static str> {
     }
 }
 
+fn parameter_mismatch(expected: &Type, actual: &Type, span: Span) -> Diagnostic {
+    value_mismatch(expected, actual, "function parameter", span)
+}
+
 impl Analyzer {
     pub(crate) fn validate_is_test(
         &mut self,
@@ -413,12 +417,7 @@ impl Analyzer {
             if !(self.compatible(&parameter, &actual)
                 || native && read_as_float(&parameter, &actual))
             {
-                return Err(value_mismatch(
-                    &parameter,
-                    &actual,
-                    "function parameter",
-                    argument.span,
-                ));
+                return Err(parameter_mismatch(&parameter, &actual, argument.span));
             }
         }
         if let ExpressionKind::Member { name, .. } = &callee.kind
@@ -569,8 +568,9 @@ impl Analyzer {
 
     /// Floating-only polymorphic library calls (`FLOOR`, `ROUND`, `POW`, `FMA`,
     /// `StudentT`, ...): all-`FLOAT32` calls dispatch to `<Name>_FLOAT32`, mixed
-    /// `FLOAT32`/`FLOAT` calls widen to `<Name>`, and non-floating arguments in
-    /// floating positions fall through to report `TYPE_MISMATCH`.
+    /// `FLOAT32`/`FLOAT` calls widen to `<Name>`, all-`FLOAT` calls stay on the
+    /// public `<Name>` without re-evaluating arguments, and invalid arguments
+    /// report `TYPE_MISMATCH` on the offending argument directly.
     fn float_typed_call(
         &mut self,
         module: ModuleId,
@@ -580,10 +580,14 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
         span: Span,
     ) -> Result<Option<Type>, Diagnostic> {
-        let Type::Function { parameters, .. } = callee_type else {
+        let Type::Function {
+            parameters,
+            return_type,
+        } = callee_type
+        else {
             return Ok(None);
         };
-        if parameters.len() != arguments.len() {
+        if parameters.len() != arguments.len() || **return_type != Type::Float(FloatType::Float64) {
             return Ok(None);
         }
         let f32_member = format!("{name}_FLOAT32");
@@ -599,27 +603,25 @@ impl Analyzer {
         let mut saw_f64 = false;
         let mut float_args: Vec<(usize, Type)> = Vec::new();
         for (index, (argument, expected)) in arguments.iter().zip(parameters).enumerate() {
+            let actual = self.expression_as(argument, expected, locals)?;
             if *expected == Type::Float(FloatType::Float64) {
-                let actual = self.expression(argument, locals)?;
                 match actual {
                     Type::Float(FloatType::Float32) => saw_f32 = true,
                     Type::Float(FloatType::Float64) => saw_f64 = true,
                     Type::FloatLiteral => {}
-                    _ => return Ok(None),
+                    _ => {
+                        return Err(parameter_mismatch(expected, &actual, argument.span));
+                    }
                 }
                 float_args.push((index, actual));
+            } else if !self.compatible(expected, &actual) {
+                return Err(parameter_mismatch(expected, &actual, argument.span));
             }
         }
         if !saw_f32 {
-            return Ok(None);
-        }
-        for (argument, expected) in arguments.iter().zip(parameters) {
-            if *expected != Type::Float(FloatType::Float64) {
-                let actual = self.expression_as(argument, expected, locals)?;
-                if !self.compatible(expected, &actual) {
-                    return Ok(None);
-                }
-            }
+            // Arguments were already type-checked once against the FLOAT64
+            // signature; returning here avoids re-walking nested calls in `call`.
+            return Ok(Some(Type::Float(FloatType::Float64)));
         }
         let (target, member) = if saw_f64 {
             (Type::Float(FloatType::Float64), name.to_owned())

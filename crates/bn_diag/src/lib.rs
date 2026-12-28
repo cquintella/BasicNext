@@ -23,12 +23,15 @@ use bn_source::{Position, Revision, SourceFile, SourceId, Span};
 mod catalog;
 mod fixed_facts;
 pub mod library_stop;
+mod render;
+mod schema;
 pub mod trap_texts;
 mod vector_length;
 
 pub use catalog::{Catalog, RenderedDiagnostic, diagnostic_directory_from_config};
 use catalog::{render_structured_message, validate_arguments};
 pub use library_stop::{index_bounds_cause, index_bounds_help};
+use render::{excerpt, headline, render_catalog_diagnostic};
 
 /// Stable diagnostic identity: a validated handle into the single
 /// [`REGISTRY`] table. Every identity is a `const` on this type
@@ -45,45 +48,6 @@ pub(crate) struct DiagDesc {
     pub fluent_id: &'static str,
     pub severity: Severity,
     pub schema: &'static [ArgumentSpec],
-}
-
-mod schema {
-    use super::{ArgumentKind, ArgumentSpec};
-
-    const fn text(name: &'static str) -> ArgumentSpec {
-        ArgumentSpec {
-            name,
-            kind: ArgumentKind::Text,
-        }
-    }
-
-    pub(super) const LEGACY_MESSAGE: &[ArgumentSpec] = &[text("message")];
-    pub(super) const EXPLAINED: &[ArgumentSpec] = &[text("message"), text("cause"), text("help")];
-    pub(super) const NAME: &[ArgumentSpec] = &[text("name")];
-    pub(super) const LEXICAL: &[ArgumentSpec] = &[text("found"), text("expected")];
-    pub(super) const PARSE: &[ArgumentSpec] = &[text("expected"), text("context")];
-    pub(super) const PARSE_RULE: &[ArgumentSpec] = &[text("rule")];
-    pub(super) const LIMIT: &[ArgumentSpec] = &[text("limit")];
-    pub(super) const PATH_LIMIT: &[ArgumentSpec] = &[text("path"), text("limit")];
-    pub(super) const NAME_CONTEXT: &[ArgumentSpec] = &[text("name"), text("context")];
-    pub(super) const NAME_CONTEXT_RELEASE: &[ArgumentSpec] =
-        &[text("name"), text("context"), text("release")];
-    pub(super) const OPERATION: &[ArgumentSpec] = &[text("operation")];
-    pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] = &[
-        text("index"),
-        text("bound"),
-        text("context"),
-        text("cause"),
-        text("help"),
-    ];
-    pub(super) const TYPE_MISMATCH: &[ArgumentSpec] =
-        &[text("expected"), text("actual"), text("context")];
-    pub(super) const MODULE: &[ArgumentSpec] = &[text("module")];
-    pub(super) const CONTEXT: &[ArgumentSpec] = &[text("context")];
-    pub(super) const TARGET_SUPPORT: &[ArgumentSpec] = &[text("target"), text("detail")];
-    pub(super) const DETAIL: &[ArgumentSpec] = &[text("detail")];
-    pub(super) const PATH: &[ArgumentSpec] = &[text("path")];
-    pub(super) const PATH_DETAIL: &[ArgumentSpec] = &[text("path"), text("detail")];
 }
 
 /// Declares the registry once: the `const DiagId::NAME` handles and the
@@ -929,69 +893,6 @@ impl Diagnostic {
     }
 }
 
-fn headline(rendered: &RenderedDiagnostic) -> String {
-    let severity = match rendered.severity {
-        Severity::Error => "error",
-        Severity::Warning => "warning",
-    };
-    let (code, title) = (&rendered.code, &rendered.title);
-    format!("{severity}[{code}]: {title}: {}", rendered.message)
-}
-
-fn render_catalog_diagnostic(source: &SourceFile, rendered: &RenderedDiagnostic) -> String {
-    if rendered.labels.is_empty() {
-        // A tool diagnostic (no source position): no excerpt.
-        return headline(rendered) + &explanation(rendered, 1);
-    }
-    let position = rendered.labels.first().map_or(
-        Position {
-            source_id: source.source_id,
-            revision: source.revision,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        |label| label.span.start(),
-    );
-    let label = rendered
-        .labels
-        .first()
-        .and_then(|label| label.text.as_deref())
-        .unwrap_or("");
-    let (excerpt, width) = excerpt(source, position, label);
-    headline(rendered) + &excerpt + &explanation(rendered, width)
-}
-
-/// The source excerpt under a diagnostic's first line, and its gutter width: as
-/// wide as the line number, so every `|` lines up and `^` is under the column.
-fn excerpt(source: &SourceFile, position: Position, label: &str) -> (String, usize) {
-    let width = position.line.to_string().len();
-    let gutter = " ".repeat(width);
-    let label = format!("{}{label}", if label.is_empty() { "" } else { " " });
-    let text = format!(
-        "\n{gutter}--> {name}:{line}:{column}\n{gutter} |\n{line:>width$} | {text}\n{gutter} | {padding}^{label}",
-        name = source.name,
-        line = position.line,
-        column = position.column,
-        text = source.line(position.line),
-        padding = " ".repeat(position.column.saturating_sub(1)),
-    );
-    (text, width)
-}
-
-/// The catalog's causes and help, one line each, indented to the gutter `width`
-/// (every diagnostic explains itself: what happened and what to do).
-fn explanation(rendered: &RenderedDiagnostic, width: usize) -> String {
-    use std::fmt::Write as _;
-    let mut text = String::new();
-    for cause in &rendered.causes {
-        let _ = write!(text, "\n{:width$} = cause: {cause}", "");
-    }
-    if let Some(help) = &rendered.help {
-        let _ = write!(text, "\n{:width$} = help: {help}", "");
-    }
-    text
-}
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
