@@ -18,7 +18,7 @@ use bn_ir::binding::{
 use bn_ir::callee::{Callee, CalleeTable};
 use bn_ir::{Constant, Instruction};
 use bn_native_loader::object_file::{normalize_macho_symbol, read_u32_le, relocatable_symbol};
-use bn_source::{Position, Revision, SourceId, Span};
+use bn_source::Span;
 
 use crate::frontend::Frontend;
 use crate::options::Options;
@@ -273,14 +273,7 @@ pub fn check_used_native_archives(
 /// Builds a structured `BINDING_INVALID` diagnostic for `binding_path` and `detail`.
 #[must_use]
 pub fn binding_invalid_diagnostic(binding_path: &Path, detail: String) -> Diagnostic {
-    let position = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    let span = Span::new(position, position);
+    let span = Span::unknown();
     let path_text = binding_path.display().to_string();
     Diagnostic::structured(
         DiagId::BINDING_INVALID,

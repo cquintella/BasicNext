@@ -155,12 +155,97 @@ Type: integration, Unix only. When: bucket close and CI. Status: wired. Eight
 threads open 1600 terminals and run 200 children: each test keeps its own
 terminal. `support/pty.rs` is the only place that opens one.
 
+### `library_call_targets` — library function values and direct call targets
+
+Type: conformance and native IR. When: bucket close and CI. Status: wired.
+Direct calls add no comparison to an indirect call's diagnostic lookup.
+A library function returned as a value still reports the program's call site.
+
+### `library_stop_place` — origins of diagnostics in library destructors and tasks
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+Library destructors report the release site, and tasks retain the program call
+that launched them.
+
+### `library_stop_control` — library stop reports with control characters
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A control character in a source comment preserves the stop report and its caret.
+
 ### `library_callbacks` — the place of a stop between a program and a library
 
 Type: parity, in the three modes. When: bucket close and CI. Status: wired. A
 library written in BN only calls the program back: a stop in program code is
 reported in the callback, and one in a library body at the innermost call of the
 program, by name or through a FUNCTION value.
+
+### `alternative_equality` — `=` of alternative types
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+Two values are equal when they hold the same member with equal values: every
+kind of member, a value of a member, a narrower alternative, `Error`, the
+fields of a `STRUCT`, and a numeric literal, which is the member it takes.
+
+This target also checks alternative function results, optional function
+bindings, and equality of function values held in an alternative.
+
+### `alternative_vector_storage` — copies of fixed vectors in alternative types
+
+Type: conformance, in the three modes, and native leak detection on Unix.
+When: bucket close and CI. Status: wired. Assignments and returns keep a
+separate vector in each binding, instance field, and STATIC field.
+
+### `alternative_struct_storage` — copies of STRUCTs in alternative types
+
+Type: conformance, in the three modes, and native leak detection on Unix.
+When: bucket close and CI. Status: wired. Assignments, fields, parameters,
+and function results copy the STRUCT and keep its references alive.
+
+### `embedded_descriptor`
+ — a linked provider and its descriptor
+
+Type: conformance, `bni`. When: bucket close and CI. Status: wired.
+A provider linked into `bni` is refused before `Start` when the module the
+program imports has another interface; comments do not change the interface.
+
+### `function_type_alternatives` — an alternative type inside a `FUNCTION` type
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A `FUNCTION` type whose parameter is an alternative type is the type of a local,
+of a parameter and of a result, also inside another `FUNCTION` type.
+
+### `literal_arguments` — a literal argument has the type of the parameter
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A numeric literal given to a function, a method, a `CONSTRUCTOR`, a `FUNCTION`
+value, an `INTERFACE` call or a task is the member it takes of an alternative
+type, and has the width and the precision of the parameter.
+
+### `method_function_parameter` — a method takes a `FUNCTION`
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A `STATIC` method, an instance method and a `CONSTRUCTOR` take a parameter of
+a `FUNCTION` type, as a function does; a comma without a parameter is refused.
+
+### `narrowed_parameters` — a parameter keeps its declared type
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+A parameter of an alternative type whose first use is a narrowed one, on the
+right of an `AND`, keeps its value in functions and methods; one a method does not
+read leaves the others in place when the call goes through an `INTERFACE` or a
+base class.
+
+### `parameter_parentheses` — the delimiters of a parameter list
+
+Type: conformance. When: bucket close and CI. Status: wired.
+A list opens with `(` and closes with `)`, in every place that declares
+parameters; a type with brackets or parentheses of its own is accepted.
+
+### `native_or_na` — the only `OR NA` result of a native member
+
+Type: conformance, in the three modes. When: bucket close and CI. Status: wired.
+`FLOAT OR NA` is accepted; any other `T OR NA`, in the module or in its
+descriptor, is `BINDING_INVALID` before the program runs.
 
 ### `large_vectors` — the length of a fixed vector and `bnc`
 

@@ -87,12 +87,18 @@ pub(crate) fn lower_callable(
     if !builder.terminated() {
         builder.terminate(Terminator::Return { value: None });
     }
-    let mut parameter_ids = Vec::new();
-    if let Some((receiver, _)) = &builder.receiver {
-        parameter_ids.push(*receiver);
+    let mut declared = Vec::new();
+    if let Some((receiver, ty)) = &builder.receiver {
+        declared.push(bn_ir::Parameter {
+            symbol: *receiver,
+            ty: ty.clone(),
+        });
     }
     for parameter in parameters {
-        parameter_ids.push(builder.symbol(parameter.span)?);
+        declared.push(bn_ir::Parameter {
+            symbol: builder.symbol(parameter.span)?,
+            ty: type_at(model, parameter.span)?,
+        });
     }
     let return_type = if let Some(signature) = signature {
         type_at(model, signature.return_type.span)
@@ -100,14 +106,14 @@ pub(crate) fn lower_callable(
     } else {
         Type::Named("VOID".into())
     };
-    let symbol_names = builder.take_symbol_names(&parameter_ids);
+    let symbol_names = builder.take_symbol_names(&declared);
     let jumps = std::mem::take(&mut builder.jumps);
     Ok(Function {
         name: name.into(),
         kind,
         owner,
         asynchronous,
-        parameters: parameter_ids,
+        parameters: declared,
         weak_symbols: collect_weak_symbols(model, statements),
         return_type,
         entry: BlockId(0),

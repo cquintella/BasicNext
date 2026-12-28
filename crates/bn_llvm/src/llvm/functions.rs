@@ -197,10 +197,13 @@ pub(crate) fn emit_function(
         md_temp: 0,
         needs_numeric_overflow_trap: false,
         needs_bn_rt_trap: false,
-        span: traps::unknown_span(),
+        span: Span::unknown(),
         is_start,
         synchronize_prints: true,
-        library_body: module.is_library_body(function),
+        library_body: module.library_body_name(function),
+        has_library_destructors: module.functions.iter().any(|function| {
+            function.kind == FunctionKind::Destructor && module.is_library_body(function)
+        }),
         return_llvm: if is_start {
             T::I32
         } else {
@@ -291,11 +294,15 @@ pub(crate) fn emit_function(
                 if let Instruction::Call {
                     destination, ty, ..
                 } = instruction
-                    && let Some(vector) = vectors::returned_vector(ty)
-                    && let Some((array, _)) = vectors::fixed_vector_array(vector)
                 {
                     let name = format!("vret{}", destination.0);
-                    if !struct_elements::reserve(text, module, &name, vector, &mut state) {
+                    if crate::alternative_vectors::has_member(ty)
+                        && crate::alternative_structs::member(module, ty).is_none()
+                    {
+                        crate::alternative_vectors::reserve(text, module, ty, &name, &mut state);
+                    } else if let Some((array, _)) = vectors::fixed_vector_array(ty)
+                        && !struct_elements::reserve(text, module, &name, ty, &mut state)
+                    {
                         text.assign(name, I::alloca(array));
                     }
                 }
@@ -337,7 +344,7 @@ pub(crate) fn emit_function(
                 if frame.is_some_and(|frame| frame.releases(*symbol)) {
                     text.emit(I::store(llvm_ty.clone(), arc_ops::zero(ty), slot.clone()));
                 }
-                if let Some(owner) = struct_owner(module, ty) {
+                if let Some(owner) = crate::alternative_structs::storage_owner(module, ty) {
                     // Fixed storage of a STRUCT binding: every Store copies into
                     // it (`emission1.rs`), so the value lives until the return.
                     let bytes = usize::try_from(class_instance_bytes(module, &owner))
@@ -363,13 +370,13 @@ pub(crate) fn emit_function(
                 }
                 if general_alternative(ty).is_some()
                     && arc_ops::holds_references(module, ty)
-                    && !function.parameters.contains(symbol)
+                    && !function.is_parameter(*symbol)
                 {
                     // Tag 0 holds no value, so the first Store releases nothing.
                     let layout = crate::general_alternative::layout();
                     text.emit(I::store(layout, O::zero_initializer(), slot.clone()));
                 }
-                if is_region_type(ty) && !function.parameters.contains(symbol) {
+                if is_region_type(ty) && !function.is_parameter(*symbol) {
                     // The first Store releases the "previous" region; a zeroed
                     // slot makes that a no-op instead of a garbage pointer.
                     text.emit(I::store(vector_ty(), O::zero_initializer(), slot.clone()));
@@ -380,16 +387,29 @@ pub(crate) fn emit_function(
             let mut released = analysis.released_symbols.iter().collect::<Vec<_>>();
             released.sort_by_key(|symbol| symbol.0);
             for symbol in released {
-                let initial = function.parameters.contains(symbol) && !is_start;
+                let initial = function.is_parameter(*symbol) && !is_start;
                 emit_flag_slot(text, &live_flag_name(*symbol), T::I1, O::bool(initial));
             }
             // Each call site receives a STRUCT result into storage of its own
             // (`return_storage`): zeroed, and owned only once a call wrote it.
-            for (value, owner) in super::return_storage::struct_result_destinations(analysis) {
-                let storage = super::return_storage::struct_storage_type(module, &owner);
+            for (value, owner, ty) in super::return_storage::struct_result_destinations(analysis) {
+                let layout = super::return_storage::struct_result_layout(module, ty, &owner);
                 let slot = super::return_storage::struct_result_slot(value);
-                text.assign(&slot, I::alloca(storage.clone()));
-                vectors::emit_zero(text, &storage, O::reg(slot));
+                text.assign(&slot, I::alloca(layout));
+                let storage = super::return_storage::struct_storage_type(module, &owner);
+                let slot = O::reg(slot);
+                vectors::emit_zero(text, &storage, slot.clone());
+                if crate::alternative_vectors::has_member(ty) {
+                    let buffer =
+                        super::return_storage::result_vector_buffer(text, module, ty, &owner, slot);
+                    crate::alternative_vectors::initialize(
+                        text,
+                        module,
+                        ty,
+                        &buffer,
+                        Some(&mut state),
+                    );
+                }
                 emit_flag_slot(
                     text,
                     &super::return_storage::struct_result_owned(value),
@@ -415,7 +435,7 @@ pub(crate) fn emit_function(
                 frame.emit_slots(text, analysis);
             }
             if !is_start {
-                store_parameters(text, module, function, analysis, &symbol_names);
+                store_parameters(text, module, function, &symbol_names);
             }
         }
         let mut block_state = BlockState {

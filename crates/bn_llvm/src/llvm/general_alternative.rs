@@ -16,7 +16,8 @@ use crate::ir::{
     CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, Double, Float, I1, I32, I64, Ptr},
 };
-pub(crate) use crate::layout::{general_layout as layout, pointer_member, vector_member};
+use crate::layout::pointer_payload_member;
+pub(crate) use crate::layout::{general_layout as layout, vector_member};
 use bn_types::alternatives::member_code;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
@@ -25,20 +26,6 @@ pub(crate) fn general_alternative(ty: &Type) -> Option<&[Type]> {
     match ty {
         Type::Alternative(members)
             if llvm_type(ty) == Some(crate::general_alternative::layout()) =>
-        {
-            Some(members)
-        }
-        _ => None,
-    }
-}
-
-/// The members of `ty` when it is an alternative that can be compared with
-/// a member value.
-pub(crate) fn comparable_alternative(ty: &Type) -> Option<&[Type]> {
-    match ty {
-        Type::Alternative(members)
-            if llvm_type(ty) == Some(crate::general_alternative::layout())
-                || llvm_type(ty) == Some(crate::layout::handle_result_ty()) =>
         {
             Some(members)
         }
@@ -82,7 +69,7 @@ pub(crate) fn wrap(
     let source = llvm_type(from);
     let (pointer, payload) = match member {
         Type::String => (operand, LlvmOperand::int(0)),
-        _ if pointer_member(member) => (operand, LlvmOperand::int(0)),
+        _ if pointer_payload_member(member) => (operand, LlvmOperand::int(0)),
         _ if vector_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
@@ -260,22 +247,23 @@ fn widen_dedicated(
     let reg = |suffix: &str| format!("{name}_{suffix}");
     let source = llvm_type(from).expect("validated dedicated layout");
     if source == Ptr {
-        let object = members
+        let is_text = members.contains(&Type::EndOfFile);
+        let (unit, sentinel) = if is_text {
+            (Type::EndOfFile, crate::layout::string_payload(".bn_eof"))
+        } else {
+            (Type::Null, LlvmOperand::null())
+        };
+        let held = members
             .iter()
-            .find(|member| pointer_member(member))
-            .expect("`Class OR NULL` has a class member");
+            .find(|member| **member != unit)
+            .expect("a sentinel layout has a member besides the sentinel");
         text.assign(
             reg("null"),
-            LlvmInst::icmp(ICmpCond::Eq, Ptr, operand.clone(), LlvmOperand::null()),
+            LlvmInst::icmp(ICmpCond::Eq, Ptr, operand.clone(), sentinel),
         );
         text.assign(
             reg("tag"),
-            LlvmInst::select(
-                LlvmOperand::reg(reg("null")),
-                I32,
-                tag(&Type::Null),
-                tag(object),
-            ),
+            LlvmInst::select(LlvmOperand::reg(reg("null")), I32, tag(&unit), tag(held)),
         );
         text.assign(
             reg("withtag"),
@@ -480,7 +468,7 @@ pub(crate) fn extract(
     let payload = || LlvmInst::extract(layout(), operand.clone(), 2);
     match member {
         Type::String => text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1)),
-        _ if pointer_member(member) => {
+        _ if pointer_payload_member(member) => {
             text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1));
         }
         _ if vector_member(member) => {
@@ -696,5 +684,3 @@ pub(crate) fn emit_is(
         LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tested),
     );
 }
-
-pub(crate) use general_alternative_equality::{EqualsOperands, emit_equals};

@@ -13,7 +13,7 @@ use bn_source::Span;
 use bn_types::{IntegerType, Type};
 
 fn dummy_span() -> Span {
-    default_span()
+    Span::unknown()
 }
 
 fn build_validated_module(functions: Vec<Function>) -> ValidatedModule {

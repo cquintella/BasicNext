@@ -85,3 +85,48 @@ EXPORT CLASS ArcHandleBox EXTENDS NativeHandle
     PUBLIC STATIC FUNCTION Live() AS INT64
     PUBLIC STATIC FUNCTION Destructions() AS INT64
 END CLASS
+
+// Members written in BN over native ones the library keeps for itself: a stop
+// names the member the program called.
+EXPORT CLASS Guard
+    PRIVATE STATIC FUNCTION NativeStop(value AS INT64) AS INT64
+    PRIVATE STATIC FUNCTION NativeSilent(value AS INT64) AS INT64
+    PUBLIC STATIC FUNCTION Check(value AS INT64) AS INT64
+        RETURN Guard.NativeStop(value)
+    END FUNCTION
+    PUBLIC STATIC FUNCTION Outer(value AS INT64) AS INT64
+        RETURN Guard.Check(value) + 1
+    END FUNCTION
+    PUBLIC STATIC FUNCTION Silent(value AS INT64) AS INT64
+        RETURN Guard.NativeSilent(value)
+    END FUNCTION
+END CLASS
+
+EXPORT FUNCTION Apply(f AS FUNCTION(INT64) AS INT64) AS INT64
+    RETURN f(-1)
+END FUNCTION
+
+EXPORT INTERFACE Gauge
+    FUNCTION Read(value AS INT64) AS INT64
+END INTERFACE
+
+EXPORT CLASS Low IMPLEMENTS Gauge
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Read(value AS INT64) AS INT64
+        RETURN Guard.Check(value)
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS High EXTENDS Low IMPLEMENTS Gauge
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC OVERRIDE FUNCTION Read(value AS INT64) AS INT64
+        RETURN Guard.Check(value) * 2
+    END FUNCTION
+END CLASS
+
+// A `High` seen as the class it extends.
+EXPORT FUNCTION HighAsLow() AS Low
+    RETURN NEW High()
+END FUNCTION

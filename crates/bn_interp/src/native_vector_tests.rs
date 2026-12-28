@@ -3,14 +3,7 @@ use bn_types::Type;
 
 /// These unit tests pack outside any program, so no call site exists.
 fn test_span() -> Span {
-    let position = bn_source::Position {
-        source_id: bn_source::SourceId::UNKNOWN,
-        revision: bn_source::Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
+    Span::unknown()
 }
 
 #[test]

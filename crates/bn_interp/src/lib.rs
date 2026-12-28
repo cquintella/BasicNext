@@ -73,7 +73,7 @@ pub use {
     },
     compare::equals as equals_pub,
     diagnostics::{
-        default_span, index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
+        index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
         integer_from_i128_count, integer_from_i128_count as integer_from_i128_count_pub,
         name_not_found, runtime_error, runtime_error as runtime_error_pub, type_mismatch,
     },
@@ -91,7 +91,8 @@ use allocation::{add_sizes, display_element, pointer_element_default, pointer_el
 #[cfg(test)]
 use compare::is_value;
 use compare::{
-    equals, host_file_member, is_host_file_type, is_value_in_module, value_matches_type,
+    equals, host_file_member, is_host_file_type, is_value_in_module, same_member,
+    value_matches_type,
 };
 use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots};
 use helpers::{
@@ -451,8 +452,9 @@ pub(crate) struct Executor<'a, 'debug> {
     pub(crate) call_depth: usize,
     pub(crate) ownership_frames: Vec<OwnershipFrame<'a>>,
     pub(crate) frame_pool: FramePool,
-    /// The run is inside a library member written in BN (see `call_named_resolved`).
-    pub(crate) in_library_body: bool,
+    /// The library member written in BN the program called and the run is
+    /// inside, by its index in the module (see `call_named_resolved`).
+    pub(crate) library_call: Option<(usize, Span)>,
     /// A run-time error left program code that a library body had called:
     /// it keeps its own location (see `call_named_resolved`).
     pub(crate) stop_in_program: bool,
@@ -515,7 +517,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
-            in_library_body: false,
+            library_call: None,
             stop_in_program: false,
             session_bindings: HashMap::new(),
             session_captured_symbols: None,
@@ -576,7 +578,7 @@ pub fn execute_named_with_host(
     host: &HostEnv,
 ) -> Result<Value, Diagnostic> {
     let module = validate_module(module.clone())?;
-    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host)? {
+    match execute_named_flow_with_host(&module, name, arguments, &[], input, output, host, None)? {
         Flow::Return(value) => Ok(value.unwrap_or(Value::Null)),
         Flow::Stop(code) => {
             let code = i32::try_from(code).unwrap_or(i32::MAX);
@@ -590,6 +592,7 @@ pub fn execute_named_with_host(
 
 /// Runs `name` on a fresh module copy. The argument at the position of each of
 /// `shares` names that library object in the copy.
+#[allow(clippy::too_many_arguments, reason = "isolated task execution inputs")]
 fn execute_named_flow_with_host(
     module: &ValidatedModule,
     name: &str,
@@ -598,6 +601,7 @@ fn execute_named_flow_with_host(
     input: &mut dyn BufRead,
     output: &mut dyn Write,
     host: &HostEnv,
+    library_origin: Option<(usize, Span)>,
 ) -> Result<Flow, Diagnostic> {
     let function = module
         .functions
@@ -607,7 +611,7 @@ fn execute_named_flow_with_host(
             runtime_error(
                 bn_diag::DiagId::FUNCTION_NOT_FOUND,
                 bn_catalog::fill("frontend", "msg.function_not_found", &[("name", &name)]),
-                default_span(),
+                Span::unknown(),
             )
         })?;
     // A fresh module copy: the handles it opens end with it (0.7.md,
@@ -623,19 +627,25 @@ fn execute_named_flow_with_host(
                             runtime_error(
                                 bn_diag::DiagId::INVALID_IR,
                                 error.to_string(),
-                                default_span(),
+                                Span::unknown(),
                             )
                         })?
                         .bits();
                 }
             }
-            let outcome = executor.function(function, arguments);
+            executor.library_call = library_origin;
+            let mut outcome = executor.function(function, arguments);
+            if let Some((_, span)) = library_origin
+                && !executor.stop_in_program
+                && let Err(diagnostic) = &mut outcome
+            {
+                crate::executor::relocate_library_diagnostic(diagnostic, span);
+            }
             executor.drain_library_objects();
             outcome
         })
     })
 }
-
 pub(crate) enum CallbackArgument {
     Value(Value),
     LibraryHandle {
@@ -905,7 +915,7 @@ fn execute_with_host_inner(
         runtime_error(
             bn_diag::DiagId::START_NOT_FOUND,
             "executable module requires FUNCTION Start",
-            default_span(),
+            Span::unknown(),
         )
     })?;
     if !start.parameters.is_empty() {

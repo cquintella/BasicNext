@@ -14,6 +14,18 @@ use crate::DiagId;
 /// `INDEX_OUT_OF_BOUNDS` are both zero.
 const EMPTY_INPUT_POSITION: &str = "0";
 
+/// Default cause text for an ordinary out-of-bounds index access.
+#[must_use]
+pub fn index_bounds_cause() -> &'static str {
+    bn_catalog::text("modules", "index_bounds.cause")
+}
+
+/// Default help text for an ordinary out-of-bounds index access.
+#[must_use]
+pub fn index_bounds_help() -> &'static str {
+    bn_catalog::text("modules", "index_bounds.help")
+}
+
 /// The facts of `id` named by `member` (`BNAbiShapes.Scale`), in the order of the
 /// id's schema; `None` for an id no host can fill, which a descriptor may not
 /// declare.
@@ -34,6 +46,18 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
                     "library_stop.empty_input",
                     &[("member", &member)],
                 ),
+            ),
+            (
+                "cause",
+                bn_catalog::fill(
+                    "modules",
+                    "library_stop.empty_input.cause",
+                    &[("member", &member)],
+                ),
+            ),
+            (
+                "help",
+                bn_catalog::text("modules", "library_stop.empty_input.help").to_owned(),
             ),
         ],
         DiagId::VECTOR_LENGTH_MISMATCH => vec![
@@ -85,6 +109,17 @@ pub fn facts(id: DiagId, member: &str) -> Option<Vec<(&'static str, String)>> {
 pub fn member_name(library: &str, member: &str) -> String {
     let public = bn_types::typed_member_public_name(member).unwrap_or(member);
     format!("{library}.{public}")
+}
+
+/// The `detail` of a broken contract, `detail`, met while the program was in
+/// `called`: the member it called, then the native one `detail` names.
+#[must_use]
+pub fn reached_from(called: &str, detail: &str) -> String {
+    bn_catalog::fill(
+        "modules",
+        "library_stop.reached_from",
+        &[("called", &called), ("detail", &detail)],
+    )
 }
 
 /// Whether a descriptor may declare `id` as a stop: a host can fill its facts.

@@ -30,7 +30,7 @@ use bn_ir::{
     BlockId, Constant, Function, FunctionKind, Instruction, Module, SymbolId, Terminator,
     ValidatedModule, ValueId, validate_module,
 };
-use bn_source::{Position, Span};
+use bn_source::Span;
 use bn_types::{FloatType, IntegerType, Type};
 
 pub mod ir;
@@ -83,7 +83,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     /// (`return_storage`), destroyed at the return.
     caller_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
-    previous_field_vector_storage: HashSet<ValueId>,
+    previous_owned_field_payloads: HashSet<ValueId>,
     dynamic_vector_defaults: HashSet<ValueId>,
     consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
@@ -118,7 +118,8 @@ struct BlockState {
 struct EmissionState {
     /// The function is a library member written in BN: its traps are
     /// reported at the program's call (`traps::enter_library_call`).
-    library_body: bool,
+    library_body: Option<String>,
+    has_library_destructors: bool,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -149,7 +150,8 @@ impl EmissionState {
     /// `bn_statics_account`) or a unit test of one emitter.
     pub(crate) fn empty() -> Self {
         Self {
-            library_body: false,
+            library_body: None,
+            has_library_destructors: false,
             print_count: 0,
             input_cleanup_count: 0,
             continuation_count: 0,
@@ -157,7 +159,7 @@ impl EmissionState {
             md_temp: 0,
             needs_numeric_overflow_trap: false,
             needs_bn_rt_trap: false,
-            span: traps::unknown_span(),
+            span: Span::unknown(),
             is_start: false,
             synchronize_prints: false,
             return_llvm: crate::ir::LlvmType::Void,
@@ -393,7 +395,7 @@ pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), D
             DiagId::TARGET_UNSUPPORTED_ENTRYPOINT,
             target,
             "LLVM target requires an executable Start function",
-            default_span(),
+            bn_source::Span::unknown(),
         ));
     };
     if !start.parameters.is_empty() {
@@ -450,25 +452,6 @@ fn target_name(target: Target) -> &'static str {
     }
 }
 
-fn default_span() -> Span {
-    Span::new(
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    )
-}
-
 fn render_start_type(ty: &Type) -> &'static str {
     match ty {
         Type::Named(name) if name == "VOID" => "VOID",
@@ -488,13 +471,17 @@ use analysis::analyze_function;
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
 use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
+#[path = "llvm/alternative_structs.rs"]
+mod alternative_structs;
+#[path = "llvm/alternative_vectors.rs"]
+mod alternative_vectors;
 #[path = "llvm/general_alternative.rs"]
 mod general_alternative;
-use general_alternative::{comparable_alternative, general_alternative};
+use general_alternative::general_alternative;
+#[path = "llvm/alternative_equality.rs"]
+mod alternative_equality;
 #[path = "llvm/analysis_calls.rs"]
 mod analysis_calls;
-#[path = "llvm/general_alternative_equality.rs"]
-mod general_alternative_equality;
 use analysis_calls::call_instruction_supported;
 #[path = "llvm/analysis_helpers.rs"]
 mod analysis_helpers;

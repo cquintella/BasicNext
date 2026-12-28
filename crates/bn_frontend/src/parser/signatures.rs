@@ -14,24 +14,7 @@ impl Parser<'_> {
         let start = line
             .first()
             .map_or(self.peek().span.start(), |token| token.span.start());
-        let mut parentheses = 0_i32;
-        let close = line
-            .iter()
-            .enumerate()
-            .find_map(|(index, token)| {
-                match token.kind {
-                    TokenKind::Symbol(Symbol::LeftParen) => parentheses += 1,
-                    TokenKind::Symbol(Symbol::RightParen) => {
-                        parentheses -= 1;
-                        if parentheses == 0 {
-                            return Some(index);
-                        }
-                    }
-                    _ => {}
-                }
-                None
-            })
-            .ok_or_else(|| self.error("expected ')' in function declaration"))?;
+        let (parameters, close) = self.parameter_list(line)?;
         let as_index = line
             .iter()
             .enumerate()
@@ -40,55 +23,6 @@ impl Parser<'_> {
                 matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS").then_some(index)
             })
             .ok_or_else(|| self.error("expected AS return type in function declaration"))?;
-        let mut parameters = Vec::new();
-        if matches!(
-            line.get(close.saturating_sub(1)).map(|token| &token.kind),
-            Some(TokenKind::Symbol(Symbol::Comma))
-        ) {
-            return Err(self.error("trailing comma in FUNCTION parameters"));
-        }
-        let mut index = 1;
-        while index < close {
-            if matches!(line[index].kind, TokenKind::Symbol(Symbol::Comma)) {
-                index += 1;
-                continue;
-            }
-            let name = match &line[index].kind {
-                TokenKind::Identifier(name) => name.clone(),
-                _ => return Err(self.error("expected parameter name")),
-            };
-            let parameter_start = line[index].span.start();
-            index += 1;
-            if !matches!(&line.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
-            {
-                return Err(self.error("expected AS in parameter"));
-            }
-            index += 1;
-            let mut nested = 0_i32;
-            let type_end = line[index..close]
-                .iter()
-                .enumerate()
-                .find_map(|(offset, token)| {
-                    match token.kind {
-                        TokenKind::Symbol(Symbol::LeftParen | Symbol::LeftBracket) => nested += 1,
-                        TokenKind::Symbol(Symbol::RightParen | Symbol::RightBracket) => nested -= 1,
-                        TokenKind::Symbol(Symbol::Comma) if nested == 0 => {
-                            return Some(index + offset);
-                        }
-                        _ => {}
-                    }
-                    None
-                })
-                .unwrap_or(close);
-            let type_ref = self.type_reference(&line[index..type_end], false)?;
-            let end = type_ref.span.end();
-            parameters.push(crate::ast::Parameter {
-                name,
-                type_ref,
-                span: Span::new(parameter_start, end),
-            });
-            index = type_end;
-        }
         let return_type = self.type_reference(&line[as_index + 1..], false)?;
         Ok(crate::ast::FunctionSignature {
             parameters,
@@ -126,42 +60,92 @@ impl Parser<'_> {
                 |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
             )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
-        let header = &line[function + 2..];
-        let close = header
-            .iter()
-            .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::RightParen)))
-            .ok_or_else(|| self.error("expected ')' in function declaration"))?;
-        let mut parameters = Vec::new();
-        let mut index = 1;
-        while index < close {
-            if matches!(header[index].kind, TokenKind::Symbol(Symbol::Comma)) {
-                index += 1;
-                continue;
-            }
-            let name = match &header[index].kind {
-                TokenKind::Identifier(name) => name.clone(),
-                _ => return Err(self.error("expected parameter name")),
-            };
-            let start = header[index].span.start();
-            index += 1;
-            if !matches!(&header.get(index).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
-            {
-                return Err(self.error("expected AS in parameter"));
-            }
-            index += 1;
-            let type_end = header[index..close]
-                .iter()
-                .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Comma)))
-                .map_or(close, |offset| index + offset);
-            let type_ref = self.type_reference(&header[index..type_end], false)?;
-            parameters.push(crate::ast::Parameter {
-                name,
-                span: Span::new(start, type_ref.span.end()),
-                type_ref,
-            });
-            index = type_end;
+        self.parameter_list(&line[function + 2..])
+            .map(|(parameters, _)| parameters)
+    }
+
+    /// The parameters of `header`, the tokens from the `(` that opens the list,
+    /// and the index of the `)` that closes it. A type may have parentheses,
+    /// brackets and commas of its own: `f AS FUNCTION(INTEGER, INTEGER) AS INTEGER`.
+    fn parameter_list(
+        &self,
+        header: &[Token],
+    ) -> Result<(Vec<crate::ast::Parameter>, usize), Diagnostic> {
+        if !matches!(
+            header.first().map(|token| &token.kind),
+            Some(TokenKind::Symbol(Symbol::LeftParen))
+        ) {
+            return Err(self.error(bn_catalog::text(
+                "frontend",
+                "parser.signature.open_parenthesis",
+            )));
         }
-        Ok(parameters)
+        let unclosed = || self.error("expected ')' in function declaration");
+        // What closes each list, type or dimension that is open.
+        let mut open = Vec::new();
+        let mut commas = Vec::new();
+        let mut close = None;
+        for (index, token) in header.iter().enumerate() {
+            match token.kind {
+                TokenKind::Symbol(Symbol::LeftParen) => open.push(Symbol::RightParen),
+                TokenKind::Symbol(Symbol::LeftBracket) => open.push(Symbol::RightBracket),
+                TokenKind::Symbol(symbol @ (Symbol::RightParen | Symbol::RightBracket)) => {
+                    if open.pop() != Some(symbol) {
+                        return Err(unclosed());
+                    }
+                    if open.is_empty() {
+                        close = Some(index);
+                        break;
+                    }
+                }
+                TokenKind::Symbol(Symbol::Comma) if open.len() == 1 => commas.push(index),
+                _ => {}
+            }
+        }
+        let close = close.ok_or_else(unclosed)?;
+        if close <= 1 {
+            return Ok((Vec::new(), close));
+        }
+        if commas.last() == Some(&(close - 1)) {
+            return Err(self.error("trailing comma in FUNCTION parameters"));
+        }
+        let mut parameters = Vec::with_capacity(commas.len() + 1);
+        let mut start = 1;
+        for end in commas.into_iter().chain(std::iter::once(close)) {
+            parameters.push(self.parameter(&header[start..end])?);
+            start = end + 1;
+        }
+        Ok((parameters, close))
+    }
+
+    /// One parameter, `name AS type`.
+    fn parameter(&self, tokens: &[Token]) -> Result<crate::ast::Parameter, Diagnostic> {
+        let Some((
+            Token {
+                kind: TokenKind::Identifier(name),
+                span,
+            },
+            rest,
+        )) = tokens.split_first()
+        else {
+            return Err(self.error("expected parameter name"));
+        };
+        let Some((
+            Token {
+                kind: TokenKind::Keyword("AS"),
+                ..
+            },
+            declared,
+        )) = rest.split_first()
+        else {
+            return Err(self.error("expected AS in parameter"));
+        };
+        let type_ref = self.type_reference(declared, false)?;
+        Ok(crate::ast::Parameter {
+            name: name.clone(),
+            span: Span::new(span.start(), type_ref.span.end()),
+            type_ref,
+        })
     }
 
     /// `OVERRIDE` is accepted only immediately before `FUNCTION`

@@ -67,17 +67,30 @@ pub fn equals(left: &Value, right: &Value) -> bool {
                 && left
                     .iter()
                     .zip(right.iter())
-                    .all(|(left, right)| equals(left, right))
+                    .all(|(left, right)| same_member(left, right))
         }
         (Value::Vector(left), Value::Vector(right)) => {
             left.len() == right.len()
                 && left
                     .iter()
                     .zip(right.iter())
-                    .all(|(left, right)| equals(left, right))
+                    .all(|(left, right)| same_member(left, right))
         }
         _ => false,
     }
+}
+
+/// `=` of an alternative type: the two values are of the same member and equal
+/// (0.7.md, "`NULL`, `NA`, `EOF`").
+#[must_use]
+pub fn same_member(left: &Value, right: &Value) -> bool {
+    let same = match (left, right) {
+        (Value::Integer(_, left), Value::Integer(_, right)) => left == right,
+        (Value::Float(_, left), Value::Float(_, right)) => left == right,
+        (Value::Integer(..), Value::Float(..)) | (Value::Float(..), Value::Integer(..)) => false,
+        _ => true,
+    };
+    same && equals(left, right)
 }
 
 /// `value IS test`. An object holds a class or interface alternative when its

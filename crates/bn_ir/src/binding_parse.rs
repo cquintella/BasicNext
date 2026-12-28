@@ -194,7 +194,6 @@ impl Reader {
                 | ResultConvention::ValueOrError(
                     AbiType::Struct | AbiType::Vector | AbiType::Region
                 )
-                | ResultConvention::ValueOrNa(AbiType::Struct | AbiType::Vector | AbiType::Region)
                 | ResultConvention::ValueOrNaOrError(
                     AbiType::Struct | AbiType::Vector | AbiType::Region
                 )
@@ -340,8 +339,8 @@ fn parse_stop_ids(ids: &str) -> Result<Vec<bn_diag::DiagId>, BindingErrorReason>
 /// `base|stop:ids`: `void` or a value type (no `STRUCT`, `vector`, or
 /// `region`: they return no value), then one or more distinct run-time
 /// errors whose facts a host can fill (`bn_diag::library_stop`), or none: the
-/// failures stop with `LIBRARY_CONTRACT_BROKEN`. `base|na|stop:ids` is a
-/// `T OR NA` result.
+/// failures stop with `LIBRARY_CONTRACT_BROKEN`. `f64|na|stop:ids`
+/// is the `FLOAT OR NA` result.
 fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, BindingErrorReason> {
     let malformed = || unknown_word(field, WordCategory::Result);
     let (base, not_available) = match base.strip_suffix(NA_ALTERNATIVE) {
@@ -353,6 +352,7 @@ fn stop_result(field: &str, base: &str, ids: &str) -> Result<ResultWord, Binding
     } else {
         let value = AbiType::from_word(base)
             .filter(|value| !matches!(value, AbiType::Struct | AbiType::Vector | AbiType::Region))
+            .filter(|value| !not_available || value.may_be_na_without_error())
             .ok_or_else(malformed)?;
         if not_available {
             ResultConvention::ValueOrNa(value)
@@ -390,6 +390,7 @@ fn simple_result(field: &str) -> Result<ResultConvention, BindingErrorReason> {
     }
     if let Some(base) = field.strip_suffix(NA_ALTERNATIVE) {
         return AbiType::from_word(base)
+            .filter(|value| value.may_be_na_without_error())
             .map(ResultConvention::ValueOrNa)
             .ok_or_else(|| unknown_word(field, WordCategory::Result));
     }

@@ -21,6 +21,7 @@ mod host_services;
 mod indexing;
 mod instructions;
 mod library_calls;
+pub(crate) use library_calls::relocate as relocate_library_diagnostic;
 mod objects;
 mod observation;
 mod overflow;
@@ -102,6 +103,10 @@ fn binary(
         } else {
             !equal
         }));
+    }
+    if matches!(operator, BinaryOp::MemberEqual | BinaryOp::MemberNotEqual) {
+        let equal = same_member(left, right);
+        return Ok(Value::Boolean(equal == (operator == BinaryOp::MemberEqual)));
     }
     if let (Value::Boolean(left), Value::Boolean(right)) = (left, right) {
         return match operator {
@@ -351,8 +356,6 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
         // alternative), as it does in compiled code. Only a single numeric
         // alternative of the value's class is unambiguous; an exact width
         // match stays as it is.
-        // TODO (normative gap): which width a literal takes in `FLOAT32 OR
-        // FLOAT64` is unspecified, and the backends differ.
         (_, Type::Alternative(types)) if let Some(target) = widened_alternative(&value, types) => {
             coerce(value.clone(), target, span)
         }
@@ -414,6 +417,17 @@ pub(super) fn coerce(value: Value, ty: &Type, span: Span) -> Result<Value, Diagn
             span,
         )),
     }
+}
+
+/// Gives a number passed as an argument the width of its parameter: a literal
+/// has the type of its destination (0.7.md, "Numeric literals in alternative
+/// types"), and the IR passes it as the value it is with no destination.
+fn take_parameter_width(argument: &mut Value, ty: &Type, span: Span) -> Result<(), Diagnostic> {
+    let number = matches!(argument, Value::Integer(..) | Value::Float(..));
+    if number && !same_numeric_kind(argument, ty) && !matches!(ty, Type::Unknown) {
+        *argument = coerce(argument.clone(), ty, span)?;
+    }
+    Ok(())
 }
 
 /// The numeric alternative a number must widen or narrow to: the only one of

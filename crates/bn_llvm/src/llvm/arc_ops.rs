@@ -106,6 +106,48 @@ pub(crate) fn region_base(
     LlvmOperand::reg(&tag)
 }
 
+fn emit_arc_count(
+    text: &mut crate::ir::LlvmModule,
+    op: Ownership,
+    operand: &LlvmOperand,
+    state: &EmissionState,
+) {
+    let glue = match op {
+        Ownership::Retain => arc_runtime::RETAIN,
+        Ownership::Release => arc_runtime::RELEASE,
+    };
+    let (line, column) = site(state);
+    text.emit(LlvmInst::call(
+        LlvmType::Void,
+        glue,
+        vec![
+            (Ptr, operand.clone()),
+            (I32, LlvmOperand::int(line)),
+            (I32, LlvmOperand::int(column)),
+        ],
+    ));
+}
+
+/// A library destructor reached by a release can report the location of
+/// the program's ownership operation. Releases within a library keep
+/// the active call site, including one inherited from an outer release.
+fn emit_object_count(
+    text: &mut crate::ir::LlvmModule,
+    op: Ownership,
+    operand: &LlvmOperand,
+    state: &EmissionState,
+) {
+    let previous = (op == Ownership::Release
+        && state.library_body.is_none()
+        && state.span != bn_source::Span::unknown()
+        && state.has_library_destructors)
+        .then(|| crate::traps::enter_library_call(text, state, &[], |_| LlvmOperand::null()));
+    emit_arc_count(text, op, operand, state);
+    if let Some(previous) = previous {
+        crate::traps::leave_library_call(text, &previous);
+    }
+}
+
 /// Applies `op` to every object and region that `operand`, a value of type
 /// `ty`, holds: an object, a `T OR NULL` pointer, a general alternative
 /// whose member is an object, a region, the strong fields of a `STRUCT`
@@ -119,22 +161,6 @@ pub(crate) fn emit_ownership(
     operand: &crate::ir::LlvmOperand,
     state: &mut EmissionState,
 ) {
-    let glue = match op {
-        Ownership::Retain => arc_runtime::RETAIN,
-        Ownership::Release => arc_runtime::RELEASE,
-    };
-    let (line, column) = site(state);
-    let call = |text: &mut crate::ir::LlvmModule, object: &crate::ir::LlvmOperand| {
-        text.emit(LlvmInst::call(
-            LlvmType::Void,
-            glue,
-            vec![
-                (Ptr, object.clone()),
-                (I32, LlvmOperand::int(line)),
-                (I32, LlvmOperand::int(column)),
-            ],
-        ));
-    };
     if library_ownership::emit_if_counted(text, module, op, ty, operand, state, emit_ownership) {
         // A counted library handle is an i64 in a pointer slot, not an object.
     } else if is_fs_file(ty) {
@@ -143,14 +169,16 @@ pub(crate) fn emit_ownership(
     } else if let Some(handle) = host_handle(ty) {
         emit_host_handle_count(text, op, handle, ty, operand, state);
     } else if is_object_type(module, ty) || nullable_object(module, ty) {
-        call(text, operand);
+        emit_object_count(text, op, operand, state);
     } else if let Some(members) = general_alternative(ty) {
         emit_general_alternative_ownership(text, module, op, members, operand, state);
+    } else if let Some((member, _)) = crate::alternative_structs::member(module, ty) {
+        emit_ownership(text, module, op, member, operand, state);
     } else if is_region_type(ty) || is_nullable_region(ty) {
         // `POINTER TO T OR NULL` is the same `{ ptr, i32 }` fat pointer. The
         // count lives in the header 16 bytes before the data, as for `POINTER TO T`.
         let base = region_base(text, operand, ty, state);
-        call(text, &base);
+        emit_arc_count(text, op, &base, state);
     } else if let Some(owner) = struct_owner(module, ty) {
         let mut fields = class_layout_fields(module, &owner);
         if op == Ownership::Release {
@@ -332,20 +360,7 @@ fn emit_general_alternative_ownership(
         if is_object_type(module, member)
             || crate::type_names::boxed_library_handle_class(module, member).is_some()
         {
-            let glue = match op {
-                Ownership::Retain => arc_runtime::RETAIN,
-                Ownership::Release => arc_runtime::RELEASE,
-            };
-            let (line, column) = site(state);
-            text.emit(LlvmInst::call(
-                LlvmType::Void,
-                glue,
-                vec![
-                    (Ptr, ptr_op.clone()),
-                    (I32, LlvmOperand::int(line)),
-                    (I32, LlvmOperand::int(column)),
-                ],
-            ));
+            emit_object_count(text, op, &ptr_op, state);
         } else if **member == Type::String || is_error_type(member) {
             emit_string_buffer(text, op, &ptr_op);
         } else if matches!(member, Type::Vector { .. } | Type::Pointer { .. }) {
@@ -593,6 +608,8 @@ fn join(text: &mut crate::ir::LlvmModule, done: String, state: &mut EmissionStat
 pub(crate) fn holds_references(module: &Module, ty: &Type) -> bool {
     is_object_type(module, ty)
         || nullable_object(module, ty)
+        || crate::alternative_structs::member(module, ty)
+            .is_some_and(|(member, _)| holds_references(module, member))
         || general_alternative(ty).is_some_and(|members| {
             members
                 .iter()

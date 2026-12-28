@@ -241,6 +241,8 @@ pub(crate) fn lower_access_emission(
                     ("index", Fact::Runtime("{}", O::int(0))),
                     ("bound", Fact::Runtime("{}", O::int(0))),
                     ("context", Fact::Text("string".into())),
+                    ("cause", Fact::Text(bn_diag::index_bounds_cause().into())),
+                    ("help", Fact::Text(bn_diag::index_bounds_help().into())),
                 ],
             );
             let r = |name: &str| O::reg(format!("strindex{name}{dest}"));

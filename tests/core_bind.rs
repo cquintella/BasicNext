@@ -24,7 +24,15 @@ use support::workspace_root;
 
 #[test]
 fn result_convention_from_flags_covers_all_eight_boolean_combinations() {
-    for abi in [AbiType::Int64, AbiType::String, AbiType::Handle] {
+    for abi in [
+        AbiType::Float64,
+        AbiType::Int64,
+        AbiType::String,
+        AbiType::Handle,
+    ] {
+        // `FLOAT OR NA` is the only `T OR NA` result, and it may declare stops
+        // (value-memory-abi.md, "Native member result statuses").
+        let value_or_na = (abi == AbiType::Float64).then_some(ResultConvention::ValueOrNa(abi));
         assert_eq!(
             ResultConvention::from_flags(
                 abi,
@@ -56,7 +64,7 @@ fn result_convention_from_flags_covers_all_eight_boolean_combinations() {
                     has_stops: false,
                 }
             ),
-            Some(ResultConvention::ValueOrNa(abi))
+            value_or_na
         );
         assert_eq!(
             ResultConvention::from_flags(
@@ -100,8 +108,7 @@ fn result_convention_from_flags_covers_all_eight_boolean_combinations() {
                     has_stops: true,
                 }
             ),
-            // `FLOAT OR NA` may declare stops (BDFL decision, 2026-12-16).
-            Some(ResultConvention::ValueOrNa(abi))
+            value_or_na
         );
         assert_eq!(
             ResultConvention::from_flags(

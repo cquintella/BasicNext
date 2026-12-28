@@ -80,23 +80,3 @@ pub(crate) fn integer_overflow(span: Span) -> Diagnostic {
     )
     .expect("numeric-overflow diagnostic schema")
 }
-
-#[must_use]
-pub fn default_span() -> Span {
-    Span::new(
-        bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        bn_source::Position {
-            source_id: bn_source::Position::UNKNOWN_SOURCE,
-            revision: bn_source::Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-    )
-}

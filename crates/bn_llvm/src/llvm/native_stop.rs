@@ -97,9 +97,8 @@ pub(crate) fn lower_stop_call(
     text.assign(&status, I::call(T::I32, &binding.symbol, call_args));
 
     // A successful call must not publish a null native handle. Route a zero
-    // handle through the existing undeclared-stop contract diagnostic. (An
-    // `NA` result legitimately carries no handle.)
-    let effective_status = if value == Some(AbiType::Handle) && !not_available {
+    // handle through the existing undeclared-stop contract diagnostic.
+    let effective_status = if value == Some(AbiType::Handle) {
         let handle = format!("nbh{dest}");
         text.assign(&handle, I::load(T::I64, O::reg(&slot)));
         let missing = format!("nbhzero{dest}");
@@ -137,7 +136,9 @@ pub(crate) fn lower_stop_call(
             (T::I32, effective_status.clone()),
             (
                 T::Ptr,
-                O::global(crate::traps::stop_call_symbol(member, &declared)),
+                O::global(crate::traps::stop_call_symbol(
+                    site.state, member, &declared,
+                )),
             ),
         ],
     ));
@@ -146,13 +147,17 @@ pub(crate) fn lower_stop_call(
         &failed,
         I::icmp(ICmpCond::Ne, T::I32, effective_status, O::int(0)),
     );
+    // Inside a library member written in BN, the runtime names the member the
+    // program called (error.md; BDFL decision, 2026-12-26).
+    let called = (site.state.library_body.as_ref()).map(|_| crate::traps::called_member_slot());
+    let named = called.as_deref().unwrap_or(member);
     let mut entries = binding
         .stops
         .iter()
         .map(|id| {
             (
                 *id,
-                bn_diag::library_stop::facts(*id, member).unwrap_or_default(),
+                bn_diag::library_stop::facts(*id, named).unwrap_or_default(),
             )
         })
         .collect::<Vec<_>>();
@@ -176,7 +181,7 @@ pub(crate) fn lower_stop_call(
             &is_na,
             I::icmp(ICmpCond::Ne, T::I8, O::reg(flag), O::int(0)),
         );
-        super::native_call::assign_value_or_na(text, dest, value, &loaded, &is_na);
+        super::native_call::assign_float_or_na(text, dest, &loaded, &is_na);
         return;
     }
     let load = I::load(slot_ty.clone(), O::reg(&slot));

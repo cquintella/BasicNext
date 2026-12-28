@@ -1,6 +1,7 @@
 //! Static native-library composition shared by distribution binaries.
 use bn_interp::native_provider::native_library_table;
-use bn_interp::provider::Providers;
+use bn_interp::provider::{ProviderFactory, Providers};
+use bn_ir::binding::BindingTable;
 
 pub mod abi_c;
 pub mod abi_shapes;
@@ -10,14 +11,31 @@ pub use abi_c::{
 
 /// Registers the native libraries served through generated ABI thunks.
 pub fn register(libraries: &mut Providers) {
-    libraries.register(
+    register_linked(
+        libraries,
         abi_c::abi_c_library_name(),
+        &abi_c::probe_resolved_binding(),
         std::sync::Arc::new(abi_c_library),
     );
-    libraries.register(
+    register_linked(
+        libraries,
         abi_shapes::abi_shapes_library_name(),
+        &abi_shapes::shapes_resolved_binding(),
         std::sync::Arc::new(abi_shapes_library),
     );
+}
+
+/// Registers a library with the interface hash of its resolved descriptor.
+fn register_linked(
+    libraries: &mut Providers,
+    name: &'static str,
+    table: &BindingTable,
+    factory: ProviderFactory,
+) {
+    match table.interface_hash {
+        Some(hash) => libraries.register_linked(name, hash, factory),
+        None => libraries.register(name, factory),
+    }
 }
 
 /// The C probe, served by the thunk of its descriptor.

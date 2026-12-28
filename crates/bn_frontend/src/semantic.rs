@@ -171,10 +171,11 @@ pub struct SemanticModel {
 pub struct TypedCall {
     /// The module that declares the member.
     pub module: ModuleId,
-    /// The typed member (`MIN_INT64`, `MAX_FLOAT32_VECTOR`).
+    /// The typed member (`MIN_INT64`, `MAX_FLOAT32_VECTOR`), or the public
+    /// member when a mixed floating call promotes `FLOAT32` to `FLOAT`.
     pub member: String,
-    /// The type each scalar operand converts to; `None` for the vector form.
-    pub operand: Option<Type>,
+    /// Per-argument target type when a scalar argument converts before the call.
+    pub operands: Vec<Option<Type>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

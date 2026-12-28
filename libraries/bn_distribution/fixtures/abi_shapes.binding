@@ -75,3 +75,7 @@ symbol	Shapes.HostHandleClose	bn_abi_shapes_host_handle_close
 symbol	Shapes.CheckSlotGuard	bn_abi_shapes_check_slot_guard
 symbol	Shapes.ReportCode	bn_abi_shapes_report_code
 symbol	Shapes.ReportInt	bn_abi_shapes_report_int
+symbol	Guard.NativeStop	bn_abi_shapes_stop_declared
+stop	Guard.NativeStop	NUMERIC_OVERFLOW+VECTOR_LENGTH_MISMATCH
+symbol	Guard.NativeSilent	bn_abi_shapes_stop_silent
+stop	Guard.NativeSilent	NUMERIC_OVERFLOW

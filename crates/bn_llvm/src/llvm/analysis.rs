@@ -30,7 +30,7 @@ pub(crate) fn analyze_function<'a>(
     let mut def_counts = HashMap::<ValueId, usize>::new();
     let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
-    let mut previous_field_vector_storage = HashSet::new();
+    let mut previous_owned_field_payloads = HashSet::new();
     let mut dynamic_vector_defaults = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
@@ -43,20 +43,38 @@ pub(crate) fn analyze_function<'a>(
         })
         .collect::<HashSet<_>>();
 
+    // A parameter has the type of its declaration, whatever a test narrows it to.
+    symbols.extend(
+        (function.parameters.iter())
+            .filter(|parameter| llvm_type(&parameter.ty).is_some())
+            .map(|parameter| (parameter.symbol, parameter.ty.clone())),
+    );
+
     for block in &function.blocks {
         for instruction in &block.instructions {
             if let Instruction::SetField {
-                ty: Type::Vector { .. },
+                ty,
                 previous: Some(previous),
                 ..
             }
             | Instruction::SetMember {
-                ty: Type::Vector { .. },
+                ty,
                 previous: Some(previous),
                 ..
             } = instruction
+                && (matches!(ty, Type::Vector { .. })
+                    || crate::alternative_vectors::has_field_storage(module, ty))
             {
-                previous_field_vector_storage.insert(*previous);
+                previous_owned_field_payloads.insert(*previous);
+            }
+            if let Instruction::Store {
+                ty,
+                previous: Some(previous),
+                ..
+            } = instruction
+                && crate::alternative_structs::member(module, ty).is_some()
+            {
+                previous_struct_storage.insert(*previous);
             }
             if let Some(destination) = instruction_destination(instruction) {
                 *def_counts.entry(destination).or_insert(0) += 1;
@@ -267,7 +285,10 @@ pub(crate) fn analyze_function<'a>(
                     }
                     if matches!(
                         operator,
-                        bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
+                        bn_ir::BinaryOp::Assign
+                            | bn_ir::BinaryOp::NotEqual
+                            | bn_ir::BinaryOp::MemberEqual
+                            | bn_ir::BinaryOp::MemberNotEqual
                     ) {
                         if [left, right].into_iter().any(|side| {
                             values
@@ -279,7 +300,7 @@ pub(crate) fn analyze_function<'a>(
                         if [left, right].into_iter().any(|side| {
                             values
                                 .get(side)
-                                .is_some_and(super::binary::vector_needs_memcmp)
+                                .is_some_and(|ty| super::binary::needs_memcmp(module, ty))
                         }) {
                             intrinsics.insert(crate::runtime_abi::memcmp());
                         }
@@ -408,34 +429,11 @@ pub(crate) fn analyze_function<'a>(
                 | Instruction::EndBinding { .. }
                 | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
-                    // A parameter used only as an indexed assignment has no
-                    // Load from which to recover its container type. The
-                    // SetIndex `ty` is the element type, so retain the pointer
-                    // shape instead of incorrectly recording the parameter as
-                    // a scalar element.
-                    // The declared type comes from a call of the function: a
-                    // fixed vector parameter is a value, not a region.
-                    let declared = function
-                        .parameters
-                        .iter()
-                        .position(|parameter| parameter == symbol)
-                        .and_then(|index| declared_parameter(module, &function.name, index));
-                    symbols.entry(*symbol).or_insert_with(|| {
-                        declared.unwrap_or_else(|| Type::Pointer {
-                            element: Box::new(ty.clone()),
-                            length: bn_types::PointerLength::Dynamic,
-                        })
+                    // `ty` is the element type: the binding holds the region.
+                    symbols.entry(*symbol).or_insert_with(|| Type::Pointer {
+                        element: Box::new(ty.clone()),
+                        length: bn_types::PointerLength::Dynamic,
                     });
-                }
-                Instruction::SetField { symbol, .. }
-                | Instruction::SetFieldIndex { symbol, .. }
-                    if function.parameters.first() == Some(symbol) =>
-                {
-                    if let Some((owner, _)) = function.name.rsplit_once('.') {
-                        symbols
-                            .entry(*symbol)
-                            .or_insert_with(|| Type::Named(owner.to_string()));
-                    }
                 }
                 Instruction::SetMember { .. }
                 | Instruction::SetMemberIndex { .. }
@@ -454,11 +452,11 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::StoreStatic { ty, previous, .. } => {
                     if let Some(previous) = previous
-                        && struct_owner(module, ty).is_some()
+                        && crate::alternative_structs::storage_owner(module, ty).is_some()
                     {
                         previous_struct_storage.insert(*previous);
                     }
-                    if vectors::fixed_vector_array(ty).is_some() {
+                    if vectors::has_fixed_storage(ty) {
                         intrinsics.insert(crate::runtime_abi::memmove());
                     }
                     uses_bn_rt |= vectors::carries_nested_vector(ty);
@@ -468,15 +466,6 @@ pub(crate) fn analyze_function<'a>(
                 | Instruction::Beep { .. }
                 | Instruction::Default { .. } => {}
             }
-        }
-    }
-    // A parameter the body never reads has no Load: its type comes from a
-    // call, so the signature, the callers and a dispatch trampoline agree.
-    for (index, parameter) in function.parameters.iter().enumerate() {
-        if !symbols.contains_key(parameter)
-            && let Some(ty) = declared_parameter(module, &function.name, index)
-        {
-            symbols.insert(*parameter, ty);
         }
     }
 
@@ -496,12 +485,13 @@ pub(crate) fn analyze_function<'a>(
         }
     }
     // A general alternative with an object member: the member must be a
-    // class or interface (an ARC object), not a `STRUCT` value.
+    // class, interface, or STRUCT with a native layout.
     let unsupported_object = |ty: &Type| {
         general_alternative(ty).is_some_and(|members| {
             members.iter().any(|member| {
-                general_alternative::pointer_member(member)
+                crate::layout::pointer_member(member)
                     && !arc_ops::is_object_type(module, member)
+                    && struct_owner(module, member).is_none()
             })
         })
     };
@@ -609,10 +599,8 @@ pub(crate) fn analyze_function<'a>(
             }
         }
     }
-    if symbols
-        .values()
-        .any(|ty| vectors::fixed_vector_array(ty).is_some())
-        || vectors::returned_vector(&function.return_type).is_some()
+    if symbols.values().any(vectors::has_fixed_storage)
+        || vectors::has_fixed_storage(&function.return_type)
     {
         intrinsics.insert(crate::runtime_abi::memmove());
     }
@@ -660,7 +648,7 @@ pub(crate) fn analyze_function<'a>(
         released_symbols,
         caller_struct_results,
         previous_struct_storage,
-        previous_field_vector_storage,
+        previous_owned_field_payloads,
         dynamic_vector_defaults,
         consumable_string_concats,
         uses_string_concat,
@@ -679,14 +667,6 @@ pub(crate) fn analyze_function<'a>(
     })
 }
 
-/// The declared type of parameter `index` of `name`, from the function type a
-/// call of it carries (the IR keeps no parameter types of its own).
-pub(crate) fn declared_parameter(module: &Module, name: &str, index: usize) -> Option<Type> {
-    module
-        .declared_parameters(name)
-        .and_then(|parameters| parameters.get(index).cloned())
-}
-
 /// `ty`, or `fallback` when `ty` has no native form of its own (`POINTER TO
 /// VOID` takes the form of the region it holds).
 fn representable(ty: &Type, fallback: Option<&Type>) -> Type {
@@ -700,6 +680,8 @@ fn representable(ty: &Type, fallback: Option<&Type>) -> Type {
 fn type_contains_string(module: &Module, ty: &Type) -> bool {
     match ty {
         Type::String => true,
+        // Two of them compare by their message.
+        _ if is_error_type(ty) => true,
         Type::Vector { element, .. } => type_contains_string(module, element),
         Type::Alternative(members) => members.iter().any(|m| type_contains_string(module, m)),
         _ => {
@@ -723,7 +705,7 @@ fn returns_struct_to_caller(
     callee_ty: Option<&Type>,
     ty: &Type,
 ) -> bool {
-    if !is_struct_type(module, ty) {
+    if crate::alternative_structs::storage_owner(module, ty).is_none() {
         return false;
     }
     match named {

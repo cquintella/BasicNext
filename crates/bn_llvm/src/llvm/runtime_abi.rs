@@ -34,6 +34,7 @@ signatures! {
     ARC_ACCOUNT_VISIT = "bn_rt_arc_account_visit"(I64) -> I32;
     ARC_ADDRESS = "bn_rt_arc_address"(I64) -> Ptr;
     ARC_BOX_LIBRARY = "bn_rt_arc_box_library"(I64, Ptr) -> Ptr;
+    ARC_IS_LIBRARY = "bn_rt_arc_is_library_handle"(I64) -> I32;
     ARC_FINISH_DESTROY = "bn_rt_arc_finish_destroy"(I64) -> I32;
     ARC_REGISTER = "bn_rt_arc_register"(Ptr, Ptr, I32, I32) -> I64;
     ARC_RELEASE = "bn_rt_arc_release"(I64, I32, I32) -> I32;
@@ -218,6 +219,8 @@ signatures! {
     RUN_ENTER = "bn_rt_run_enter"() -> Void;
     RUN_LEAVE = "bn_rt_run_leave"() -> Void;
     LIBRARY_CALL_SITE = "bn_rt_library_call_site"(Ptr) -> Ptr;
+    LIBRARY_DESTRUCTOR = "bn_rt_library_destructor"(Ptr) -> Ptr;
+    LIBRARY_TASK_ENTER = "bn_rt_library_task_enter"(Ptr) -> Void;
     UNLOCK_FILE = "_unlock_file"(Ptr) -> Void;
     VECTOR_NEST = "bn_rt_vector_nest"(Ptr, Ptr, Ptr, Ptr, I32, I64) -> Void;
 }

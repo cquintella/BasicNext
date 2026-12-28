@@ -3,7 +3,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use std::cell::RefCell;
 use std::ffi::{CStr, c_char};
 use std::io::{self, IsTerminal, Write};
 use std::sync::{Mutex, PoisonError};
@@ -11,7 +10,6 @@ use std::sync::{Mutex, PoisonError};
 use crate::terminal::{ensure_vt_enabled, terminal_dimensions, terminal_num_colors};
 pub use bn_core_text::console_buffer::MAX_RGB_COLOR;
 use bn_core_text::console_buffer::{ShadowScreen, TRUECOLOR_COUNT, write_sgr_color};
-use bn_core_text::output_tail::OutputTail;
 
 const CLS: &str = "\x1b[2J\x1b[H";
 const BEEP: &str = "\x07";
@@ -59,18 +57,12 @@ impl ConsoleError {
             Self::Overflow => bn_catalog::text("frontend", "msg.result_overflows_integer").into(),
         }
     }
-}
 
-fn format_color_out_of_range(value: u32) -> String {
-    let hex = format!("0x{value:08X}");
-    bn_catalog::fill("console", "err.color_out_of_range", &[("value", &hex)])
-}
-
-impl ConsoleError {
     /// The failure with its identity's facts, for both backends (`bni`
     /// builds its diagnostic from it; natively the call site prints it).
     #[must_use]
     pub fn failure(&self) -> crate::RuntimeFailure {
+        let mod_text = |key| bn_catalog::text("modules", key).to_owned();
         let facts = match self {
             Self::Unavailable(detail) => vec![("detail", (*detail).to_owned())],
             Self::OutOfBounds {
@@ -82,19 +74,26 @@ impl ConsoleError {
                 ("index", format!("({column}, {row})")),
                 ("bound", format!("{columns} columns by {rows} rows")),
                 ("context", "the console window".to_owned()),
+                ("cause", mod_text("index_bounds.cause")),
+                ("help", mod_text("index_bounds.help")),
             ],
             Self::OutOfRange(value) => vec![("detail", format_color_out_of_range(*value))],
             Self::Output(error) => vec![("message", cannot_write_output(error))],
-            Self::Overflow => vec![(
-                "operation",
-                "converting the window size to INTEGER".to_owned(),
-            )],
+            Self::Overflow => vec![("operation", "converting the window size to INTEGER".into())],
         };
         crate::RuntimeFailure {
             code: self.code(),
             facts,
         }
     }
+}
+
+fn format_color_out_of_range(value: u32) -> String {
+    bn_catalog::fill(
+        "console",
+        "err.color_out_of_range",
+        &[("value", &format!("0x{value:08X}"))],
+    )
 }
 
 /// Format an input read error consistently across backends (`INPUT_ERROR`).
@@ -110,11 +109,9 @@ pub fn cannot_write_output(error: &impl std::fmt::Display) -> String {
 }
 
 fn validate_color(color: u32) -> Result<(), ConsoleError> {
-    if color > MAX_RGB_COLOR {
-        Err(ConsoleError::OutOfRange(color))
-    } else {
-        Ok(())
-    }
+    (color <= MAX_RGB_COLOR)
+        .then_some(())
+        .ok_or(ConsoleError::OutOfRange(color))
 }
 
 /// Session state shared by `bni` (`ConsoleProvider`) and `bnc` (`PROCESS_CONSOLE`).
@@ -747,73 +744,17 @@ pub fn libc_write_stdout(buf: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+#[path = "console_print_abi.rs"]
+mod print;
+
+pub use print::write_print_bytes;
+pub(crate) use print::{
+    TaskOutputScope, forward_task_output, run_task_capturing, write_task_error,
+};
+use print::{begin_print_line, take_print_line, to_task, write_standard_error};
+
 /// The stream code of an `EPRINT` line (`bn_rt_print_begin`); `0` is `PRINT`.
 const LINE_TO_STANDARD_ERROR: i32 = 1;
-
-thread_local! {
-    /// The `PRINT`/`EPRINT` line this thread is rendering: its stream code
-    /// and its text so far.
-    static LINE: RefCell<Option<(i32, Vec<u8>)>> = const { RefCell::new(None) };
-    /// The output of the task this thread runs, kept in order until the
-    /// caller forwards it.
-    static TASK: RefCell<Option<OutputTail>> = const { RefCell::new(None) };
-}
-
-/// What finished tasks wrote, forwarded by the next `AWAIT`.
-static FINISHED: Mutex<OutputTail> = Mutex::new(OutputTail::new());
-
-/// Appends `bytes` to the output of the task this thread runs: whether it
-/// runs one.
-fn to_task(error: bool, bytes: &[u8]) -> bool {
-    // After thread-local teardown (an exit handler) no task runs here.
-    TASK.try_with(|task| {
-        task.try_borrow_mut()
-            .ok()
-            .and_then(|mut slot| slot.as_mut().map(|output| output.push(error, bytes)))
-            .is_some()
-    })
-    .unwrap_or(false)
-}
-
-/// Writes a diagnostic to the standard error of the task this thread runs, or
-/// to the program's in a callback, whose output is not held.
-pub(crate) fn write_task_error(bytes: &[u8]) {
-    if !to_task(true, bytes) {
-        let _ = write_standard_error(bytes);
-    }
-}
-
-/// Keeps the output of the task this thread runs from [`Self::enter`] until
-/// it is dropped: it then puts back the output it replaced, also when the
-/// task unwinds, and hands the task's output to [`FINISHED`].
-pub(crate) struct TaskOutputScope(Option<OutputTail>);
-
-impl TaskOutputScope {
-    pub(crate) fn enter() -> Self {
-        forward_task_output_at_exit();
-        Self(TASK.with(|task| task.replace(Some(OutputTail::new()))))
-    }
-}
-
-impl Drop for TaskOutputScope {
-    fn drop(&mut self) {
-        let previous = self.0.take();
-        let mut written = TASK.with(|task| task.replace(previous)).unwrap_or_default();
-        FINISHED
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .append(written.take());
-    }
-}
-
-/// Runs a task job on this thread with its output kept for its caller
-/// (0.7.md, "Isolation and conformance"): what it prints and writes to the
-/// console reaches the process streams at the caller's next `AWAIT`, in the
-/// task's order.
-pub(crate) fn run_task_capturing(job: impl FnOnce()) {
-    let _scope = TaskOutputScope::enter();
-    job();
-}
 
 /// Forwards what finished tasks wrote when the process exits, so output no
 /// `AWAIT` forwarded is not lost; registered at the first task.
@@ -839,75 +780,12 @@ pub extern "C" fn bn_rt_task_output_forward() {
     let _ = std::panic::catch_unwind(forward_task_output);
 }
 
-/// Writes what finished tasks wrote, each part to its stream in order;
-/// standard output is flushed before a standard-error part (console.md).
-/// In a task, the parts join that task's own output.
-pub(crate) fn forward_task_output() {
-    let finished = FINISHED
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    // In a task, the parts and the count of dropped lines join its output.
-    let in_task = TASK
-        .try_with(|task| task.borrow().is_some())
-        .unwrap_or(false);
-    if in_task {
-        TASK.with(|task| {
-            if let Some(output) = task.borrow_mut().as_mut() {
-                output.append(finished);
-            }
-        });
-        return;
-    }
-    if let Some(notice) = finished.dropped_notice() {
-        let _ = write_standard_error(notice.as_bytes());
-    }
-    for (error, bytes) in finished.parts {
-        let _ = if error {
-            write_standard_error(&bytes)
-        } else {
-            libc_write_stdout(&bytes)
-        };
-    }
-}
-
-/// Flushes standard output, then writes `bytes` whole to standard error.
-fn write_standard_error(bytes: &[u8]) -> io::Result<()> {
-    let _ = flush_process_console();
-    libc_fflush()?;
-    let mut error = StandardStream::Error;
-    error.write_all(bytes)?;
-    error.flush()
-}
-
-/// Text a print helper produced: part of the open `PRINT`/`EPRINT` line,
-/// or, outside one, standard output.
-///
-/// # Errors
-///
-/// The operating-system error of the write.
-pub fn write_print_bytes(bytes: &[u8]) -> io::Result<()> {
-    let appended = LINE
-        .try_with(|line| {
-            line.borrow_mut()
-                .as_mut()
-                .map(|(_, text)| text.extend_from_slice(bytes))
-                .is_some()
-        })
-        .unwrap_or(false);
-    if appended {
-        Ok(())
-    } else {
-        libc_write_stdout(bytes)
-    }
-}
-
 /// Opens a `PRINT` line (`stream` 0) or an `EPRINT` line (`stream` 1) of a
 /// compiled program; the print helpers add to it until [`bn_rt_print_end`].
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT and EPRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_begin(stream: i32) {
-    let _ = LINE.try_with(|line| line.replace(Some((stream, Vec::new()))));
+    begin_print_line(stream);
 }
 
 /// Adds a NUL-terminated text to the open line.
@@ -953,7 +831,7 @@ pub extern "C" fn bn_rt_print_byte(byte: i32) {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT; fwrite has no safe API.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) -> i32 {
-    let Some((stream, bytes)) = LINE.try_with(RefCell::take).ok().flatten() else {
+    let Some((stream, bytes)) = take_print_line() else {
         return 0;
     };
     let error = stream == LINE_TO_STANDARD_ERROR;

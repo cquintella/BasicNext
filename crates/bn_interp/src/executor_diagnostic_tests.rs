@@ -1,8 +1,8 @@
-use super::{BinaryOp, default_span, division_by_zero};
+use super::{BinaryOp, division_by_zero};
 
 #[test]
 fn division_by_zero_preserves_operator_fact() {
-    let diagnostic = division_by_zero(BinaryOp::Percent, default_span());
+    let diagnostic = division_by_zero(BinaryOp::Percent, bn_source::Span::unknown());
     let spec = diagnostic
         .structured
         .expect("division-by-zero must use the structured catalog");
@@ -14,7 +14,7 @@ fn division_by_zero_preserves_operator_fact() {
 
 #[test]
 fn index_error_preserves_bound_and_context_facts() {
-    let diagnostic = super::super::index_out_of_bounds(4, 3, "vector", default_span());
+    let diagnostic = super::super::index_out_of_bounds(4, 3, "vector", bn_source::Span::unknown());
     let spec = diagnostic
         .structured
         .expect("index error must use the structured catalog");

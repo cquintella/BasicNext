@@ -10,7 +10,7 @@
 use super::*;
 
 /// Moves `diagnostic` and its labels to `span`, the program's call.
-pub(super) fn relocate(diagnostic: &mut Diagnostic, span: Span) {
+pub(crate) fn relocate(diagnostic: &mut Diagnostic, span: Span) {
     diagnostic.span = span;
     if let Some(structured) = &mut diagnostic.structured {
         for label in &mut structured.labels {

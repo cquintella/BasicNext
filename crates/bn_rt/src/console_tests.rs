@@ -58,6 +58,14 @@ fn failures_carry_the_facts_of_their_identity() {
             ("index", "(0, 1)".to_owned()),
             ("bound", "80 columns by 24 rows".to_owned()),
             ("context", "the console window".to_owned()),
+            (
+                "cause",
+                "the index is negative or greater than the available length".to_owned(),
+            ),
+            (
+                "help",
+                "use an index in the range zero through bound minus one".to_owned(),
+            ),
         ]
     );
     let names = |error: ConsoleError| {

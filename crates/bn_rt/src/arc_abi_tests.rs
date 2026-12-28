@@ -381,6 +381,29 @@ fn bn_rt_arc_box_library_rejects_mismatched_class_on_first_call() {
 }
 
 #[test]
+fn bn_rt_arc_is_library_handle_distinguishes_library_handles_from_objects() {
+    assert_eq!(bn_rt_arc_is_library_handle(0), 0);
+
+    let lib_class = c"#2.Int32";
+    let mut payload = 42_i64;
+    let lib_id = bn_rt_arc_register_library(lib_class.as_ptr(), (&raw mut payload).cast(), None);
+    assert_ne!(lib_id, 0);
+    assert_eq!(bn_rt_arc_is_library_handle(lib_id), 1);
+
+    let obj_class = c"Mine";
+    let mut obj_storage = [0_u64; 2];
+    let obj_id = bn_rt_arc_register(obj_class.as_ptr(), (&raw mut obj_storage).cast(), 1, 1);
+    assert_ne!(obj_id, 0);
+    assert_eq!(bn_rt_arc_is_library_handle(obj_id), 0);
+
+    assert_eq!(bn_rt_arc_release(lib_id, 1, 1), 0);
+    assert_eq!(bn_rt_arc_is_library_handle(lib_id), 0);
+
+    assert_eq!(bn_rt_arc_release(obj_id, 1, 1), 1);
+    assert_eq!(bn_rt_arc_finish_destroy(obj_id), 0);
+}
+
+#[test]
 #[allow(unsafe_code)] // Frees the outer retired box allocated by bn_rt_boxed_alloc.
 fn fresh_core_restores_outer_boxes_and_frees_leaked_inner_boxes() {
     let outer_box = bn_rt_boxed_alloc(16).cast::<i64>();

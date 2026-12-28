@@ -611,8 +611,6 @@ crates/bn_frontend/src/parser/expressions.rs	prose	parser error
 crates/bn_frontend/src/parser/expressions.rs	prose	pointer shape requires an integer literal
 crates/bn_frontend/src/parser/signatures.rs	prose	OVERRIDE immediately before FUNCTION (PUBLIC OVERRIDE FUNCTION Name)
 crates/bn_frontend/src/parser/signatures.rs	prose	expected ')' in function declaration
-crates/bn_frontend/src/parser/signatures.rs	prose	expected ')' in function declaration
-crates/bn_frontend/src/parser/signatures.rs	prose	expected AS in parameter
 crates/bn_frontend/src/parser/signatures.rs	prose	expected AS in parameter
 crates/bn_frontend/src/parser/signatures.rs	prose	expected AS return type in function declaration
 crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
@@ -620,7 +618,6 @@ crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
 crates/bn_frontend/src/parser/signatures.rs	prose	expected FUNCTION
 crates/bn_frontend/src/parser/signatures.rs	prose	expected function name
 crates/bn_frontend/src/parser/signatures.rs	prose	expected function name
-crates/bn_frontend/src/parser/signatures.rs	prose	expected parameter name
 crates/bn_frontend/src/parser/signatures.rs	prose	expected parameter name
 crates/bn_frontend/src/parser/signatures.rs	prose	trailing comma in FUNCTION parameters
 crates/bn_frontend/src/parser/statements.rs	prose	CONST accepts one binding name

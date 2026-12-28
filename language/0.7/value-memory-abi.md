@@ -72,19 +72,34 @@ and assignment"). Native layouts:
 | `INTEGER OR NULL` | `{ i1, i32 }` | field 0 `true` for `NULL` | implemented |
 | `FLOAT OR NA` | `{ i1, double }` | field 0 `true` for `NA` | implemented |
 | `T OR Error` and the `HOST.Net` / `FS.File` results | `{ i1, ptr, i64 }`, `{ i1, ptr }`, `{ i1, ptr, i32 }` | field 0 `true` for `Error` (field 1: error record) | implemented |
-| `Class OR NULL` | `ptr` | `null` for `NULL` | implemented |
+| `Class OR NULL`, `STRUCT OR NULL` | `ptr` | `null` for `NULL` | implemented |
 | `STRING OR NULL` | `{ i32 tag, ptr, i64 }` | `null` pointer for `NULL`; a STRING payload otherwise | implemented |
 | `STRING OR EOF` | `ptr` | payload of the static `EOF` sentinel (`@.bn_eof`, offset 16) or a STRING payload | implemented |
 | every other alternative | `{ i32, ptr, i64 }` | field 0: `bn_types::alternatives::member_code` of the member held | implemented |
 
-In the general layout, a pointer payload (`STRING` buffer, object, `Error` record,
-vector data) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
+In the general layout, a pointer payload (`STRING` buffer, object, `Error` record, function address,
+vector data, STRUCT storage) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
 by their signedness, `FLOAT64` bit-cast, `FLOAT32` extended to `double`,
 `BOOLEAN` as 0 or 1, a vector or string length. `NULL`, `NA` and `EOF` have no payload.
 Member codes depend only on the member, so moving a value between general
 layouts never rewrites its tag; a conversion happens only between a kept
 layout and the general one. Two class members share the object code; `IS`
 compares the class name the object carries, as virtual dispatch does.
+Function members share the function tag and compare by function address.
+
+The payload of a fixed vector or STRUCT points to storage of its own when
+kept in a binding, parameter, or field. A native function returning such
+an alternative receives a pointer to result storage from the caller. It
+copies the active aggregate there before returning the alternative value.
+References within that aggregate transfer with the returned value. A
+STRUCT in the existing native status layout uses its counted heap box.
+
+The compiler sets the destructor name with `bn_rt_library_destructor(member)`
+and receives the previous name for restoration. It starts a worker run with
+`bn_rt_library_task_enter(context)`, which restores the originating call
+from that task's context. The names and call-site pointers are borrowed from
+constants in the compiled program. The context lives until the worker
+finishes or the task is cancelled.
 
 ### ARC object ownership rows
 
@@ -141,7 +156,7 @@ The table below catalogs ownership and lifetime for all symbols declared in `BN_
 | **Nested fixed vectors** | `bn_rt_vector_nest(rows, leaves, source, dimensions, rank, element_bytes)` | `rows`, `leaves`: the row and element areas of the target's storage block (`{ [rows x { ptr, i32 }], [elements x T], [rank x i32] }`); `source`: the outermost rows of a vector of the same shape, or null; `dimensions`: `rank` (≥ 2) `i32`s inside the block | None; it links every row of the target to its own storage, then copies the elements of `source` (nothing when `source` is null or the target itself) | A copy never shares a row: each binding, argument, return buffer and `STATIC` owns its block |
 | **`Error` records** | `bn_rt_error_new(domain, code, operation, message, cause)`, `bn_rt_error_owner(status, owner)`, `bn_rt_error_take(failed, operation)`, `bn_rt_error_wrap(failed, value, operation)`, `bn_rt_error_field(error, field)`, `bn_rt_error_code`, `bn_rt_error_print`, `bn_rt_error_set_report`, `bn_rt_start_error(code, error)` | The constructor retains its four STRING operands. A failed native call supplies its canonical module through `owner` independently of the report. Status/flag copied; `operation` and `value` borrowed; the three texts of `set_report` are plain NUL-terminated strings a library built, borrowed for the call, never STRING payloads | A native `Error` is `{ i1 true, ptr, i64 code }` whose pointer is a refcounted runtime record (`Message`, `Operation`, `Cause`, `Domain`): `take` builds it from the failing call's recorded message and cause, `wrap` builds one from a plain message or retains and returns an existing record, and `field` reads 0 `Message`, 1 `Operation`, 2 `Cause`, 3 `Domain`, treating a non-record pointer as a plain message; `start_error` records the `START_ERROR` failure of an `Error` that `Start` returned, which the `Start` site reports (`bn_rt_trap_report_failure`) before the process ends with status 1, as on `bni` | Records share the refcount lifecycle (`bn_rt_str_retain` / `bn_rt_str_release`) and are freed when their last reference drops; `bn_rt` tracks live record addresses so a field read never misreads a plain string |
 | **Region size rule** | `bn_rt_region_length(low, high, element_bytes)` | The element count of `NEW T[n]` as an `i128` split into its low (`u64`) and high (`i64`) halves, and the element size in bytes, copied | `0` when the region may be allocated; `1` after recording `ALLOCATION_SIZE_INVALID` or `ALLOCATION_TOO_LARGE`, which the `NEW` site reports (`bn_rt_trap_report_failure`) | The same rule `bni` applies (`bn_rt::region_length`); no allocation is made here |
-| **ARC core** (emitted by `bnc`) | `bn_rt_arc_register(class, object, line, column)`, `bn_rt_arc_retain(id, line, column)`, `bn_rt_arc_release(id, line, column)`, `bn_rt_arc_finish_destroy(id)`, `bn_rt_arc_address(id)`, `bn_rt_arc_account_static(id)`, `bn_rt_arc_box_library(id, class)`, `bn_rt_alloc_checked(bytes)`, `bn_rt_boxed_alloc(bytes)`, `bn_rt_boxed_retain(rc)`, `bn_rt_boxed_release(rc)` | `class` is a borrowed `'static` NUL-terminated class-name constant; `object` is the object's address, kept as an opaque number; `line` and `column` (`u32`) are the source position of the operation, written only by `BN_ARC_TRACE`; an object id is one `u64` (slot index in the high 32 bits, generation in the low 32), copied; `rc` is the base pointer of a refcounted boxed aggregate (`[i64 rc][payload]`) | `register` returns the new id with one strong reference, or traps and exits non-zero on invalid class name, slot exhaustion, or unavailable thread core; `retain` returns `0`, `release` `1` when it dropped the last reference (the object is being destroyed: run its destruction, then `finish_destroy`) or `0`; while it is being destroyed, `release` does nothing and `retain` returns `-1` after recording `DESTRUCTOR_RECEIVER_ESCAPE` (BDFL decision, 2026-12-09); `finish_destroy` returns `0`; these return `-1` after recording an `INVALID_IR` failure for a dead id; `address` returns the registered address while the object is alive (or the header box pointer for a boxed library handle), else null; `account_static` records an object id as intentionally rooted in a `STATIC` binding at normal `Start` exit so exit-time leak checks do not misreport it; `box_library` returns the unique 16-byte `[class_ptr, core_id]` header box for a live library handle whose registered class matches `class` (allocating it on first use, freed when the slot ends), else null; `alloc_checked` allocates `bytes` (at least 1) or traps with `ALLOCATION_TOO_LARGE`; `boxed_alloc` allocates and tracks a thread-local refcounted box (`rc = 1`), `boxed_retain` returns `0` or `-1`, and `boxed_release` returns `1` (retiring the box before the caller destroys and frees it), `0`, or `-1` | One core per process (`bn_rt::arc::ArcCore`, the same type `bni` uses per interpreter), plus a thread-local live-box set for boxed aggregates so forged, freed, or cross-thread box pointers fail closed before dereferencing. The core never reads or writes object memory. A weak binding stores only the id (8 bytes, as a pointer) and reads the object through `address`, so it reads `NULL` from the start of the destruction on; a slot reused by a later object gets a new generation, so an old id never reaches an object again. Note: `bn_rt_arc_dump` and `bn_rt_arc_info` are runtime diagnostic helpers, not emitted by `bnc` compiler passes |
+| **ARC core** (emitted by `bnc`) | `bn_rt_arc_register(class, object, line, column)`, `bn_rt_arc_retain(id, line, column)`, `bn_rt_arc_release(id, line, column)`, `bn_rt_arc_finish_destroy(id)`, `bn_rt_arc_address(id)`, `bn_rt_arc_account_static(id)`, `bn_rt_arc_box_library(id, class)`, `bn_rt_arc_is_library_handle(id)`, `bn_rt_alloc_checked(bytes)`, `bn_rt_boxed_alloc(bytes)`, `bn_rt_boxed_retain(rc)`, `bn_rt_boxed_release(rc)` | `class` is a borrowed `'static` NUL-terminated class-name constant; `object` is the object's address, kept as an opaque number; `line` and `column` (`u32`) are the source position of the operation, written only by `BN_ARC_TRACE`; an object id is one `u64` (slot index in the high 32 bits, generation in the low 32), copied; `rc` is the base pointer of a refcounted boxed aggregate (`[i64 rc][payload]`) | `register` returns the new id with one strong reference, or traps and exits non-zero on invalid class name, slot exhaustion, or unavailable thread core; `retain` returns `0`, `release` `1` when it dropped the last reference (the object is being destroyed: run its destruction, then `finish_destroy`) or `0`; while it is being destroyed, `release` does nothing and `retain` returns `-1` after recording `DESTRUCTOR_RECEIVER_ESCAPE` (BDFL decision, 2026-12-09); `finish_destroy` returns `0`; these return `-1` after recording an `INVALID_IR` failure for a dead id; `address` returns the registered address while the object is alive (or the header box pointer for a boxed library handle), else null; `account_static` records an object id as intentionally rooted in a `STATIC` binding at normal `Start` exit so exit-time leak checks do not misreport it; `box_library` returns the unique 16-byte `[class_ptr, core_id]` header box for a live library handle whose registered class matches `class` (allocating it on first use, freed when the slot ends), else null; `is_library_handle` returns `1` when `id` names a live library handle in the thread's ARC core and `0` otherwise (zero, released, or an ordinary Basic Next `CLASS`); `alloc_checked` allocates `bytes` (at least 1) or traps with `ALLOCATION_TOO_LARGE`; `boxed_alloc` allocates and tracks a thread-local refcounted box (`rc = 1`), `boxed_retain` returns `0` or `-1`, and `boxed_release` returns `1` (retiring the box before the caller destroys and frees it), `0`, or `-1` | One core per process (`bn_rt::arc::ArcCore`, the same type `bni` uses per interpreter), plus a thread-local live-box set for boxed aggregates so forged, freed, or cross-thread box pointers fail closed before dereferencing. The core never reads or writes object memory. A weak binding stores only the id (8 bytes, as a pointer) and reads the object through `address`, so it reads `NULL` from the start of the destruction on; a slot reused by a later object gets a new generation, so an old id never reaches an object again. Note: `bn_rt_arc_dump` and `bn_rt_arc_info` are runtime diagnostic helpers, not emitted by `bnc` compiler passes |
 | **BNSqlite Database Operations** | `bn_rt_sqlite_open`, `bn_rt_sqlite_open_read_only`, `bn_rt_sqlite_open_existing`, `bn_rt_sqlite_close`, `bn_rt_sqlite_retain`, `bn_rt_sqlite_exec`, `bn_rt_sqlite_query`, `bn_rt_sqlite_begin`, `bn_rt_sqlite_commit`, `bn_rt_sqlite_rollback`, `bn_rt_sqlite_changes`, `bn_rt_sqlite_last_insert_rowid` | Path/SQL `ptr` borrowed NUL-terminated UTF-8; connection handle `u64` copied | Status code `i32` (0 = OK); out pointer receives `u64` connection handle or `u64` DataFrame handle; `changes`/`last_insert_rowid` return `i64` | `bn_rt_sqlite_close`, `bn_rt_sqlite_retain` closes SQLite connection and releases file locks; operations on closed handles fail with `Sqlite.CLOSED`; query returns registered `BNDataFrameHandle` owned by caller |
 | **BNFfi Foreign Function Interface** | `bn_rt_ffi_new_record`, `bn_rt_ffi_release`, `bn_rt_ffi_set_*`, `bn_rt_ffi_get_*`, `bn_rt_ffi_args_new`, `bn_rt_ffi_args_add`, `bn_rt_ffi_args_count`, `bn_rt_ffi_call`, `bn_rt_ffi_handle_result_value`, `bn_rt_ffi_handle_read_string`, `bn_rt_ffi_array_read_from`, `bn_rt_ffi_array_write_to` | Record handles `u64`, values scalar or string/array `ptr` | Status code `i32` (0 = OK) or scalar result; out pointers populated for strings | Zero leaks: records freed on `bn_rt_ffi_release`; dynamic calls executed via `libffi` without holding runtime locks |
 
@@ -213,6 +228,8 @@ Interpret and compile must agree on these observables for the support subset.
   - A library may keep `socket_reserve` and `socket_release` and call them with a null `host`, on any thread and outside a library call: they are valid for the life of the process.
   - A library checks the table's `abi_version` and readable `size` before calling a slot.
 
+- **Borrowed region identity** (BDFL decision, 2026-12-28). The optional `borrowed_region_id(host, parameter) -> u64` slot follows `socket_release` in `bn_host_v1`. In an interpreter library call, the zero-based binding parameter index identifies a region only when a constructor is receiving a pinned buffer for that region. The slot returns the region's ARC identity, or `0` if there is none. It neither retains the region nor exposes its address. The library checks the table's version and size before calling the slot. A library that needs a borrow to outlive the call refuses it if the host cannot supply its identity. Compiled regions already carry their ARC identity in their allocation header.
+
 ### 3. Method dispatch, interfaces, and static initialization
 
 - How method / interface dispatch selects the implementation (vtable, dictionary, IR-level call targets).
@@ -273,6 +290,11 @@ One rule holds for every such member: **a non-zero status is never data**
 - A member that declares no `Error` alternative cannot return one: every
   non-zero status of `FLOAT OR NA` stops the program, so a broken provider
   contract is never read as `NA` or as a value.
+- `FLOAT OR NA` is the only `T OR NA` result a native member may have (BDFL
+  decision, 2026-12-26). `OR NA` over any other type, `FLOAT32` included, is
+  `BINDING_INVALID` before the program runs, declared by the module signature
+  or by a `native` record, with or without a `stop` record; `T OR NA OR Error`
+  is not restricted by this rule.
 - A `stop` record names the member and, optionally, the diagnostics it may
   stop with (`stop<TAB>Member<TAB>ID+ID`). Without diagnostics
   (`stop<TAB>Member`) the member still crosses with a status: its failures
@@ -452,6 +474,8 @@ bn_rt_file_open
 bn_rt_file_new
 bn_rt_trap_report
 bn_rt_trap_report_failure
+bn_rt_library_destructor
+bn_rt_library_task_enter
 bn_rt_stack_check
 bn_rt_vector_nest
 bn_rt_alloc_checked
@@ -459,6 +483,7 @@ bn_rt_arc_account_static
 bn_rt_arc_account_visit
 bn_rt_arc_address
 bn_rt_arc_box_library
+bn_rt_arc_is_library_handle
 bn_rt_arc_finish_destroy
 bn_rt_arc_register
 bn_rt_arc_release

@@ -8,6 +8,8 @@
 //! only fills the facts known when the trap fires and prints the text. No
 //! catalog text lives here.
 
+use crate::task_abi::{STATUS_STOPPED, STATUS_TASK_FAILED};
+use bn_abi::callback::BnCallbackError;
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
@@ -216,12 +218,14 @@ pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
 }
 
 /// The text for `failure`: the set's entry for its code with the facts in
-/// its slots, or `error[CODE]: facts` when the set has no such entry.
+/// its slots, or `error[CODE]: facts` when the set has no such entry. The place
+/// of a failure in a library body is filled before the facts, which may hold
+/// any character.
 fn failure_text(set: &str, failure: &RuntimeFailure) -> String {
     set.split(ENTRY)
         .find_map(|entry| {
             let (code, text) = entry.split_once(CODE_END)?;
-            (code == failure.code).then(|| fill_named(text, &failure.facts))
+            (code == failure.code).then(|| fill_named(&at_call_site(text), &failure.facts))
         })
         .unwrap_or_else(|| {
             let facts = failure
@@ -283,20 +287,18 @@ fn fill(text: &str, facts: [i128; 2]) -> String {
 const CALL_SITE: char = '\u{3}';
 /// Starts a note line of such a trap: it takes the call site's indent.
 const NOTE_INDENT: char = '\u{4}';
-/// Stands, in a call site's location block, for the label after its carets.
-const SITE_LABEL: char = '\u{5}';
-/// Ends, in a library trap, the label that follows [`CALL_SITE`]: the trap's
-/// own label, which fills [`SITE_LABEL`].
+/// Ends the label that follows the call-site placeholder.
 const LABEL_END: char = '\u{6}';
 /// Separates a call site's location block from its note indent.
 const SITE_FIELD: char = '\u{1f}';
 
 thread_local! {
-    /// The location of this thread's call into a library member written in
-    /// BN, `block\u{1f}indent`, set by emitted code around the call. Each
+    /// This thread's call into a library member written in BN,
+    /// `encoded location, indent, member and label offset`: its location and how a stop names it, set by emitted code around the call. Each
     /// thread has its own: an `ASYNC` task's call never moves the place a
     /// trap on another thread is reported at.
     static LIBRARY_CALL_SITE: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
+    static LIBRARY_DESTRUCTOR: Cell<*const c_char> = const { Cell::new(std::ptr::null()) };
 }
 
 /// Sets the calling thread's call site, the one a trap inside a library body
@@ -308,27 +310,81 @@ pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char 
     LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
 }
 
+/// The call-site constant currently in use, whose storage is in the executable.
+pub(crate) fn current_library_call_site() -> *const c_char {
+    LIBRARY_CALL_SITE
+        .try_with(Cell::get)
+        .unwrap_or(std::ptr::null())
+}
+
+/// Names the destructor running for an implicit release, and returns the
+/// previous name. An explicit call site still takes precedence.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_library_destructor(member: *const c_char) -> *const c_char {
+    crate::ffi_boundary_abi::guarded(std::ptr::null(), || {
+        LIBRARY_DESTRUCTOR
+            .try_with(|slot| slot.replace(member))
+            .unwrap_or(std::ptr::null())
+    })
+}
+
+#[allow(unsafe_code, reason = "reads a generated diagnostic constant")]
+fn constant_text(text: *const c_char) -> String {
+    if text.is_null() || !text.is_aligned() {
+        return String::new();
+    }
+    // SAFETY: emitted code passes a NUL-terminated constant that lives
+    // as long as the program.
+    unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn call_site_text() -> String {
+    constant_text(current_library_call_site())
+}
+
+/// The name of the explicitly called member, or the destructor an implicit
+/// release reached when there is no explicitly called member.
+pub(crate) fn called_member() -> Option<String> {
+    call_site_text()
+        .split(SITE_FIELD)
+        .nth(2)
+        .filter(|member| !member.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let member = constant_text(
+                LIBRARY_DESTRUCTOR
+                    .try_with(Cell::get)
+                    .unwrap_or(std::ptr::null()),
+            );
+            (!member.is_empty()).then_some(member)
+        })
+}
+
 /// `text` with a library trap's marks replaced by the current call site.
-#[allow(unsafe_code)] // Reads the call site's NUL-terminated constant.
 fn at_call_site(text: &str) -> String {
     if !text.contains(CALL_SITE) {
         return text.to_owned();
     }
-    let site = LIBRARY_CALL_SITE.with(Cell::get);
-    let site = if site.is_null() {
-        String::new()
-    } else {
-        // SAFETY: emitted code passes a NUL-terminated constant that lives
-        // as long as the program.
-        unsafe { CStr::from_ptr(site) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let (block, indent) = site.split_once(SITE_FIELD).unwrap_or((site.as_str(), "  "));
+    let site = call_site_text();
+    let mut fields = site.split(SITE_FIELD);
+    let mut block = fields
+        .next()
+        .and_then(bn_types::text::unhex)
+        .unwrap_or_default();
+    let indent = fields.next().unwrap_or("  ");
+    let offset = fields
+        .nth(1)
+        .and_then(|offset| offset.parse::<usize>().ok());
     let (head, rest) = text.split_once(CALL_SITE).unwrap_or((text, ""));
     let (label, notes) = rest.split_once(LABEL_END).unwrap_or(("", rest));
-    let block = block.replace(SITE_LABEL, label);
-    format!("{head}{block}{notes}").replace(NOTE_INDENT, indent)
+    if let Some(offset) = offset.filter(|offset| block.is_char_boundary(*offset)) {
+        block.insert_str(offset, label);
+    }
+    let notes = notes.replace(NOTE_INDENT, indent);
+    format!("{head}{block}{notes}")
 }
 
 /// Prints the diagnostic of a trap site to standard error. The emitted code
@@ -365,6 +421,69 @@ pub fn report(text: *const c_char, [first, second]: [i128; 2]) {
     // SAFETY: emitted code passes a NUL-terminated constant.
     let text = unsafe { CStr::from_ptr(text) }.to_string_lossy();
     end_run_or_program(&at_call_site(&fill(&text, [first, second])));
+}
+
+/// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on
+/// both backends.
+#[must_use]
+pub fn stopped_message(code: i32) -> String {
+    bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
+}
+
+/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
+/// failing status its trampoline returns: `TASK_FAILED`, which no returned
+/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
+/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
+    let text = crate::trap_abi::take_ended().unwrap_or_default();
+    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+}
+
+/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
+#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
+pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
+    if !out_error.is_null() && out_error.is_aligned() {
+        let text =
+            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
+        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_TASK_FAILED.cast_unsigned(),
+                cause: text(cause),
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_TASK_FAILED.cast_unsigned()
+}
+
+/// Writes the `STOPPED` outcome of a task that ran `STOP code` to
+/// `out_error` and returns the failing status a task trampoline returns.
+/// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
+#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
+    if !out_error.is_null() {
+        let message = stopped_message(code);
+        let text = crate::string::c_string_from_bytes(message.as_bytes());
+        let length = if text.is_null() {
+            0
+        } else {
+            u32::try_from(message.len()).unwrap_or(u32::MAX)
+        };
+        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
+        unsafe {
+            *out_error = BnCallbackError {
+                code: STATUS_STOPPED.cast_unsigned(),
+                message: text,
+                message_length: length,
+                ..BnCallbackError::empty()
+            };
+        }
+    }
+    STATUS_STOPPED.cast_unsigned()
 }
 
 #[cfg(test)]

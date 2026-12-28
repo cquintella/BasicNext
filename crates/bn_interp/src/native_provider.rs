@@ -15,7 +15,7 @@ use bn_ir::binding::{
     AbiType, BindingTable, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
 use bn_rt::Policy;
-use bn_source::{Position, Revision, SourceId, Span};
+use bn_source::Span;
 use bn_value::Value;
 
 use crate::LibraryCall;
@@ -25,7 +25,8 @@ mod dynamic;
 mod marshal;
 use dynamic::{EntryTarget, dynamic_entry};
 use marshal::{
-    error_value, finish, handle_argument, int_argument, library_call, marshal_with_pins,
+    CallFailure, error_value, finish, handle_argument, int_argument, library_call,
+    marshal_with_pins,
 };
 
 /// Finds the thunk of one native symbol.
@@ -266,12 +267,13 @@ impl NativeProvider {
         arguments: &[Value],
     ) -> Result<Value, Diagnostic> {
         // A host calling a library outside a program has no source location.
-        let span = call_span();
+        let span = Span::unknown();
         let ready = self.find(member_id, member, span)?;
         if ready.constructor {
             return Ok(Value::Null);
         }
         self.call_member(host, ready, arguments, span)
+            .map_err(|failure| failure.diagnose(ready, None, span))
             .map(|(value, _written)| value)
     }
 
@@ -297,7 +299,7 @@ impl NativeProvider {
         ready: &Member,
         arguments: &[Value],
         span: Span,
-    ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
+    ) -> Result<(Value, Vec<Vec<Value>>), CallFailure> {
         self.call_member_with_pins(host, ready, arguments, &[], None, span)
     }
 
@@ -309,7 +311,7 @@ impl NativeProvider {
         pinned_args: &[(usize, bn_abi::thunk::VectorArgument)],
         callback_host: Option<&CallbackHost<'_>>,
         span: Span,
-    ) -> Result<(Value, Vec<Vec<Value>>), Diagnostic> {
+    ) -> Result<(Value, Vec<Vec<Value>>), CallFailure> {
         let marshalled = marshal_with_pins(
             &ready.entry,
             arguments,
@@ -323,6 +325,7 @@ impl NativeProvider {
         if let Some(arc) = host.arc {
             frame.set_arc(arc);
         }
+        frame.record_borrowed_regions(pinned_args.iter().map(|(index, _)| *index), arguments);
         let outcome = frame.with_context(|ctx| ready.entry.call(ctx, &marshalled.arguments));
         let report = frame.report_texts();
         let written = marshalled.written_regions();
@@ -433,6 +436,17 @@ impl NativeProvider {
         arguments: &[Value],
         span: Span,
     ) -> Result<Value, Diagnostic> {
+        self.call_with_regions(core, ready, arguments, span)
+            .map_err(|failure| failure.diagnose(ready, core.called_member().as_deref(), span))
+    }
+
+    fn call_with_regions(
+        &self,
+        core: &mut dyn CoreContext,
+        ready: &Member,
+        arguments: &[Value],
+        span: Span,
+    ) -> Result<Value, CallFailure> {
         self.refresh_pinned_regions(core.memory(), span)?;
         let policy = core.policy().clone();
         let files = core.host().library_files();
@@ -451,18 +465,23 @@ impl NativeProvider {
         let callback_host = callback_env
             .as_ref()
             .map(|(module, host, sink)| (module, host, sink.clone()));
-        let value = if ready.has_regions
+        let pins = ready.has_regions
             && ready.constructor
             && matches!(
                 ready.entry.result(),
                 ResultShape::Handle | ResultShape::HandleOrError
-            ) {
-            let pinned_args = self.pin_constructor_regions(
-                ready.entry.parameters(),
-                arguments,
-                core.memory(),
-                span,
-            )?;
+            );
+        let value = if pins || !ready.has_regions {
+            let pinned_args = if pins {
+                self.pin_constructor_regions(
+                    ready.entry.parameters(),
+                    arguments,
+                    core.memory(),
+                    span,
+                )?
+            } else {
+                Vec::new()
+            };
             let (output, arc) = core.output_and_arc();
             let (value, _) = self.call_member_with_pins(
                 CallHost {
@@ -474,22 +493,6 @@ impl NativeProvider {
                 ready,
                 arguments,
                 &pinned_args,
-                callback_host.as_ref(),
-                span,
-            )?;
-            value
-        } else if !ready.has_regions {
-            let (output, arc) = core.output_and_arc();
-            let (value, _) = self.call_member_with_pins(
-                CallHost {
-                    output,
-                    arc: Some(arc),
-                    policy,
-                    files: std::sync::Arc::clone(&files),
-                },
-                ready,
-                arguments,
-                &[],
                 callback_host.as_ref(),
                 span,
             )?;
@@ -598,6 +601,7 @@ impl NativeProvider {
             Err(diag) => return Some(Err(diag)),
         };
         let output_sink = core.register_async_output();
+        let origin = core.async_library_origin(task, span);
         let (module, host) = (core.module().clone(), core.host().fork_for_task());
         let callback = crate::library_call::build_async_callback(
             module,
@@ -606,6 +610,7 @@ impl NativeProvider {
             core.output_and_arc().1,
             host,
             Some(output_sink),
+            origin,
         );
         let policy = core.policy().clone();
         let files = core.host().library_files();
@@ -623,7 +628,11 @@ impl NativeProvider {
             )
         });
         let report = frame.report_texts();
-        Some(finish(outcome, &report, &self.library, ready, span))
+        drop(frame);
+        Some(
+            finish(outcome, &report, &self.library, ready, span)
+                .map_err(|failure| failure.diagnose(ready, core.called_member().as_deref(), span)),
+        )
     }
 
     /// Statelessly awaits an asynchronous task (`&self`).
@@ -904,7 +913,7 @@ fn shape(path: &str, symbol: &str) -> Diagnostic {
 }
 
 fn invalid(path: &str, detail: String) -> Diagnostic {
-    let span = call_span();
+    let span = Span::unknown();
     match Diagnostic::structured(
         bn_diag::DiagId::BINDING_INVALID,
         vec![
@@ -925,17 +934,6 @@ fn invalid(path: &str, detail: String) -> Diagnostic {
             structured: None,
         },
     }
-}
-
-fn call_span() -> Span {
-    let position = Position {
-        source_id: SourceId::UNKNOWN,
-        revision: Revision::UNKNOWN,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    Span::new(position, position)
 }
 
 /// Builds a native provider from a pre-resolved [`BindingTable`] and thunk

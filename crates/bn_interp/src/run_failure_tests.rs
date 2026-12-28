@@ -4,8 +4,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use super::RunFailures;
+use crate::runtime_error;
 use crate::task_output::TaskOutput;
-use crate::{default_span, runtime_error};
 use bn_diag::DiagId;
 
 /// What `output` holds, as one text.
@@ -25,7 +25,7 @@ fn a_diagnostic_of_the_program_ends_the_run_only() {
     let diagnostic = runtime_error(
         DiagId::INVALID_DATE,
         "x is not a valid DATE",
-        default_span(),
+        bn_source::Span::unknown(),
     );
     let cause = failures.end_run(diagnostic, &output);
     assert_eq!(cause, "INVALID_DATE: Invalid date: x is not a valid DATE");
@@ -42,7 +42,11 @@ fn a_failure_of_the_runtime_ends_the_program_once() {
     let output = TaskOutput::default();
     let shared = failures.clone();
     for detail in ["first", "second"] {
-        let broken = runtime_error(DiagId::LIBRARY_CONTRACT_BROKEN, detail, default_span());
+        let broken = runtime_error(
+            DiagId::LIBRARY_CONTRACT_BROKEN,
+            detail,
+            bn_source::Span::unknown(),
+        );
         let cause = shared.end_run(broken, &output);
         assert!(cause.starts_with("LIBRARY_CONTRACT_BROKEN: "), "{cause}");
     }

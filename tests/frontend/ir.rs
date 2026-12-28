@@ -270,22 +270,7 @@ fn validate_rejects_a_dangling_block_target() {
             weak_symbols: std::collections::HashSet::default(),
             symbol_names: std::collections::HashMap::default(),
             jumps: std::collections::HashMap::default(),
-            span: bn_source::Span::new(
-                bn_source::Position {
-                    source_id: bn_source::Position::UNKNOWN_SOURCE,
-                    revision: bn_source::Position::UNKNOWN_REVISION,
-                    offset: 0,
-                    line: 1,
-                    column: 1,
-                },
-                bn_source::Position {
-                    source_id: bn_source::Position::UNKNOWN_SOURCE,
-                    revision: bn_source::Position::UNKNOWN_REVISION,
-                    offset: 0,
-                    line: 1,
-                    column: 1,
-                },
-            ),
+            span: bn_source::Span::unknown(),
         }],
         ..Module::default()
     };

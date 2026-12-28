@@ -38,7 +38,7 @@ fn dynamic_shape_preserves_region_and_vector_element_types_and_rejects_unsupport
 
     let layout = crate::native_vector::Layout::of("FLOAT").expect("FLOAT layout");
     let mut held = Vec::new();
-    let span = crate::native_provider::call_span();
+    let span = bn_source::Span::unknown();
     let packed = layout
         .pack(&[], &mut held, span)
         .expect("pack empty FLOAT[]");

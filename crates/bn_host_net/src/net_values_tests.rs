@@ -9,7 +9,7 @@ fn malformed_address_shape_returns_diagnostic() {
             vec![Value::String("127.0.0.1".into()), Value::Null],
         ),
     };
-    let error = net_address(&value, bn_interp::default_span())
+    let error = net_address(&value, bn_source::Span::unknown())
         .expect_err("extra address slot must be rejected");
     assert_eq!(error.code, "TYPE_MISMATCH");
 }

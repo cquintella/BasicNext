@@ -36,14 +36,8 @@ pub(crate) fn emit_user_signature(
     let params = storage
         .into_iter()
         .chain(
-            (0..function.parameters.len())
-                .zip(&function.parameters)
-                .map(|(index, symbol)| {
-                    (
-                        parameter_type(function, *symbol, analysis),
-                        format!("p{index}"),
-                    )
-                }),
+            (function.parameters.iter().enumerate())
+                .map(|(index, parameter)| (parameter_type(parameter), format!("p{index}"))),
         )
         .collect();
     let mut signature =
@@ -59,56 +53,36 @@ pub(crate) fn store_parameters(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     function: &Function,
-    analysis: &LoweringAnalysis<'_>,
     symbol_names: &HashMap<SymbolId, usize>,
 ) {
-    for (index, symbol) in function.parameters.iter().enumerate() {
-        let Some(&slot) = symbol_names.get(symbol) else {
+    for (index, parameter) in function.parameters.iter().enumerate() {
+        let Some(&slot) = symbol_names.get(&parameter.symbol) else {
             continue;
         };
         let incoming = LlvmOperand::reg(format!("p{index}"));
         // A vector argument is a copy: the callee owns its elements.
         let storage = LlvmOperand::reg(format!("vstore{slot}"));
-        let value = (analysis.symbols.get(symbol))
-            .and_then(|ty| vectors::emit_vector_copy(text, module, &storage, &incoming, ty));
+        let value = vectors::emit_binding_copy(text, module, &storage, &incoming, &parameter.ty)
+            .unwrap_or(incoming);
+        let value =
+            if let Some((_, owner)) = crate::alternative_structs::member(module, &parameter.ty) {
+                let storage = LlvmOperand::reg(format!("structslot{slot}"));
+                crate::alternative_structs::relocate(text, &owner, &parameter.ty, value, storage)
+            } else {
+                value
+            };
         text.emit(LlvmInst::store(
-            parameter_type(function, *symbol, analysis),
-            value.unwrap_or(incoming),
+            parameter_type(parameter),
+            value,
             LlvmOperand::reg(format!("s{slot}")),
         ));
     }
 }
 
-/// The LLVM type of a parameter: its symbol's type, else the type of a
-/// load or store of it, else `ptr` (object and `SELF` parameters may be
-/// unused in the body, e.g. `Animal.Speak`).
-fn parameter_type<'a>(
-    function: &'a Function,
-    symbol: SymbolId,
-    analysis: &'a LoweringAnalysis<'a>,
-) -> crate::ir::LlvmType {
-    analysis
-        .symbols
-        .get(&symbol)
-        .and_then(llvm_type)
-        .or_else(|| parameter_semantic_type(function, symbol).and_then(llvm_type))
-        .unwrap_or(LlvmType::Ptr)
-}
-
-fn parameter_semantic_type(function: &Function, symbol: SymbolId) -> Option<&Type> {
-    function
-        .blocks
-        .iter()
-        .flat_map(|block| &block.instructions)
-        .find_map(|instruction| match instruction {
-            Instruction::Load {
-                symbol: loaded, ty, ..
-            } if *loaded == symbol => Some(ty),
-            Instruction::Store {
-                symbol: stored, ty, ..
-            } if *stored == symbol => Some(ty),
-            _ => None,
-        })
+/// The LLVM type of a parameter: `ptr` when its declared type has no native
+/// form of its own.
+fn parameter_type(parameter: &bn_ir::Parameter) -> LlvmType {
+    llvm_type(&parameter.ty).unwrap_or(LlvmType::Ptr)
 }
 
 /// The operand passed for `argument` to a parameter of LLVM type
@@ -227,6 +201,24 @@ fn call_operand(
     coerce_to_type(text, analysis.module, argument, arg_ty, param_ty)
 }
 
+/// Whether the class of the first argument, the receiver, may pick the function
+/// a call of `name` runs.
+pub(crate) fn is_dispatched(
+    module: &Module,
+    name: &str,
+    arguments: &[ValueId],
+    analysis: &LoweringAnalysis<'_>,
+) -> bool {
+    !name.starts_with("@super:")
+        && !matches!(
+            module.kind_of(name),
+            Some(FunctionKind::Constructor | FunctionKind::FieldInit | FunctionKind::Init)
+        )
+        && arguments.first().is_some_and(|receiver| {
+            (analysis.values.get(receiver)).is_some_and(|ty| llvm_type(ty) == Some(LlvmType::Ptr))
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_user_call(
     text: &mut crate::ir::LlvmModule,
@@ -238,7 +230,6 @@ pub(crate) fn lower_user_call(
     analysis: &LoweringAnalysis<'_>,
     state: &mut EmissionState,
 ) {
-    let is_super = name.starts_with("@super:");
     let mut resolved = name.strip_prefix("@super:").unwrap_or(name);
     // `Interface.Method` has no body: every receiver is one of the classes
     // that implement it, so the last implementation is the fallback of the
@@ -277,24 +268,13 @@ pub(crate) fn lower_user_call(
         text,
         module,
         destination,
-        resolved,
         callee,
         arguments,
         analysis,
         state,
     );
     let method = resolved.rsplit('.').next().unwrap_or(resolved);
-    let virtualish = !is_super
-        && !matches!(
-            module.kind_of(resolved),
-            Some(FunctionKind::Constructor | FunctionKind::FieldInit | FunctionKind::Init)
-        )
-        && !arguments.is_empty()
-        && analysis
-            .values
-            .get(&arguments[0])
-            .is_some_and(|ty| llvm_type(ty) == Some(LlvmType::Ptr));
-    if virtualish {
+    if is_dispatched(module, name, arguments, analysis) {
         let static_type = name
             .strip_prefix("@super:")
             .unwrap_or(name)
@@ -333,7 +313,7 @@ pub(crate) fn lower_user_call(
     } else {
         // A vector result of a body that does not write caller storage
         // (`return_storage`) is copied out of it at once.
-        let relocated = vectors::returned_vector(&callee.return_type).is_some()
+        let relocated = vectors::has_fixed_storage(&callee.return_type)
             && super::return_storage::storage_of(module, callee).is_none();
         let raw = format!("v{}{}", if relocated { "raw" } else { "" }, destination.0);
         text.assign(raw.clone(), call);
@@ -528,7 +508,6 @@ fn prepare_user_args(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     destination: ValueId,
-    resolved: &str,
     callee: &bn_ir::Function,
     arguments: &[ValueId],
     analysis: &LoweringAnalysis<'_>,
@@ -546,17 +525,12 @@ fn prepare_user_args(
             &storage,
         ));
     }
-    for (index, (argument, param_symbol)) in arguments.iter().zip(&callee.parameters).enumerate() {
+    for (argument, parameter) in arguments.iter().zip(&callee.parameters) {
         let arg_ty = analysis
             .values
             .get(argument)
             .expect("validated call argument type");
-        // The type the signature declares (`emit_user_signature`): a parameter
-        // the callee never reads takes its declared type.
-        let declared = super::analysis::declared_parameter(module, resolved, index);
-        let param_ty = parameter_semantic_type(callee, *param_symbol)
-            .or(declared.as_ref())
-            .unwrap_or(arg_ty);
+        let param_ty = &parameter.ty;
         if llvm_type(param_ty) == Some(crate::layout::optional_float_ty())
             || (llvm_type(arg_ty) == Some(crate::layout::optional_float_ty())
                 && matches!(param_ty, Type::Float(_) | Type::FloatLiteral))
@@ -573,7 +547,7 @@ fn prepare_user_args(
             args.push((LlvmType::Double, LlvmOperand::reg(temp)));
             continue;
         }
-        let param_llvm = llvm_type(param_ty).unwrap_or(LlvmType::Ptr);
+        let param_llvm = parameter_type(parameter);
         let operand = call_operand(
             text,
             destination,
@@ -640,7 +614,6 @@ fn emit_mixed_dispatch_branch(
                 text,
                 module,
                 destination,
-                symbol,
                 callee,
                 arguments,
                 analysis,

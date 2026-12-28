@@ -13,41 +13,40 @@ use bn_ir::{Module, ValueId};
 use bn_types::Type;
 
 use super::*;
+use crate::alternative_equality::{compares_identity, emit_alternatives_equal};
 use crate::ir::{BinaryOp, FCmpCond, ICmpCond, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::{
-    class_layout_fields, field_byte_offset, is_struct_type, llvm_type, struct_owner, vector_ty,
+    class_layout_fields, field_byte_offset, handle_result_ty, is_struct_type, llvm_type,
+    struct_owner, vector_ty,
 };
-use crate::runtime_abi::STR_EQ;
+use crate::runtime_abi::{ERROR_FIELD, STR_EQ};
+
+/// The field of an `Error` record that `bn_rt_error_field` reads as `Message`.
+const ERROR_MESSAGE: i64 = 0;
 
 /// Above this length a vector compare is one `memcmp` (integer elements) or
 /// one counted loop. At or below it, each element is compared in place.
 const VECTOR_COMPARE_UNROLL_LIMIT: u64 = 16;
 
-/// Whether comparing `ty` emits `memcmp` for a long integer vector, including
-/// one nested inside a wider vector.
-pub(crate) fn vector_needs_memcmp(ty: &Type) -> bool {
-    let Type::Vector {
-        element,
-        dimensions,
-    } = ty
-    else {
-        return false;
-    };
-    let count = dimensions.first().copied().unwrap_or(0);
-    if dimensions.len() == 1
-        && count > VECTOR_COMPARE_UNROLL_LIMIT
-        && integer_element_bytes(element).is_some()
-    {
-        return true;
+/// Whether comparing `ty` emits `memcmp`: it is, or it has inside, a long
+/// integer vector.
+pub(crate) fn needs_memcmp(module: &Module, ty: &Type) -> bool {
+    match ty {
+        Type::Vector {
+            element,
+            dimensions,
+        } => {
+            let count = dimensions.last().copied().unwrap_or(0);
+            count > VECTOR_COMPARE_UNROLL_LIMIT && integer_element_bytes(element).is_some()
+                || needs_memcmp(module, element)
+        }
+        Type::Alternative(members) => members.iter().any(|member| needs_memcmp(module, member)),
+        _ => struct_owner(module, ty).is_some_and(|owner| {
+            class_layout_fields(module, &owner)
+                .iter()
+                .any(|field| needs_memcmp(module, &field.ty))
+        }),
     }
-    if dimensions.len() > 1 {
-        let inner = Type::Vector {
-            element: element.clone(),
-            dimensions: dimensions[1..].to_vec(),
-        };
-        return vector_needs_memcmp(&inner);
-    }
-    false
 }
 
 fn integer_element_bytes(ty: &Type) -> Option<u64> {
@@ -55,6 +54,113 @@ fn integer_element_bytes(ty: &Type) -> Option<u64> {
         Type::Integer(kind) => Some(u64::from(kind.width() / 8)),
         _ => None,
     }
+}
+
+/// `%v{destination} = left = right`, or `<>`, for two `Error`s or two handles.
+pub(crate) fn emit_record_compare(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    destination: ValueId,
+    not_equal: bool,
+    (left, ty): (O, &Type),
+    right: O,
+    state: &mut EmissionState,
+) {
+    let equal = format!("recordeq{}", text.fresh_tag());
+    emit_value_compare(text, module, &equal, ty, left, right, state);
+    emit_equality_result(text, destination, equal, not_equal);
+}
+
+/// `%v{destination} = left = right`, or `<>`, where an operand has an
+/// alternative type.
+pub(crate) fn emit_member_equality(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    destination: ValueId,
+    not_equal: bool,
+    left: (O, &Type),
+    right: (O, &Type),
+    state: &mut EmissionState,
+) {
+    let equal = format!("membereq{}", text.fresh_tag());
+    emit_alternative_compare(text, module, &equal, left, right, state);
+    emit_equality_result(text, destination, equal, not_equal);
+}
+
+fn emit_equality_result(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    equal: String,
+    not_equal: bool,
+) {
+    text.assign(
+        format!("v{}", destination.0),
+        I::binary(BinaryOp::Xor, T::I1, O::reg(equal), O::bool(not_equal)),
+    );
+}
+
+fn emit_alternative_compare(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    dest: &str,
+    left: (O, &Type),
+    right: (O, &Type),
+    state: &mut EmissionState,
+) {
+    if !compares_identity(module, left.1, right.1) {
+        emit_alternatives_equal(text, module, dest, left, right, state);
+        return;
+    }
+    if llvm_type(left.1) == Some(vector_ty()) {
+        emit_vector_operands_compare(text, module, dest, left.1, left.0, right.0, state);
+        return;
+    }
+    text.assign(dest, I::icmp(ICmpCond::Eq, T::Ptr, left.0, right.0));
+}
+
+/// Two `Error`s are equal by code and message; two handles by the handle.
+fn emit_status_compare(text: &mut crate::ir::LlvmModule, dest: &str, ty: &Type, left: O, right: O) {
+    let part = |name: &str| format!("{dest}_{name}");
+    for (side, operand) in [("left", left), ("right", right)] {
+        text.assign(
+            part(&format!("{side}ptr")),
+            I::extract(handle_result_ty(), operand.clone(), 1),
+        );
+        text.assign(
+            part(&format!("{side}code")),
+            I::extract(handle_result_ty(), operand, 2),
+        );
+    }
+    let side = |name: &str| O::reg(part(name));
+    text.assign(
+        part("code"),
+        I::icmp(ICmpCond::Eq, T::I64, side("leftcode"), side("rightcode")),
+    );
+    if is_error_type(ty) {
+        for name in ["left", "right"] {
+            text.assign(
+                part(&format!("{name}text")),
+                ERROR_FIELD.call([side(&format!("{name}ptr")), O::int(ERROR_MESSAGE)]),
+            );
+        }
+        text.assign(
+            part("compared"),
+            STR_EQ.call([side("lefttext"), side("righttext")]),
+        );
+        text.assign(
+            part("value"),
+            I::icmp(ICmpCond::Eq, T::I32, side("compared"), O::int(1)),
+        );
+    } else {
+        text.assign(
+            part("value"),
+            I::icmp(ICmpCond::Eq, T::Ptr, side("leftptr"), side("rightptr")),
+        );
+    }
+    text.assign(
+        dest,
+        I::binary(BinaryOp::And, T::I1, side("code"), side("value")),
+    );
 }
 
 pub(crate) fn emit_struct_compare(
@@ -306,7 +412,8 @@ fn emit_vector_operands_compare(
     );
 }
 
-fn emit_value_compare(
+/// `%{dest}`: whether two values of `ty` are equal.
+pub(crate) fn emit_value_compare(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     dest: &str,
@@ -315,7 +422,15 @@ fn emit_value_compare(
     right_val: O,
     state: &mut EmissionState,
 ) {
+    if matches!(ty, Type::Alternative(_)) {
+        emit_alternative_compare(text, module, dest, (left_val, ty), (right_val, ty), state);
+        return;
+    }
     if let Some(llvm_ty) = llvm_type(ty) {
+        if llvm_ty == handle_result_ty() {
+            emit_status_compare(text, dest, ty, left_val, right_val);
+            return;
+        }
         if llvm_ty.is_integer() {
             text.assign(
                 dest.to_string(),

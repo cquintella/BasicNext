@@ -11,6 +11,11 @@
 //! same script (one algorithm). Standalone (std only), so crate tests that
 //! cannot use `tests/support` include it by path.
 
+#![allow(
+    clippy::panic,
+    reason = "failed prerequisites and commands fail an integration test"
+)]
+
 use std::{
     env,
     ffi::OsString,

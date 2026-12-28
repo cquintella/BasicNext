@@ -80,6 +80,13 @@ impl HostEnv {
         self.libraries.contains(name)
     }
 
+    /// The interface hash of the provider of `name`, when it is linked into the
+    /// binary ([`provider::Providers::register_linked`]).
+    #[must_use]
+    pub fn linked_interface(&self, name: &str) -> Option<[u8; 32]> {
+        self.libraries.linked_interface(name)
+    }
+
     /// Registers or replaces a single library provider factory in place.
     pub fn register_library(
         &mut self,

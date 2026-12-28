@@ -1,6 +1,7 @@
 //! Type references and vector dimensions.
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::type_syntax::{grouped_function, type_parts};
 
 impl Parser<'_> {
     pub(crate) fn type_reference(
@@ -9,36 +10,39 @@ impl Parser<'_> {
         allow_expression_dimensions: bool,
     ) -> Result<crate::ast::TypeReference, Diagnostic> {
         let mut alternatives = Vec::new();
-        let mut start = 0;
         let end = tokens
             .iter()
             .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)))
             .unwrap_or(tokens.len());
-        for index in (0..end).chain(std::iter::once(end)) {
-            if index != end
-                && !matches!(&tokens[index].kind, TokenKind::Keyword(word) if *word == "OR")
-            {
-                continue;
+        self.separated_types(&tokens[..end])?;
+        let words: Vec<_> = tokens[..end].iter().map(text).collect();
+        for range in type_parts(&words, "OR") {
+            let part = &tokens[range.clone()];
+            let mut names = &words[range];
+            let Some(first) = part.first() else { continue };
+            if names.first().is_some_and(|word| word == "LeftParen") {
+                names = grouped_function(names).ok_or_else(|| {
+                    self.error(bn_catalog::text(
+                        "frontend",
+                        "msg.expected_parenthesized_function_type",
+                    ))
+                })?;
             }
-            let part = &tokens[start..index];
-            if let Some(first) = part.first() {
-                let name = text(first);
-                let dimensions = if matches!(name.as_str(), "POINTER" | "FUNCTION") {
-                    Vec::new()
-                } else {
-                    self.vector_dimensions(part, allow_expression_dimensions)?
-                };
-                alternatives.push(crate::ast::TypeAtom {
-                    name,
-                    parts: part.iter().skip(1).map(text).collect(),
-                    dimensions,
-                    span: Span::new(
-                        first.span.start(),
-                        part.last().expect("non-empty type part").span.end(),
-                    ),
-                });
-            }
-            start = index + 1;
+            let name = names[0].clone();
+            let dimensions = if matches!(name.as_str(), "POINTER" | "FUNCTION") {
+                Vec::new()
+            } else {
+                self.vector_dimensions(part, allow_expression_dimensions)?
+            };
+            alternatives.push(crate::ast::TypeAtom {
+                name,
+                parts: names[1..].to_vec(),
+                dimensions,
+                span: Span::new(
+                    first.span.start(),
+                    part.last().expect("non-empty type part").span.end(),
+                ),
+            });
         }
         let span = alternatives.first().map_or(self.peek().span, |atom| {
             crate::source::Span::new(
@@ -51,6 +55,36 @@ impl Parser<'_> {
             )
         });
         Ok(crate::ast::TypeReference { alternatives, span })
+    }
+
+    /// An `OR` and the comma of a `FUNCTION` type each stand between two types.
+    fn separated_types(&self, tokens: &[Token]) -> Result<(), Diagnostic> {
+        let separates = |token: &Token| {
+            matches!(
+                token.kind,
+                TokenKind::Keyword("OR") | TokenKind::Symbol(Symbol::Comma)
+            )
+        };
+        for (index, _) in tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, token)| separates(token))
+        {
+            let before = index.checked_sub(1).and_then(|before| tokens.get(before));
+            let missing_before = before.is_none_or(|token| {
+                separates(token) || matches!(token.kind, TokenKind::Symbol(Symbol::LeftParen))
+            });
+            let missing_after = tokens.get(index + 1).is_none_or(|token| {
+                separates(token) || matches!(token.kind, TokenKind::Symbol(Symbol::RightParen))
+            });
+            if missing_before || missing_after {
+                return Err(self.error(bn_catalog::text(
+                    "frontend",
+                    "msg.type_separator_needs_two_types",
+                )));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn vector_dimensions(

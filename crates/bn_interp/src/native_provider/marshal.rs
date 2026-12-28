@@ -433,8 +433,8 @@ pub(super) fn handle_argument(value: &Value, span: Span) -> Result<Argument, Dia
     }
     let Value::LibraryHandle { id, .. } = value else {
         return Err(crate::type_mismatch(
-            "handle",
-            "non-handle",
+            bn_catalog::text("modules", "type.handle"),
+            bn_catalog::text("modules", "type.non_handle"),
             library_call(),
             span,
         ));
@@ -574,16 +574,30 @@ fn int_word(field: &Value, span: Span) -> Result<u64, Diagnostic> {
     Ok(u64::from_ne_bytes(narrow.to_ne_bytes()))
 }
 
+/// Why a call of a native member gives no value.
+pub(super) enum CallFailure {
+    /// A diagnostic of the call itself, an argument or a result out of range.
+    Raised(Diagnostic),
+    /// The member stopped: the id its report names, empty when it names none.
+    Stopped(String),
+}
+
+impl From<Diagnostic> for CallFailure {
+    fn from(diagnostic: Diagnostic) -> Self {
+        Self::Raised(diagnostic)
+    }
+}
+
 pub(super) fn finish(
     outcome: Result<bn_abi::thunk::Value, Failure>,
     report: &crate::library_call::ReportTexts,
     library: &str,
     member: &Member,
     span: Span,
-) -> Result<Value, Diagnostic> {
+) -> Result<Value, CallFailure> {
     Ok(match outcome {
         Ok(bn_abi::thunk::Value::None) => Value::Null,
-        Ok(bn_abi::thunk::Value::Handle(0)) => return Err(stop(report, member, span)),
+        Ok(bn_abi::thunk::Value::Handle(0)) => return Err(CallFailure::stop(report)),
         Ok(bn_abi::thunk::Value::NotAvailable) => Value::NotAvailable,
         Ok(bn_abi::thunk::Value::Boolean(flag)) => Value::Boolean(flag),
         Ok(bn_abi::thunk::Value::Int64(number)) => integer_result(number, &member.entry, span)?,
@@ -610,20 +624,34 @@ pub(super) fn finish(
         Ok(bn_abi::thunk::Value::CallbackResult { kind, bits, ptr }) => {
             crate::library_call::unpack_callback_result(kind, bits, ptr)
         }
-        Err(_) if member.failure_stops => return Err(stop(report, member, span)),
+        Err(_) if member.failure_stops => return Err(CallFailure::stop(report)),
         Err(_) => error_value(library, report),
     })
+}
+
+impl CallFailure {
+    fn stop(report: &crate::library_call::ReportTexts) -> Self {
+        Self::Stopped(if report.code == bn_abi::BN_STOP {
+            report.message.clone()
+        } else {
+            String::new()
+        })
+    }
+
+    /// The diagnostic of a failed call of `member`; `called` is the library
+    /// member the program called to get there, if not `member` itself.
+    pub(super) fn diagnose(self, member: &Member, called: Option<&str>, span: Span) -> Diagnostic {
+        match self {
+            Self::Raised(diagnostic) => diagnostic,
+            Self::Stopped(reported) => stop(&reported, member, called, span),
+        }
+    }
 }
 
 /// The diagnostic a `stop` member raises at the call: the declared run-time
 /// error its report names, or `LIBRARY_CONTRACT_BROKEN` when the report names
 /// none or an id the record does not declare.
-fn stop(report: &crate::library_call::ReportTexts, member: &Member, span: Span) -> Diagnostic {
-    let reported = if report.code == bn_abi::BN_STOP {
-        report.message.as_str()
-    } else {
-        ""
-    };
+fn stop(reported: &str, member: &Member, called: Option<&str>, span: Span) -> Diagnostic {
     let declared = member
         .stops
         .iter()
@@ -632,13 +660,17 @@ fn stop(report: &crate::library_call::ReportTexts, member: &Member, span: Span) 
     let (id, facts) = if let Some(id) = declared {
         (
             id,
-            bn_diag::library_stop::facts(id, &member.name).unwrap_or_default(),
+            bn_diag::library_stop::facts(id, called.unwrap_or(&member.name)).unwrap_or_default(),
         )
     } else {
         let detail = if reported.is_empty() {
             bn_diag::library_stop::unnamed(&member.name)
         } else {
             bn_diag::library_stop::undeclared(&member.name, reported)
+        };
+        let detail = match called {
+            Some(called) => bn_diag::library_stop::reached_from(called, &detail),
+            None => detail,
         };
         (
             bn_diag::DiagId::LIBRARY_CONTRACT_BROKEN,

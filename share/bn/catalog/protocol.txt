@@ -71,3 +71,5 @@ language.not_implemented = method not implemented
 # document URI the frontend gave back that no longer parses.
 language.document_too_large = document exceeds 8 MiB
 language.invalid_document_uri = invalid open document URI: {error}
+debug.unambiguous_numeric_member = an unambiguous numeric member of the alternative
+debug.numeric_literal = a numeric literal

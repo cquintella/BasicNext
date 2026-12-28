@@ -104,11 +104,23 @@ pub(crate) fn reserve(
     };
     text.entry_alloca(name, elements.storage());
     elements.emit_new(text, &O::reg(name));
-    state.element_storages.push(FrameStorage {
-        name: name.to_owned(),
-        ty: ty.clone(),
-    });
+    track_frame_storage(module, name, ty, state);
     true
+}
+
+/// Registers already initialized storage that needs to end with the frame.
+pub(crate) fn track_frame_storage(
+    module: &Module,
+    name: &str,
+    ty: &Type,
+    state: &mut EmissionState,
+) {
+    if elements(module, ty).is_some() {
+        state.element_storages.push(FrameStorage {
+            name: name.to_owned(),
+            ty: ty.clone(),
+        });
+    }
 }
 
 /// Reserves the storage of the vector of `STRUCT`s that `instruction` makes: a

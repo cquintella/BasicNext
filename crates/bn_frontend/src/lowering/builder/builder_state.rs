@@ -60,20 +60,20 @@ impl Builder<'_> {
 
     pub(crate) fn take_symbol_names(
         &mut self,
-        parameters: &[SymbolId],
+        parameters: &[bn_ir::Parameter],
     ) -> HashMap<SymbolId, String> {
         if let Some((receiver, _)) = &self.receiver {
             self.symbol_names.insert(*receiver, "SELF".into());
         }
-        for parameter in parameters {
+        for bn_ir::Parameter { symbol, .. } in parameters {
             if let Some(sym) = self
                 .model
                 .symbols
                 .iter()
-                .find(|s| s.id.value() == parameter.value())
+                .find(|s| s.id.value() == symbol.value())
             {
                 self.symbol_names
-                    .entry(*parameter)
+                    .entry(*symbol)
                     .or_insert_with(|| sym.name.clone());
             }
         }

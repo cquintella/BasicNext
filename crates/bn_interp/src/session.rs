@@ -18,8 +18,8 @@ use bn_runtime::Heap;
 use bn_value::{Handle, Value};
 
 use crate::{
-    ClassInit, Executor, Flow, FramePool, HostEnv, Instance, default_span, runtime_error,
-    stack_address, stack_budget,
+    ClassInit, Executor, Flow, FramePool, HostEnv, Instance, runtime_error, stack_address,
+    stack_budget,
 };
 
 /// Result of an executed interactive submission.
@@ -221,7 +221,7 @@ impl InteractiveSession {
             runtime_error(
                 bn_diag::DiagId::START_NOT_FOUND,
                 bn_catalog::text("frontend", "msg.session_start_not_found"),
-                default_span(),
+                bn_source::Span::unknown(),
             )
         })?;
 
@@ -283,7 +283,7 @@ impl InteractiveSession {
             call_depth: 0,
             ownership_frames: Vec::new(),
             frame_pool: FramePool::default(),
-            in_library_body: false,
+            library_call: None,
             stop_in_program: false,
             session_bindings,
             session_captured_symbols: Some(session_captured),
@@ -297,7 +297,7 @@ impl InteractiveSession {
         let released = std::mem::take(&mut self.state.pending_release);
         let mut flow_result = Ok(Flow::Return(None));
         for value in released {
-            if let Err(diagnostic) = executor.release_value(value, default_span()) {
+            if let Err(diagnostic) = executor.release_value(value, bn_source::Span::unknown()) {
                 flow_result = Err(diagnostic);
                 break;
             }

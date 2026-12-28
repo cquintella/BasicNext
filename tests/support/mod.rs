@@ -66,6 +66,31 @@ impl ProcessOutput {
     }
 }
 
+/// Checks the exact output in the interpreter and both compiled execution modes.
+pub fn assert_all_print(label: &str, program: &str, expected: &str) {
+    let time_limit = Duration::from_secs(60);
+    let directory = TestDir::new(label).expect("a directory");
+    let source = directory.join("main.bn");
+    fs::write(&source, program).expect("the program");
+    let same = |how: &str, command: &mut Command| {
+        let output = run(command, None, time_limit).expect("run");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{how}: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, expected, "{how}");
+    };
+    same("bni", bni().arg("run").arg(&source));
+    for options in [&[][..], &["--dynamic-libraries"]] {
+        let program = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let mut build = bnc();
+        build.args(options).arg(&source).arg("-o").arg(&program);
+        let output = run(&mut build, None, time_limit).expect("bnc");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "bnc {options:?}: {stderr}");
+        same(&format!("bnc {options:?}"), &mut Command::new(&program));
+    }
+}
+
 pub fn run(
     command: &mut Command,
     input: Option<&[u8]>,

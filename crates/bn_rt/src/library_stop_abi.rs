@@ -6,20 +6,24 @@
 //! A compiled call of a library member with the `stop` result convention
 //! (`T|stop:ID+ID`). After the call `bnc` passes its status here; a stop
 //! records the failure its site reports. The site's texts for the declared ids
-//! were rendered at compile time with the member's name; only a broken
-//! contract needs a fact from the call (what the library reported).
+//! were rendered at compile time with the member's name; a broken contract
+//! needs what the library reported, and a call made inside a library member
+//! written in BN needs the member the program called (error.md).
 
 use std::ffi::{CStr, c_char};
 
 use bn_abi::{BN_STOP, bn_ctx, bn_report};
 
-use crate::trap_abi::{RuntimeFailure, record_failure};
+use crate::trap_abi::{RuntimeFailure, called_member, record_failure};
 
 /// The diagnostic of a library that breaks the convention.
 pub(crate) const CONTRACT_BROKEN: &str = "LIBRARY_CONTRACT_BROKEN";
-/// Separates the member from its declared ids in the constant `bnc` passes:
+/// Separates the fields of the constant `bnc` passes: the member, its declared
+/// ids and, for a call inside a library member written in BN, that member:
 /// `BNAbiShapes.Scale\u{1f}A+B`.
 const MEMBER_END: char = '\u{1f}';
+/// The slot of a site's text that takes the member the program called.
+const CALLED: &str = "called";
 /// Separates the declared ids (`A+B`).
 const DECLARED_SEPARATOR: char = '+';
 
@@ -45,9 +49,16 @@ pub extern "C" fn bn_rt_library_stop(ctx: *const bn_ctx, status: i32, call: *con
             .to_str()
             .unwrap_or_default()
     };
-    let (member, declared) = constant.split_once(MEMBER_END).unwrap_or((constant, ""));
+    let mut fields = constant.split(MEMBER_END);
+    let member = fields.next().unwrap_or_default();
+    let declared = fields.next().unwrap_or_default();
+    // A library member that runs without a call of the program (a task's
+    // entry) is the one named.
+    let called = fields
+        .next()
+        .map(|body| called_member().unwrap_or_else(|| body.to_owned()));
     let reported = stop_id(ctx);
-    record_failure(failure(member, declared, &reported));
+    record_failure(failure(member, declared, &reported, called));
 }
 
 /// The id a stop's report names; empty when the report is not a stop.
@@ -72,15 +83,21 @@ fn stop_id(ctx: *const bn_ctx) -> String {
 }
 
 /// The failure of a stop: one of `declared` when `reported` names it, else a
-/// broken contract naming `member` and what it reported.
-fn failure(member: &str, declared: &'static str, reported: &str) -> RuntimeFailure {
+/// broken contract naming `member` and what it reported. `called` is the
+/// library member the program called to get there, if not `member` itself.
+fn failure(
+    member: &str,
+    declared: &'static str,
+    reported: &str,
+    called: Option<String>,
+) -> RuntimeFailure {
     if let Some(id) = declared
         .split(DECLARED_SEPARATOR)
         .find(|id| !id.is_empty() && *id == reported)
     {
         return RuntimeFailure {
             code: id,
-            facts: Vec::new(),
+            facts: called.map(|called| (CALLED, called)).into_iter().collect(),
         };
     }
     let detail = if reported.is_empty() {
@@ -91,6 +108,14 @@ fn failure(member: &str, declared: &'static str, reported: &str) -> RuntimeFailu
             "library_stop.undeclared",
             &[("member", &member), ("reported", &reported)],
         )
+    };
+    let detail = match called {
+        Some(called) => bn_catalog::fill(
+            "modules",
+            "library_stop.reached_from",
+            &[("called", &called), ("detail", &detail)],
+        ),
+        None => detail,
     };
     RuntimeFailure {
         code: CONTRACT_BROKEN,

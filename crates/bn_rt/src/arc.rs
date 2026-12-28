@@ -393,6 +393,20 @@ impl ArcCore {
         }
     }
 
+    /// Whether `id` names a live library handle (`HOST.NativeHandle`) owned by
+    /// this core, as opposed to zero, a released slot, or a Basic Next `CLASS`.
+    #[must_use]
+    pub fn is_live_library_handle(&self, id: ObjectId) -> bool {
+        if !self.owns_generation(id.generation()) {
+            return false;
+        }
+        self.slots.get(id.index()).is_some_and(|slot| {
+            slot.generation == id.generation()
+                && slot.strong > 0
+                && matches!(slot.kind, SlotKind::Library { .. })
+        })
+    }
+
     /// Gives up this core's hold of a library object being destroyed, once per
     /// object: its payload, and the destructor to run on it, `None` while
     /// another core or a [`LibraryShare`] still holds the payload.

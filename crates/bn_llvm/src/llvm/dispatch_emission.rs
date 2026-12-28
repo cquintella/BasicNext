@@ -79,6 +79,22 @@ pub(crate) fn lower_dispatch_emission(
                 .get(task)
                 .copied()
                 .expect("validated async task target");
+            let library_task = analysis
+                .module
+                .functions
+                .iter()
+                .find(|function| function.name == task_name)
+                .and_then(|function| analysis.module.library_body_name(function));
+            let previous_site = library_task
+                .as_ref()
+                .filter(|_| state.library_body.is_none())
+                .map(|name| {
+                    let target = crate::traps::LibraryTarget {
+                        name: name.clone(),
+                        selected_by: O::null(),
+                    };
+                    crate::traps::enter_library_call(text, state, &[target], |_| O::null())
+                });
             if let Some(queue) = queue {
                 let queue = I::extract(handle_result_ty(), O::reg(format!("v{}", queue.0)), 2);
                 text.assign(format!("dispatchqueue{d}"), queue);
@@ -201,12 +217,15 @@ pub(crate) fn lower_dispatch_emission(
             };
             // The task runs on its own ARC core, where the ids of this one mean
             // nothing: its context holds the objects they name.
-            let (context, drop_context) = if has_handle {
+            let (context, drop_context) = if has_handle || library_task.is_some() {
                 crate::ir::write_declarations(
                     text,
                     &[&runtime_abi::TASK_SHARE, &runtime_abi::TASK_SHARE_DROP],
                 );
-                let shared = vec![(T::Ptr, r("argbase")), (T::I32, O::uint(arg_count as u64))];
+                let shared = vec![
+                    (T::Ptr, arg_ptr.clone()),
+                    (T::I32, O::uint(arg_count as u64)),
+                ];
                 text.assign(
                     format!("dispatchshares{d}"),
                     I::call(T::Ptr, runtime_abi::TASK_SHARE.name, shared),
@@ -264,6 +283,9 @@ pub(crate) fn lower_dispatch_emission(
                 I::call(T::I32, "bn_rt_core_async_submit", args)
             };
             text.assign(format!("dispatchrc{d}"), submit);
+            if let Some(previous) = previous_site {
+                crate::traps::leave_library_call(text, &previous);
+            }
             crate::native_call::emit_adopt_report(text, d);
             if let Some(submit_symbol) = submit_symbol {
                 crate::native_args::emit_symbol_domain(

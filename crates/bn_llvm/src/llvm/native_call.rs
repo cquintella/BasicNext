@@ -348,7 +348,7 @@ pub(crate) fn lower_native_call_into(
         arg_idx += 1;
         call_args.push((
             T::I64,
-            extract_handle(text, dest, "recv", recv_val, analysis),
+            extract_handle(text, site, dest, "recv", recv_val, analysis),
         ));
     }
 
@@ -361,7 +361,10 @@ pub(crate) fn lower_native_call_into(
         match param {
             AbiType::Handle => {
                 let tag = format!("arg{p_idx}");
-                call_args.push((T::I64, extract_handle(text, dest, &tag, val_id, analysis)));
+                call_args.push((
+                    T::I64,
+                    extract_handle(text, site, dest, &tag, val_id, analysis),
+                ));
             }
             AbiType::Int32 => {
                 let val = extract_int32(text, dest, p_idx, val_id, analysis);
@@ -887,49 +890,22 @@ pub(crate) fn lower_native_call_into(
 #[path = "native_call_tests.rs"]
 mod tests;
 
-/// Assigns `v{dest}`, a `T OR NA` value in the general alternative layout,
-/// from the loaded native value `value` (of ABI type `ty`) and the `i1`
-/// register `is_na` read from the call's `NA` flag.
-pub(crate) fn assign_value_or_na(
+/// Assigns `v{dest}`, a `FLOAT OR NA` value in the general alternative
+/// layout, from the loaded native `value` and the `i1` register `is_na` read
+/// from the call's `NA` flag. No other `T OR NA` is a native result.
+pub(crate) fn assign_float_or_na(
     text: &mut crate::ir::LlvmModule,
     dest: u32,
-    ty: AbiType,
     value: &str,
     is_na: &str,
 ) {
-    let value_type = match ty {
-        AbiType::Float64 => Type::Float(FloatType::Float64),
-        AbiType::Int64 | AbiType::Handle => Type::Integer(IntegerType::Int64),
-        AbiType::Int32 => Type::Integer(IntegerType::Int32),
-        AbiType::Boolean => Type::Boolean,
-        _ => Type::String,
-    };
     let pay_reg = format!("nbpay{dest}");
-    let pay_op = match ty {
-        AbiType::Float64 => {
-            text.assign(
-                &pay_reg,
-                I::cast(CastOp::BitCast, T::Double, O::reg(value), T::I64),
-            );
-            O::reg(&pay_reg)
-        }
-        AbiType::Int32 | AbiType::Boolean => {
-            text.assign(
-                &pay_reg,
-                I::cast(CastOp::SExt, T::I32, O::reg(value), T::I64),
-            );
-            O::reg(&pay_reg)
-        }
-        AbiType::Int64 | AbiType::Handle => O::reg(value),
-        _ => {
-            text.assign(
-                &pay_reg,
-                I::cast(CastOp::PtrToInt, T::Ptr, O::reg(value), T::I64),
-            );
-            O::reg(&pay_reg)
-        }
-    };
-    let ok_code = i64::from(bn_types::alternatives::member_code(&value_type).unwrap_or(0));
+    text.assign(
+        &pay_reg,
+        I::cast(CastOp::BitCast, T::Double, O::reg(value), T::I64),
+    );
+    let float = Type::Float(FloatType::Float64);
+    let ok_code = i64::from(bn_types::alternatives::member_code(&float).unwrap_or(0));
     let na_code = i64::from(bn_types::alternatives::member_code(&Type::NotAvailable).unwrap_or(0));
     let tag_reg = format!("nbtag{dest}");
     text.assign(
@@ -939,7 +915,7 @@ pub(crate) fn assign_value_or_na(
     let final_pay = format!("nbfpay{dest}");
     text.assign(
         &final_pay,
-        I::select(O::reg(is_na), T::I64, O::int(0), pay_op),
+        I::select(O::reg(is_na), T::I64, O::int(0), O::reg(&pay_reg)),
     );
     let layout = crate::general_alternative::layout();
     let s0 = format!("nbs0_{dest}");

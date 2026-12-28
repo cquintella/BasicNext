@@ -96,3 +96,31 @@ fn a_cause_names_no_source_and_holds_no_terminator() {
     assert_eq!(diagnostic_cause("no code"), "no code");
     assert_eq!(diagnostic_cause(""), "");
 }
+
+#[test]
+fn a_task_keeps_the_library_member_captured_at_submission() {
+    let launch = c"\x1f  \x1fBNProbe.Launch\x1f".as_ptr();
+    super::bn_rt_library_call_site(launch);
+    let context = crate::task_abi::bn_rt_task_share(std::ptr::null(), 0);
+    assert!(!context.is_null());
+    super::bn_rt_library_call_site(std::ptr::null());
+
+    crate::task_abi::bn_rt_library_task_enter(context);
+    assert_eq!(super::called_member().as_deref(), Some("BNProbe.Launch"));
+    super::bn_rt_run_leave();
+    assert!(super::called_member().is_none());
+    crate::task_abi::bn_rt_task_share_drop(context);
+}
+
+#[test]
+fn an_explicit_library_member_takes_priority_over_an_implicit_destructor() {
+    super::bn_rt_library_destructor(c"BNProbe.Held.DESTRUCTOR".as_ptr());
+    assert_eq!(
+        super::called_member().as_deref(),
+        Some("BNProbe.Held.DESTRUCTOR")
+    );
+    super::bn_rt_library_call_site(c"\x1f  \x1fBNProbe.Visit\x1f".as_ptr());
+    assert_eq!(super::called_member().as_deref(), Some("BNProbe.Visit"));
+    super::bn_rt_library_call_site(std::ptr::null());
+    super::bn_rt_library_destructor(std::ptr::null());
+}

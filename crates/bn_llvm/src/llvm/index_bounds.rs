@@ -130,6 +130,8 @@ pub(crate) fn emit_index_check(
             ("index", Fact::Runtime("{}", index.exact.clone())),
             ("bound", Fact::Runtime("{}", r("bound"))),
             ("context", Fact::Text(context.into())),
+            ("cause", Fact::Text(bn_diag::index_bounds_cause().into())),
+            ("help", Fact::Text(bn_diag::index_bounds_help().into())),
         ],
     );
 }

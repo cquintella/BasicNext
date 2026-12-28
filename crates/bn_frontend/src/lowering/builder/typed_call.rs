@@ -22,8 +22,9 @@ impl Builder<'_> {
         let callee = self.function_constant(&format!("#{}.{}", typed.module.0, typed.member), span);
         let operands = self.operands(arguments, false)?;
         let mut values = Vec::with_capacity(arguments.len());
-        for (argument, value) in arguments.iter().zip(operands) {
-            let value = match &typed.operand {
+        for ((argument, value), target) in arguments.iter().zip(operands).zip(typed.operands.iter())
+        {
+            let value = match target {
                 Some(operand) if expression_type(self.model, argument)? != *operand => {
                     let destination = self.value();
                     self.emit(Instruction::Cast {

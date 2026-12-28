@@ -40,7 +40,10 @@ fn function(
         owner: owner.map(str::to_string),
         asynchronous: false,
         parameters: (0..params)
-            .map(|i| SymbolId(u32::try_from(i).expect("small")))
+            .map(|i| crate::Parameter {
+                symbol: SymbolId(u32::try_from(i).expect("small")),
+                ty: Type::Named("Object".into()),
+            })
             .collect(),
         weak_symbols: HashSet::new(),
         return_type: Type::Named(ret.into()),

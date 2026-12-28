@@ -100,7 +100,9 @@ fn collect_vector_fields(module: &Module, owner: &str, base: u64, fields: &mut V
     for field in class_layout_fields(module, owner) {
         let relative = field_byte_offset(module, &field.reference).expect("validated field");
         let offset = base + u64::from(relative);
-        if matches!(field.ty, Type::Vector { .. }) {
+        if matches!(field.ty, Type::Vector { .. })
+            || crate::alternative_vectors::has_field_storage(module, &field.ty)
+        {
             fields.push((offset, field.ty));
         } else if let Some(nested) = struct_owner(module, &field.ty) {
             collect_vector_fields(module, &nested, offset, fields);
@@ -167,7 +169,9 @@ fn struct_managed_fields_inner(
     let fields = class_layout_fields(module, owner)
         .into_iter()
         .filter(|field| {
-            if matches!(field.ty, Type::Vector { .. }) {
+            if matches!(field.ty, Type::Vector { .. })
+                || crate::alternative_vectors::has_field_storage(module, &field.ty)
+            {
                 return true;
             }
             if let Some(nested_owner) = struct_owner(module, &field.ty) {
@@ -544,12 +548,16 @@ pub(crate) fn general_layout() -> LlvmType {
     LlvmType::struct_of([LlvmType::I32, LlvmType::Ptr, LlvmType::I64])
 }
 
-/// Whether the general layout represents every member: one tag per member,
-/// and payloads without an ownership protocol (strings and `Error` records
-/// live as long as the program). Objects and vectors are not yet in this
-/// layout.
+/// Whether the general layout can distinguish and store each member.
+/// Function values share a tag and compare by address.
 pub(crate) fn general_members(members: &[Type]) -> bool {
-    let mut codes = members.iter().map(member_code).collect::<Option<Vec<_>>>();
+    // Distinct function values have distinct addresses. They share the function
+    // tag, and the address is the only information needed to compare them.
+    let mut codes = members
+        .iter()
+        .filter(|member| !matches!(member, Type::Function { .. }))
+        .map(member_code)
+        .collect::<Option<Vec<_>>>();
     let distinct = codes.as_mut().is_some_and(|codes| {
         let count = codes.len();
         codes.sort_unstable();
@@ -563,8 +571,13 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
     distinct
         && !input_result
         && members.iter().all(|member| {
-            stage_one_member(member) || pointer_member(member) || vector_member(member)
+            stage_one_member(member) || pointer_payload_member(member) || vector_member(member)
         })
+}
+
+/// Members whose payload is a pointer. Function addresses are not ARC objects.
+pub(crate) fn pointer_payload_member(member: &Type) -> bool {
+    matches!(member, Type::Function { .. }) || pointer_member(member)
 }
 
 pub(crate) fn vector_member(member: &Type) -> bool {

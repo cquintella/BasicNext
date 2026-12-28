@@ -13,7 +13,6 @@ use std::collections::HashSet;
 use bn_runtime::Handle;
 use bn_value::Value;
 
-use crate::diagnostics::default_span;
 use crate::session::SessionState;
 
 /// One search for objects of `class` over the values of a session.
@@ -49,7 +48,10 @@ impl<'a> ClassReach<'a> {
                         return true;
                     }
                     if self.seen_objects.insert(*handle)
-                        && let Ok(instance) = self.state.objects.get(*handle, 0, default_span())
+                        && let Ok(instance) =
+                            self.state
+                                .objects
+                                .get(*handle, 0, bn_source::Span::unknown())
                     {
                         pending.extend(instance.fields.iter());
                     }
@@ -59,9 +61,16 @@ impl<'a> ClassReach<'a> {
                     pending.extend((0..record.len()).filter_map(|slot| record.get(slot)));
                 }
                 Value::Pointer { handle, .. } if self.seen_allocations.insert(*handle) => {
-                    let length = self.state.memory.len(*handle, default_span()).unwrap_or(0);
+                    let length = self
+                        .state
+                        .memory
+                        .len(*handle, bn_source::Span::unknown())
+                        .unwrap_or(0);
                     pending.extend((0..length).filter_map(|index| {
-                        self.state.memory.get(*handle, index, default_span()).ok()
+                        self.state
+                            .memory
+                            .get(*handle, index, bn_source::Span::unknown())
+                            .ok()
                     }));
                 }
                 _ => {}

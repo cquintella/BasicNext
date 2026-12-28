@@ -33,6 +33,7 @@ enum Initial {
     Value(O),
     /// The storage of a fixed vector of this type, zeroed and linked.
     Vector(Type),
+    AlternativeVectors(Type),
 }
 
 /// Each `STATIC` global (name without `@`), its type, and its value before
@@ -114,6 +115,9 @@ impl StaticState {
             let global = O::global(name);
             match initial {
                 Initial::Vector(vector) => struct_elements::emit_new(text, module, vector, &global),
+                Initial::AlternativeVectors(ty) => {
+                    crate::alternative_vectors::initialize(text, module, ty, &global, None);
+                }
                 Initial::Value(O::ZeroInitializer) if matches!(ty, T::Array(..)) => {
                     vectors::emit_zero(text, ty, global);
                 }
@@ -607,6 +611,31 @@ fn field_globals(
             (kept, array, Initial::Vector(ty.clone())),
             (slot, crate::layout::vector_ty(), Initial::Value(fat)),
         ]);
+    }
+    let mut aggregates = Vec::new();
+    if let Some((_, owner)) = crate::alternative_structs::member(module, ty) {
+        let name = format!("bn_ss_{suffix}");
+        let storage_type = crate::return_storage::struct_storage_type(module, &owner);
+        aggregates.push((name, storage_type, zero()));
+    }
+    if crate::alternative_vectors::has_member(ty) {
+        let storage_type = crate::alternative_vectors::frame_layout(module, ty);
+        aggregates.extend([
+            (
+                storage.clone(),
+                storage_type.clone(),
+                Initial::AlternativeVectors(ty.clone()),
+            ),
+            (
+                kept.clone(),
+                storage_type,
+                Initial::AlternativeVectors(ty.clone()),
+            ),
+        ]);
+    }
+    if !aggregates.is_empty() {
+        aggregates.push((slot, value_ty, zero()));
+        return Some(aggregates);
     }
     if let Some(owner) = struct_owner(module, ty) {
         // A block too large for the host's `usize` gets no global, so the

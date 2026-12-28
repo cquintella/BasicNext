@@ -158,6 +158,9 @@ pub(crate) enum DispatchPlan {
     A6UUIIIU,
     A6UUIUIU,
     A6IIIIIU,
+    A6UUUIII,
+    A6UIUUII,
+    A6UUUUII,
     // Arity 7
     A7UUUUUIU,
     A7UUUUUUI,
@@ -174,6 +177,7 @@ pub(crate) enum DispatchPlan {
     A8UUUUUUUU,
     A8UIIUIIUU,
     A8UUUIIUII,
+    A8UUUIIUIU,
     // Arity 9
     A9UUUUUIIIU,
     // Arity 19 (a constructor of numeric options)
@@ -278,6 +282,9 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, U, I, I, I, U] => DispatchPlan::A6UUIIIU,
         [U, U, I, U, I, U] => DispatchPlan::A6UUIUIU,
         [I, I, I, I, I, U] => DispatchPlan::A6IIIIIU,
+        [U, U, U, I, I, I] => DispatchPlan::A6UUUIII,
+        [U, I, U, U, I, I] => DispatchPlan::A6UIUUII,
+        [U, U, U, U, I, I] => DispatchPlan::A6UUUUII,
 
         [U, U, U, U, U, I, U] => DispatchPlan::A7UUUUUIU,
         [U, U, U, U, U, U, I] => DispatchPlan::A7UUUUUUI,
@@ -294,6 +301,7 @@ pub(crate) fn plan_for(kinds: &[FlatKind]) -> Option<DispatchPlan> {
         [U, U, U, U, U, U, U, U] => DispatchPlan::A8UUUUUUUU,
         [U, I, I, U, I, I, U, U] => DispatchPlan::A8UIIUIIUU,
         [U, U, U, I, I, U, I, I] => DispatchPlan::A8UUUIIUII,
+        [U, U, U, I, I, U, I, U] => DispatchPlan::A8UUUIIUIU,
 
         [U, U, U, U, U, I, I, I, U] => DispatchPlan::A9UUUUUIIIU,
         [I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, I, U] => {

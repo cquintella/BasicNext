@@ -61,6 +61,9 @@ pub(super) fn qualify_functions(
 ) {
     for function in functions {
         qualify_type(&mut function.return_type, prefix, declared);
+        for parameter in &mut function.parameters {
+            qualify_type(&mut parameter.ty, prefix, declared);
+        }
         for instruction in function
             .blocks
             .iter_mut()

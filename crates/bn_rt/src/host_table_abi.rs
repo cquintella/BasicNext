@@ -175,6 +175,10 @@ pub trait HostServices {
     fn arc_release(&mut self, handle: u64) -> ArcRelease;
     /// Ends an object whose library destructor ran: [`ARC_OK`] or [`ARC_FAILED`].
     fn arc_destroyed(&mut self, handle: u64) -> i32;
+    /// ARC identity of the region this call lent at `parameter`, or zero.
+    fn borrowed_region_id(&self, _parameter: u32) -> u64 {
+        NO_HANDLE
+    }
     /// Keeps the detail of a failure the table reports only as a status.
     fn keep_error(&mut self, error: io::Error) {
         drop(error);
@@ -213,6 +217,7 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         program_directory::<S>,
         crate::socket_quota_abi::socket_reserve,
         crate::socket_quota_abi::socket_release,
+        borrowed_region_id::<S>,
     )
 }
 
@@ -793,6 +798,15 @@ extern "C" fn arc_resolve<S: HostServices>(
 extern "C" fn arc_retain<S: HostServices>(host: *mut c_void, handle: u64) -> i32 {
     guarded(ARC_FAILED, || {
         with_services::<S, _>(host, |services| services.arc_retain(handle))
+    })
+}
+
+extern "C" fn borrowed_region_id<S: HostServices>(host: *mut c_void, parameter: u32) -> u64 {
+    guarded(NO_HANDLE, || {
+        if host.is_null() || !host.cast::<S>().is_aligned() {
+            return NO_HANDLE;
+        }
+        with_services::<S, _>(host, |services| services.borrowed_region_id(parameter))
     })
 }
 

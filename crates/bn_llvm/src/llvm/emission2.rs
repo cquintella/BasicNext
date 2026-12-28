@@ -185,6 +185,26 @@ pub(crate) fn lower_terminator(
                         ));
                         storage
                     }
+                    Some(super::return_storage::ReturnStorage::AlternativeStruct(owner)) => {
+                        let ty = &function.return_type;
+                        let operand = if crate::alternative_vectors::has_member(ty) {
+                            let buffer = super::return_storage::result_vector_buffer(
+                                text,
+                                module,
+                                ty,
+                                &owner,
+                                storage.clone(),
+                            );
+                            let out = format!("structret_altvec{}", text.fresh_tag());
+                            crate::alternative_vectors::relocate(
+                                text, module, ty, &operand, &buffer, &out,
+                            );
+                            LlvmOperand::reg(out)
+                        } else {
+                            operand
+                        };
+                        crate::alternative_structs::relocate(text, &owner, ty, operand, storage)
+                    }
                     Some(super::return_storage::ReturnStorage::Vector) => {
                         let out = format!("vrout{}", text.fresh_tag());
                         vectors::emit_vector_relocate(
@@ -345,7 +365,7 @@ fn union_success_operand(
                     LlvmOperand::null(),
                     LlvmOperand::reg(format!("retunionbits{v}")),
                 )
-            } else if let Some(owner) = struct_owner(module, ty) {
+            } else if let Some(owner) = crate::alternative_structs::storage_owner(module, ty) {
                 let copy = arc_ops::library_ownership::emit_boxed_struct_copy(
                     text,
                     module,
@@ -425,7 +445,7 @@ pub(crate) fn cleanup_owned_memory(
     }
     // A STRUCT result written into this frame's storage (`return_storage`)
     // ends with the frame: its fields are released, the storage is the stack.
-    for (value, owner) in super::return_storage::struct_result_destinations(analysis) {
+    for (value, owner, _) in super::return_storage::struct_result_destinations(analysis) {
         let pointer = format!("structend{cleanup}_{}", value.0);
         let owned = reg(super::return_storage::struct_result_owned(value));
         text.assign(pointer.clone(), LlvmInst::load(LlvmType::Ptr, owned));

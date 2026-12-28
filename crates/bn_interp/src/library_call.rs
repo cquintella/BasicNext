@@ -80,6 +80,7 @@ struct Frame<'a> {
     last_error: Option<io::Error>,
     invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
+    borrowed_regions: Vec<(usize, ObjectId)>,
 }
 
 /// The context of one interpreter library call. Pointers into it are refreshed
@@ -149,6 +150,7 @@ impl<'a> LibraryCall<'a> {
                 last_error: None,
                 invoker: None,
                 arc: None,
+                borrowed_regions: Vec::new(),
             })),
             host: bn_rt::host_table_abi::table::<Frame<'a>>(),
             report: bn_report::empty(),
@@ -164,6 +166,23 @@ impl<'a> LibraryCall<'a> {
     /// Attaches the executor's ARC core for library object registration and lookup.
     pub fn set_arc(&mut self, arc: &'a mut ArcCore) {
         self.frame.get_mut().arc = Some(arc);
+    }
+
+    /// Records which binding parameters received a pinned buffer.
+    pub(crate) fn record_borrowed_regions(
+        &mut self,
+        indices: impl IntoIterator<Item = usize>,
+        arguments: &[bn_value::Value],
+    ) {
+        self.frame.get_mut().borrowed_regions = indices
+            .into_iter()
+            .filter_map(|index| match arguments.get(index) {
+                Some(bn_value::Value::Pointer { handle, .. }) => {
+                    Some((index, ObjectId::from_parts(handle.slot, handle.generation)))
+                }
+                _ => None,
+            })
+            .collect();
     }
 
     /// Writes exactly `bytes`. The caller adds a newline when it wants one.
@@ -470,6 +489,13 @@ impl<'a> HostServices for Frame<'a> {
         }
     }
 
+    fn borrowed_region_id(&self, parameter: u32) -> u64 {
+        self.borrowed_regions
+            .iter()
+            .find(|(index, _)| *index == parameter as usize)
+            .map_or(NO_OBJECT, |(_, id)| id.bits())
+    }
+
     fn arc_release(&mut self, handle: u64) -> ArcRelease {
         let id = ObjectId::from_bits(handle);
         let Some(arc) = self.arc.as_deref_mut() else {
@@ -759,6 +785,7 @@ pub(crate) fn build_async_callback(
     arc: &ArcCore,
     host: crate::HostEnv,
     output_sink: Option<crate::task_output::TaskOutput>,
+    library_origin: Option<(usize, bn_source::Span)>,
 ) -> BnCallback {
     let shares = arguments
         .iter()
@@ -776,6 +803,7 @@ pub(crate) fn build_async_callback(
         shares,
         host,
         output_sink,
+        library_origin,
     }))
     .cast::<c_void>();
     BnCallback {

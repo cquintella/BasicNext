@@ -20,6 +20,8 @@ use std::ffi::{CStr, c_char, c_void};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+pub use crate::trap_abi::{bn_rt_task_stopped, stopped_message, write_task_failure};
+
 pub const CORE_TASK_ARC_CLASS: &CStr = c"Task";
 
 const CORE_TASK_WORKERS: usize = 8;
@@ -40,69 +42,6 @@ const STATUS_INVALID_HANDLE: i32 = 7;
 
 /// `Error.Code` of an `AWAIT` whose task ran `STOP` (0.7.md, "`STOP`").
 pub const STATUS_STOPPED: i32 = 9;
-
-/// `Error.Message` of an `AWAIT` whose task ran `STOP code`, the same on
-/// both backends.
-#[must_use]
-pub fn stopped_message(code: i32) -> String {
-    bn_catalog::fill("frontend", "msg.core_task_stopped", &[("code", &code)])
-}
-
-/// Writes the outcome of a run a diagnostic ended to `out_error` and returns the
-/// failing status its trampoline returns: `TASK_FAILED`, which no returned
-/// `Error` gives as a status. `Cause` is the diagnostic's code and message.
-/// `bnc`'s trampoline calls it, and `bni`'s through [`write_task_failure`].
-#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
-    let text = crate::trap_abi::take_ended().unwrap_or_default();
-    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
-}
-
-/// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
-#[allow(unsafe_code, reason = "writes a caller-owned error cell")]
-pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
-    if !out_error.is_null() && out_error.is_aligned() {
-        let text =
-            |text: &str| crate::string::c_string_from_bytes(bn_abi::report_prefix(text).as_bytes());
-        // SAFETY: `out_error` is non-null, aligned and the trampoline's writable error cell.
-        unsafe {
-            *out_error = BnCallbackError {
-                code: STATUS_TASK_FAILED.cast_unsigned(),
-                cause: text(cause),
-                ..BnCallbackError::empty()
-            };
-        }
-    }
-    STATUS_TASK_FAILED.cast_unsigned()
-}
-
-/// Writes the `STOPPED` outcome of a task that ran `STOP code` to
-/// `out_error` and returns the failing status a task trampoline returns.
-/// `bnc`'s trampoline calls it where the task's `$stopping` flag is set.
-#[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
-#[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
-    if !out_error.is_null() {
-        let message = stopped_message(code);
-        let text = crate::string::c_string_from_bytes(message.as_bytes());
-        let length = if text.is_null() {
-            0
-        } else {
-            u32::try_from(message.len()).unwrap_or(u32::MAX)
-        };
-        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
-        unsafe {
-            *out_error = BnCallbackError {
-                code: STATUS_STOPPED.cast_unsigned(),
-                message: text,
-                message_length: length,
-                ..BnCallbackError::empty()
-            };
-        }
-    }
-    STATUS_STOPPED.cast_unsigned()
-}
 
 #[derive(Clone, Copy, Debug)]
 struct SendValue(BnCallbackValue);
@@ -914,13 +853,22 @@ pub fn await_type_texts() -> [&'static str; 2] {
 /// (`0.7.md`, "Isolation and conformance"): the task's context. The submitting
 /// thread packs it, the trampoline registers each object in the task's own ARC
 /// core, and whoever runs or cancels the task drops it.
-pub(crate) struct TaskShares(Vec<Option<crate::arc::LibraryShare>>);
+pub(crate) struct TaskShares {
+    handles: Vec<Option<crate::arc::LibraryShare>>,
+    site: *const c_char,
+}
 
 impl TaskShares {
     /// Shares the library objects the `count` cells at `arguments` name in this
     /// thread's ARC core; `None` for cells that cannot be read.
     #[allow(unsafe_code, reason = "reads the argument cells of a C ABI call")]
     pub(crate) fn of(arguments: *const BnCallbackValue, count: u32) -> Option<Self> {
+        if count == 0 {
+            return Some(Self {
+                handles: Vec::new(),
+                site: crate::trap_abi::current_library_call_site(),
+            });
+        }
         if arguments.is_null() || !arguments.is_aligned() || count > CORE_TASK_MAX_ARGUMENTS {
             return None;
         }
@@ -937,13 +885,16 @@ impl TaskShares {
                 crate::arc_abi::share_library(id.cast_unsigned())
             })
             .collect();
-        Some(Self(shares))
+        Some(Self {
+            handles: shares,
+            site: crate::trap_abi::current_library_call_site(),
+        })
     }
 
     /// Registers the object of argument `index` in this thread's ARC core: its
     /// id there, or `None` when the argument named no live object.
     pub(crate) fn adopt(&self, index: u32) -> Option<u64> {
-        let share = self.0.get(index as usize)?.as_ref()?;
+        let share = self.handles.get(index as usize)?.as_ref()?;
         Some(crate::arc_abi::adopt_library(share))
     }
 }
@@ -975,6 +926,23 @@ pub extern "C" fn bn_rt_task_adopt(context: *const c_void, index: u32) -> u64 {
         let shares = unsafe { &*shares };
         shares.adopt(index).unwrap_or_default()
     })
+}
+
+/// Starts an isolated library task with the originating call site restored.
+#[allow(unsafe_code, reason = "C ABI export reading the task's context")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_library_task_enter(context: *const c_void) {
+    crate::ffi_boundary_abi::guarded((), || {
+        crate::trap_abi::bn_rt_run_enter();
+        let shares = context.cast::<TaskShares>();
+        if shares.is_null() || !shares.is_aligned() {
+            return;
+        }
+        // SAFETY: the trampoline received this context from bn_rt_task_share;
+        // its owner drops it only after this task exits.
+        let site = unsafe { (*shares).site };
+        crate::trap_abi::bn_rt_library_call_site(site);
+    });
 }
 
 /// Drops the context of a task that ended or never ran.

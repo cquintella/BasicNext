@@ -381,3 +381,69 @@ fn the_name_of_a_tested_value_is_a_local_of_its_branch() {
     let message = answer(&mut client, "found");
     assert!(message.starts_with("NAME_NOT_FOUND"), "{message}");
 }
+
+#[test]
+fn alternatives_compare_by_the_member_they_hold() {
+    let source = r"STRUCT Box
+    item AS INTEGER OR INT64 = 5 AS INTEGER
+END STRUCT
+
+CLASS Shared
+    PUBLIC STATIC item AS INTEGER OR INT64 = 5 AS INTEGER
+END CLASS
+
+FUNCTION Check(wide AS INTEGER OR INT64) AS VOID
+    LET small AS INTEGER OR INT64 = 5 AS INTEGER
+    LET plain AS INT64 = 5
+    LET optional AS INT64 OR NULL = 5
+    LET box AS Box
+    LET ready AS INTEGER OR INT64 = Shared.item
+    LET ambiguous AS BYTE OR INT16 = 5 AS BYTE
+    PRINT wide = small
+    PRINT box.item = plain, Shared.item = plain
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Check(5 AS INT64)
+END FUNCTION
+";
+    let line_of = |statement| {
+        source
+            .lines()
+            .position(|line| line.trim_start() == statement)
+            .expect("source line")
+            + 1
+    };
+    let conditional = line_of("PRINT wide = small");
+    let later = line_of("PRINT box.item = plain, Shared.item = plain");
+    let directory = TestDirectory::new("dap-alternative-equality");
+    let program = directory.write("alternatives.bn", source);
+    let mut client = Client::start();
+    client.request("initialize", &json!({"adapterID": "bn"}));
+    let response = client.request(
+        "setBreakpoints",
+        &json!({
+            "source":{"path":program},
+            "breakpoints":[{"line":conditional,"condition":"wide = small"},{"line":later}]
+        }),
+    );
+    assert_eq!(response["body"]["breakpoints"][0]["verified"], true);
+    client.request("launch", &json!({"program": program}));
+    client.request("configurationDone", &json!({}));
+    let (reason, frames) = client.stopped();
+    assert_eq!(reason, "breakpoint");
+    assert_eq!(frames[0]["line"], later, "the false condition is skipped");
+    assert_answers(
+        &mut client,
+        &[
+            ("wide = small", "FALSE AS BOOLEAN"),
+            ("wide <> small", "TRUE AS BOOLEAN"),
+            ("wide = 5", "FALSE AS BOOLEAN"),
+            ("small = 5", "TRUE AS BOOLEAN"),
+            ("optional = 5", "TRUE AS BOOLEAN"),
+            ("box.item = plain", "FALSE AS BOOLEAN"),
+            ("Shared.item = plain", "FALSE AS BOOLEAN"),
+        ],
+    );
+    assert!(answer(&mut client, "ambiguous = 5").contains("TYPE_MISMATCH"));
+}

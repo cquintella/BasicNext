@@ -11,14 +11,7 @@ use bn_ir::{
 use bn_llvm::{Target, lower_validated_module_for_target, validate_for};
 
 fn span() -> bn_source::Span {
-    let position = bn_source::Position {
-        source_id: bn_source::Position::UNKNOWN_SOURCE,
-        revision: bn_source::Position::UNKNOWN_REVISION,
-        offset: 0,
-        line: 1,
-        column: 1,
-    };
-    bn_source::Span::new(position, position)
+    bn_source::Span::unknown()
 }
 
 fn malformed_module() -> Module {

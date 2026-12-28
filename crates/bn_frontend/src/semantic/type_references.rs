@@ -3,6 +3,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
+use crate::type_syntax::{grouped_function, matching_right_paren, type_parts};
 
 /// The class-relation identity of a nominal type: a local class or interface
 /// by its name, an imported one as `#<module>.Name`.
@@ -29,7 +30,8 @@ fn reject_function_open(parts: &[String], span: Span) -> Result<(), Diagnostic> 
     let Some(close) = matching_right_paren(parts) else {
         return Ok(());
     };
-    for parameter in split_top(&parts[1..close], "Comma") {
+    let parameters = &parts[1..close];
+    for parameter in type_parts(parameters, "Comma").map(|range| &parameters[range]) {
         reject_type_tokens(type_tokens(parameter), true, span)?;
     }
     if parts.get(close + 1).map(String::as_str) == Some("AS") {
@@ -39,7 +41,8 @@ fn reject_function_open(parts: &[String], span: Span) -> Result<(), Diagnostic> 
 }
 
 fn reject_type_tokens(tokens: &[String], allow_open: bool, span: Span) -> Result<(), Diagnostic> {
-    for alternative in split_top(tokens, "OR") {
+    for alternative in type_parts(tokens, "OR").map(|range| &tokens[range]) {
+        let alternative = grouped_function(alternative).unwrap_or(alternative);
         let Some(name) = alternative.first() else {
             continue;
         };
@@ -120,25 +123,6 @@ fn reject_bracket_open(parts: &[String], allow_open: bool, span: Span) -> Result
         }
     }
     Ok(())
-}
-
-fn split_top<'a>(tokens: &'a [String], separator: &str) -> Vec<&'a [String]> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth = 0_i32;
-    for (index, token) in tokens.iter().enumerate() {
-        match token.as_str() {
-            "LeftParen" | "LeftBracket" => depth += 1,
-            "RightParen" | "RightBracket" => depth -= 1,
-            word if word == separator && depth == 0 => {
-                parts.push(&tokens[start..index]);
-                start = index + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&tokens[start..]);
-    parts
 }
 
 pub(crate) fn declaration_type(kind: DeclarationKind, name: &str) -> Type {
@@ -289,25 +273,10 @@ pub(crate) fn function_type_from_parts(parts: &[String]) -> Type {
         return Type::Unknown;
     };
     let parameter_tokens = &parts[1..close];
-    let mut parameters = Vec::new();
-    let mut start = 0;
-    let mut depth = 0;
-    for index in 0..=parameter_tokens.len() {
-        let separator =
-            index == parameter_tokens.len() || (parameter_tokens[index] == "Comma" && depth == 0);
-        if separator {
-            if start < index {
-                parameters.push(type_from_tokens(&parameter_tokens[start..index]));
-            }
-            start = index + 1;
-            continue;
-        }
-        match parameter_tokens[index].as_str() {
-            "LeftParen" | "LeftBracket" => depth += 1,
-            "RightParen" | "RightBracket" => depth -= 1,
-            _ => {}
-        }
-    }
+    let parameters = type_parts(parameter_tokens, "Comma")
+        .filter(|range| !range.is_empty())
+        .map(|range| type_from_tokens(&parameter_tokens[range]))
+        .collect();
     let return_type = parts
         .get(close + 1)
         .filter(|part| part.as_str() == "AS")
@@ -318,53 +287,23 @@ pub(crate) fn function_type_from_parts(parts: &[String]) -> Type {
     }
 }
 
-pub(crate) fn matching_right_paren(parts: &[String]) -> Option<usize> {
-    if parts.first()?.as_str() != "LeftParen" {
-        return None;
-    }
-    let mut depth = 0;
-    for (index, part) in parts.iter().enumerate() {
-        match part.as_str() {
-            "LeftParen" => depth += 1,
-            "RightParen" => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 pub(crate) fn type_from_tokens(tokens: &[String]) -> Type {
     if tokens.len() >= 3 && tokens[1] == "AS" {
         return type_from_tokens(&tokens[2..]);
     }
-    let mut alternatives = Vec::new();
-    let mut start = 0;
-    let mut depth = 0;
-    for index in 0..=tokens.len() {
-        let separator = index == tokens.len() || (tokens[index] == "OR" && depth == 0);
-        if separator {
-            if start < index {
-                alternatives.push(type_from_atom(&crate::ast::TypeAtom {
-                    name: tokens[start].clone(),
-                    parts: tokens[start + 1..index].to_vec(),
-                    dimensions: Vec::new(),
-                    span: Span::unknown(),
-                }));
-            }
-            start = index + 1;
-            continue;
-        }
-        match tokens[index].as_str() {
-            "LeftParen" | "LeftBracket" => depth += 1,
-            "RightParen" | "RightBracket" => depth -= 1,
-            _ => {}
-        }
-    }
+    let alternatives = type_parts(tokens, "OR")
+        .filter(|range| !range.is_empty())
+        .map(|range| {
+            let member = &tokens[range];
+            let member = grouped_function(member).unwrap_or(member);
+            type_from_atom(&crate::ast::TypeAtom {
+                name: member[0].clone(),
+                parts: member[1..].to_vec(),
+                dimensions: Vec::new(),
+                span: Span::unknown(),
+            })
+        })
+        .collect::<Vec<_>>();
     match alternatives.as_slice() {
         [ty] => ty.clone(),
         _ => Type::Alternative(alternatives),

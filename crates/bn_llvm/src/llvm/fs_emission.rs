@@ -252,6 +252,8 @@ pub(crate) fn lower_fs_call(
                         Fact::Runtime("{}", O::reg(format!("filewblen{dest}"))),
                     ),
                     ("context", Fact::Text("BYTE buffer".into())),
+                    ("cause", Fact::Text(bn_diag::index_bounds_cause().into())),
+                    ("help", Fact::Text(bn_diag::index_bounds_help().into())),
                 ],
             );
             let args = vec![handle, (T::Ptr, r("filewbptr")), (T::I64, count)];

@@ -323,12 +323,23 @@ impl Builder<'_> {
                 if let Some(tested) = crate::tested_names::tested_name(right) {
                     return self.named_test(destination, tested, left, right, expression.span);
                 }
-                let left = self.operand(left, std::slice::from_ref(right), false)?;
-                let right = if binary_op == bn_ir::BinaryOp::Is {
+                let left_type = expression_type(self.model, left)?;
+                let right_type = expression_type(self.model, right)?;
+                let binary_op = binary_op.between(&left_type, &right_type);
+                let spans = (left.span, right.span);
+                let mut left = self.operand(left, std::slice::from_ref(right), false)?;
+                let mut right = if binary_op == bn_ir::BinaryOp::Is {
                     self.type_test(right)?
                 } else {
                     self.expression(right)?
                 };
+                if matches!(
+                    binary_op,
+                    bn_ir::BinaryOp::MemberEqual | bn_ir::BinaryOp::MemberNotEqual
+                ) {
+                    left = self.literal_as_member(left, &left_type, &right_type, spans.0);
+                    right = self.literal_as_member(right, &right_type, &left_type, spans.1);
+                }
                 Instruction::Binary {
                     destination,
                     operator: binary_op,

@@ -55,6 +55,11 @@ pub enum BinaryOp {
     Power,
     Assign,
     NotEqual,
+    /// `=` where an operand has an alternative type: the same member with equal
+    /// values.
+    MemberEqual,
+    /// `<>` where an operand has an alternative type.
+    MemberNotEqual,
     Less,
     LessEqual,
     Greater,
@@ -68,6 +73,18 @@ pub enum BinaryOp {
 }
 
 impl BinaryOp {
+    /// The operator for operands of the types `left` and `right`: equality with
+    /// an alternative type also compares the members held.
+    #[must_use]
+    pub const fn between(self, left: &Type, right: &Type) -> Self {
+        let member = matches!(left, Type::Alternative(_)) || matches!(right, Type::Alternative(_));
+        match self {
+            Self::Assign if member => Self::MemberEqual,
+            Self::NotEqual if member => Self::MemberNotEqual,
+            _ => self,
+        }
+    }
+
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -80,6 +97,8 @@ impl BinaryOp {
             "Power" => Some(Self::Power),
             "Assign" => Some(Self::Assign),
             "NotEqual" => Some(Self::NotEqual),
+            "MemberEqual" => Some(Self::MemberEqual),
+            "MemberNotEqual" => Some(Self::MemberNotEqual),
             "Less" => Some(Self::Less),
             "LessEqual" => Some(Self::LessEqual),
             "Greater" => Some(Self::Greater),
@@ -106,6 +125,8 @@ impl BinaryOp {
             Self::Power => "Power",
             Self::Assign => "Assign",
             Self::NotEqual => "NotEqual",
+            Self::MemberEqual => "MemberEqual",
+            Self::MemberNotEqual => "MemberNotEqual",
             Self::Less => "Less",
             Self::LessEqual => "LessEqual",
             Self::Greater => "Greater",
@@ -339,6 +360,14 @@ pub enum FunctionKind {
     ReleaseFields,
 }
 
+/// A parameter and the type its declaration gives it. A test in the body may
+/// narrow a `Load` of it; the parameter itself keeps this type.
+#[derive(Clone, Debug)]
+pub struct Parameter {
+    pub symbol: SymbolId,
+    pub ty: Type,
+}
+
 #[derive(Clone, Debug)]
 pub struct Function {
     pub name: String,
@@ -348,7 +377,7 @@ pub struct Function {
     /// (`Counter`, `#3.Box`); `None` for free functions and the entry point.
     pub owner: Option<String>,
     pub asynchronous: bool,
-    pub parameters: Vec<SymbolId>,
+    pub parameters: Vec<Parameter>,
     /// Local bindings declared with `AS WEAK`.
     pub weak_symbols: HashSet<SymbolId>,
     pub return_type: Type,
@@ -359,6 +388,24 @@ pub struct Function {
     /// the debugger reads it.
     pub jumps: HashMap<BlockId, Jump>,
     pub span: Span,
+}
+
+impl Function {
+    /// Whether `symbol` is a parameter of this function.
+    #[must_use]
+    pub fn is_parameter(&self, symbol: SymbolId) -> bool {
+        self.parameters
+            .iter()
+            .any(|parameter| parameter.symbol == symbol)
+    }
+
+    /// Whether `symbol` is the first parameter: the receiver of a method.
+    #[must_use]
+    pub fn is_first_parameter(&self, symbol: SymbolId) -> bool {
+        self.parameters
+            .first()
+            .is_some_and(|parameter| parameter.symbol == symbol)
+    }
 }
 
 /// A `RETURN` without a value, an `EXIT` or a `CONTINUE`: the one statement of
@@ -833,12 +880,29 @@ impl Module {
     /// `body` member): its name carries the library module's `#<id>.` prefix.
     #[must_use]
     pub fn is_library_body(&self, function: &Function) -> bool {
-        function
-            .name
-            .strip_prefix('#')
-            .and_then(|rest| rest.split_once('.'))
-            .and_then(|(id, _)| id.parse::<u32>().ok())
-            .is_some_and(|id| self.library_modules.contains_key(&ModuleId(id)))
+        self.library_body(function).is_some()
+    }
+
+    /// How a stop names `function`, a member a standard library writes in BN:
+    /// `Library.Class.Member`; `None` for any other function.
+    #[must_use]
+    pub fn library_body_name(&self, function: &Function) -> Option<String> {
+        let (library, member) = self.library_body(function)?;
+        let constructor = matches!(function.kind, FunctionKind::Init | FunctionKind::FieldInit)
+            .then(|| member.rsplit_once('.'))
+            .flatten()
+            .map(|(class, _)| crate::names::constructor_name(class));
+        Some(bn_diag::library_stop::member_name(
+            library,
+            constructor.as_deref().unwrap_or(member),
+        ))
+    }
+
+    /// The library that writes `function` in BN, and its name there.
+    fn library_body<'a>(&'a self, function: &'a Function) -> Option<(&'a str, &'a str)> {
+        let (id, member) = function.name.strip_prefix('#')?.split_once('.')?;
+        let library = self.standard_library_of(ModuleId(id.parse().ok()?))?;
+        Some((library, member))
     }
 
     /// Kind of the function named `name`, if it exists in this module.
@@ -850,21 +914,23 @@ impl Module {
             .map(|function| function.kind)
     }
 
-    /// Declared parameter types of `name`, from the function type a constant
-    /// reference to it carries in the IR.
+    /// Whether code of the module names the function `name`, to call it or as
+    /// a FUNCTION value.
     #[must_use]
-    pub fn declared_parameters(&self, name: &str) -> Option<&[Type]> {
+    pub fn names_function(&self, name: &str) -> bool {
         self.functions
             .iter()
             .flat_map(|function| &function.blocks)
             .flat_map(|block| &block.instructions)
-            .find_map(|instruction| match instruction {
-                Instruction::Constant {
-                    value: Constant::Function(callee),
-                    ty: Type::Function { parameters, .. },
-                    ..
-                } if callee == name => Some(parameters.as_slice()),
-                _ => None,
+            .any(|instruction| {
+                matches!(
+                    instruction,
+                    Instruction::Constant {
+                        value: Constant::Function(callee),
+                        ty: Type::Function { .. },
+                        ..
+                    } if callee == name
+                )
             })
     }
 }

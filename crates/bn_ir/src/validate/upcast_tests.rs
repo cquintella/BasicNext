@@ -21,12 +21,19 @@ fn make_test_module() -> Module {
 
 /// Declares `classes` as valid IR (a `$fields` prologue and an empty
 /// layout each), so a test fails only on the rule it exercises.
+fn parameter(class: &str) -> crate::Parameter {
+    crate::Parameter {
+        symbol: crate::SymbolId(0),
+        ty: Type::Named(class.into()),
+    }
+}
+
 fn declare_classes(
     module: &mut Module,
     classes: &[&str],
     span: bn_source::Span,
 ) -> Vec<crate::Function> {
-    use crate::{BasicBlock, BlockId, FieldLayout, Function, FunctionKind, SymbolId, Terminator};
+    use crate::{BasicBlock, BlockId, FieldLayout, Function, FunctionKind, Terminator};
 
     let mut functions = Vec::new();
     for class in classes {
@@ -43,7 +50,7 @@ fn declare_classes(
             kind: FunctionKind::FieldInit,
             owner: Some((*class).into()),
             asynchronous: false,
-            parameters: vec![SymbolId(0)],
+            parameters: vec![parameter(class)],
             weak_symbols: HashSet::new(),
             return_type: Type::Named("VOID".into()),
             entry: BlockId(0),
@@ -124,8 +131,7 @@ fn upcast_argument_accepted_by_call_types_compatible() {
 #[allow(clippy::similar_names)]
 fn validation_rejects_argument_whose_class_is_not_an_upcast() {
     use crate::{
-        BasicBlock, BlockId, Constant, Function, FunctionKind, Instruction, SymbolId, Terminator,
-        ValueId,
+        BasicBlock, BlockId, Constant, Function, FunctionKind, Instruction, Terminator, ValueId,
     };
     use bn_source::{Position, Revision, SourceId, Span};
 
@@ -156,7 +162,7 @@ fn validation_rejects_argument_whose_class_is_not_an_upcast() {
         kind: FunctionKind::User,
         owner: None,
         asynchronous: false,
-        parameters: vec![SymbolId(0)],
+        parameters: vec![parameter("Animal")],
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),
         entry: BlockId(0),

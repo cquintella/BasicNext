@@ -144,6 +144,10 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
         "bn_host_v1.socket_release",
         offset_of!(bn_host_v1, socket_release),
     ),
+    metric(
+        "bn_host_v1.borrowed_region_id",
+        offset_of!(bn_host_v1, borrowed_region_id),
+    ),
     metric("bn_ctx.sizeof", size_of::<bn_ctx>()),
     metric("bn_ctx.alignof", align_of::<bn_ctx>()),
     metric("bn_ctx.abi_version", offset_of!(bn_ctx, abi_version)),

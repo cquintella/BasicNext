@@ -8,7 +8,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
     fn function(
         &mut self,
         function: &'a Function,
-        arguments: Vec<Value>,
+        mut arguments: Vec<Value>,
     ) -> Result<Flow, Diagnostic> {
         if arguments.len() != function.parameters.len() {
             return Err(super::super::type_mismatch(
@@ -18,6 +18,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 function.span,
             ));
         }
+        for (argument, parameter) in arguments.iter_mut().zip(&function.parameters) {
+            take_parameter_width(argument, &parameter.ty, function.span)?;
+        }
         let args = if self.emitter.is_some() {
             function
                 .parameters
@@ -26,9 +29,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                 .map(|(param, val)| {
                     let name = function
                         .symbol_names
-                        .get(param)
+                        .get(&param.symbol)
                         .cloned()
-                        .unwrap_or_else(|| format!("symbol#{}", param.value()));
+                        .unwrap_or_else(|| format!("symbol#{}", param.symbol.value()));
                     (name, format!("{val:?}"))
                 })
                 .collect()
@@ -36,7 +39,11 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
             Vec::new()
         };
         let (mut symbols, mut values) = self.frame_pool.take();
-        symbols.extend(function.parameters.iter().copied().zip(arguments));
+        symbols.extend(
+            (function.parameters.iter())
+                .map(|parameter| parameter.symbol)
+                .zip(arguments),
+        );
         if self.call_depth == 0 {
             symbols.extend(self.session_bindings.drain());
         }

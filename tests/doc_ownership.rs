@@ -21,6 +21,19 @@ const TEMPORAL: &str = "language/0.7/temporal.md";
 const ERROR: &str = "language/0.7/error.md";
 const MODULES: &str = "modules/README.md";
 
+/// Words of the CSV, conversion, column and inheritance rules of `BNData`, which
+/// its own contract states.
+const DATA_RULES: [&str; 8] = [
+    "CSV",
+    "ConvertToInteger",
+    "ConvertToFloat",
+    "AddIntegerColumn",
+    "AddFloatColumn",
+    "Add*Column",
+    "NEW Data.DataFrame",
+    "`EXTENDS Data.DataFrame`",
+];
+
 fn read_document(root: &Path, source: &Path) -> io::Result<String> {
     fs::read_to_string(root.join(source))
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", source.display())))
@@ -72,7 +85,11 @@ fn document_findings(source: &str, text: &str) -> Vec<String> {
                 ]
                 .iter()
                 .any(|name| text.contains(name)),
-                SPEC => text.contains("BNMath.VAL") || text.starts_with("0.2 adds `VAL`"),
+                SPEC => {
+                    text.contains("BNMath.VAL")
+                        || text.starts_with("0.2 adds `VAL`")
+                        || DATA_RULES.iter().any(|rule| text.contains(rule))
+                }
                 _ => false,
             };
             duplicate.then_some("library API rule in the active core contract")
@@ -162,6 +179,24 @@ fn restored_library_rule_reports_its_source_line() -> io::Result<()> {
             .is_some_and(|finding| finding.starts_with(&format!("{TEMPORAL}:{line}:"))),
         "{findings:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_restored_data_rule_is_reported() -> io::Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let spec = read_document(root, Path::new(SPEC))?;
+    for rule in DATA_RULES {
+        let document = format!("{rule} is a rule.\n{spec}");
+        let findings = document_findings(SPEC, &document);
+        assert_eq!(findings.len(), 1, "{rule}: {findings:?}");
+        assert!(
+            findings
+                .first()
+                .is_some_and(|finding| finding.starts_with(&format!("{SPEC}:1:"))),
+            "{findings:?}"
+        );
+    }
     Ok(())
 }
 

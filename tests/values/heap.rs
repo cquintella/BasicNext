@@ -4,25 +4,10 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 use bn_runtime::{Handle, Heap};
-use bn_source::{Position, Span};
+use bn_source::Span;
 
 fn span() -> Span {
-    Span::new(
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 0,
-            line: 1,
-            column: 1,
-        },
-        Position {
-            source_id: Position::UNKNOWN_SOURCE,
-            revision: Position::UNKNOWN_REVISION,
-            offset: 1,
-            line: 1,
-            column: 2,
-        },
-    )
+    Span::unknown()
 }
 
 fn handle(slot: u32, generation: u32) -> Handle {

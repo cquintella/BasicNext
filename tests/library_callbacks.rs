@@ -29,7 +29,8 @@ use support::{TestDir, bnc, bni, run};
 
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// `Apply` calls the program back; `Fail` stops in the library.
+/// `Apply` calls the program back; `Fail` stops in the library, and `Reserve`
+/// stops there with a failure the runtime records.
 const LIBRARY: &str = "\
 EXPORT FUNCTION Apply(f AS FUNCTION(INTEGER) AS INTEGER) AS INTEGER
     RETURN f(0)
@@ -38,13 +39,24 @@ END FUNCTION
 EXPORT FUNCTION Fail(z AS INTEGER) AS INTEGER
     RETURN 1 DIV z
 END FUNCTION
+
+EXPORT FUNCTION Reserve(count AS INTEGER) AS INTEGER
+    LET region AS POINTER TO INTEGER[] = NEW INTEGER[count]
+    RELEASE region
+    RETURN count
+END FUNCTION
 ";
 const BINDING: &str = "binding\t2\narchive\tbn_probe\n";
 
-/// Runs `program` in the three modes. Each prints `before`, stops with status 1
-/// and reports a division by zero at `place` (`main.bn:<line>:<column>`) under
-/// `label`, without a word about the library's file; the reports are equal.
+/// [`assert_stop_with`] a division by zero.
 fn assert_stop(name: &str, program: &str, place: &str, label: &str) {
+    assert_stop_with("DIVISION_BY_ZERO", name, program, place, label);
+}
+
+/// Runs `program` in the three modes. Each prints `before`, stops with status 1
+/// and reports `diagnostic` at `place` (`main.bn:<line>:<column>`) under
+/// `label`, without a word about the library's file; the reports are equal.
+fn assert_stop_with(diagnostic: &str, name: &str, program: &str, place: &str, label: &str) {
     let directory = TestDir::new(name).expect("create a test directory");
     let library = directory.join("modules/bn");
     fs::create_dir_all(&library).expect("create the library folder");
@@ -84,7 +96,7 @@ fn assert_stop(name: &str, program: &str, place: &str, label: &str) {
         let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
         assert_eq!(stdout, "before\n", "{mode}");
         assert!(
-            report.starts_with("error[DIVISION_BY_ZERO]"),
+            report.starts_with(&format!("error[{diagnostic}]")),
             "{mode}: {report}"
         );
         assert!(report.contains(place), "{mode}, not at {place}: {report}");
@@ -134,6 +146,26 @@ END FUNCTION
 ",
         "main.bn:6:11",
         "^ zero divisor",
+    );
+}
+
+/// The failures `bn_rt` records (here, of an allocation) have their own texts
+/// in a compiled program, and the same place.
+#[test]
+fn library_callbacks_a_failure_the_runtime_records_stops_at_the_call() {
+    assert_stop_with(
+        "ALLOCATION_SIZE_INVALID",
+        "library-callbacks-recorded",
+        "\
+IMPORT BNProbe AS P
+
+FUNCTION Start() AS VOID
+    PRINT \"before\"
+    PRINT P.Reserve(0 - 1)
+END FUNCTION
+",
+        "main.bn:5:11",
+        "^ allocation length",
     );
 }
 

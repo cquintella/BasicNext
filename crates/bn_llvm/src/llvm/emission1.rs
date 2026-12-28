@@ -610,7 +610,24 @@ pub(crate) fn lower_scalar_instruction(
             }
             // Explicit ownership: the write gives back the previous content
             // (the IR releases it) and stores a value it owns.
-            if let Some(previous) = previous.filter(|_| struct_owner(module, slot_ty).is_none()) {
+            let alternative_struct = crate::alternative_structs::member(module, slot_ty);
+            let operand = if let Some((_, owner)) = &alternative_struct {
+                crate::alternative_structs::replace(
+                    text,
+                    module,
+                    owner,
+                    slot_ty,
+                    O::reg(format!("structslot{slot}")),
+                    O::reg(format!("s{slot}")),
+                    operand,
+                    *previous,
+                )
+            } else {
+                operand
+            };
+            if let Some(previous) = previous
+                .filter(|_| struct_owner(module, slot_ty).is_none() && alternative_struct.is_none())
+            {
                 crate::ir::InstSink::assign(
                     text,
                     format!("v{}", previous.0),
@@ -620,7 +637,7 @@ pub(crate) fn lower_scalar_instruction(
             let operand = if function.weak_symbols.contains(symbol) {
                 arc_ops::weak_store_operand(text, &operand, state)
             } else {
-                vectors::emit_vector_copy(
+                vectors::emit_binding_copy(
                     text,
                     module,
                     &O::reg(format!("vstore{slot}")),
@@ -810,31 +827,16 @@ pub(crate) fn lower_scalar_instruction(
                 assert!(lowered, "target validation accepted this IS form");
             } else if matches!(
                 operator,
-                bn_ir::BinaryOp::Assign | bn_ir::BinaryOp::NotEqual
-            ) && let Some((alternative, members, other, other_ty, left_is_alt)) =
-                general_alternative::comparable_alternative(left_ty)
-                    .map(|members| (*left, members, *right, right_ty, true))
-                    .or_else(|| {
-                        general_alternative::comparable_alternative(right_ty)
-                            .map(|members| (*right, members, *left, left_ty, false))
-                    })
-            {
-                let (lhs, lhs_ty, rhs, rhs_ty) = if left_is_alt {
-                    (alternative, left_ty, other, other_ty)
-                } else {
-                    (other, other_ty, alternative, right_ty)
-                };
-                general_alternative::emit_equals(
+                bn_ir::BinaryOp::MemberEqual | bn_ir::BinaryOp::MemberNotEqual
+            ) {
+                crate::binary::emit_member_equality(
                     text,
-                    general_alternative::EqualsOperands {
-                        destination: *destination,
-                        left: lhs,
-                        left_ty: lhs_ty,
-                        members,
-                        right: rhs,
-                        right_ty: rhs_ty,
-                        not_equal: *operator == bn_ir::BinaryOp::NotEqual,
-                    },
+                    module,
+                    *destination,
+                    *operator == bn_ir::BinaryOp::MemberNotEqual,
+                    (value_reg(*left), left_ty),
+                    (value_reg(*right), right_ty),
+                    state,
                 );
             } else {
                 emit_runtime_binary(

@@ -89,6 +89,11 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 * **Propósito**: Definição centralizada de limites de recursos e tetos de segurança.
 * **Componentes principais**: Limites de profundidade de recursão, capacidades máximas de fonte, rede, despacho e buffers em memória para evitar esgotamento de recursos.
 
+### Uso por bibliotecas externas
+* **Direção**: uma biblioteca fora deste repositório pode usar o núcleo; o núcleo nunca usa uma biblioteca externa.
+* **Com a ABI de bibliotecas**: o provedor usa em execução somente a ABI (`bn_host_v1`). `bn_catalog_build`, `bn_thunk_build` e `bn_ir` servem apenas para gerar código durante a compilação.
+* **Sem a ABI**: um crate puro pode usar `bn_catalog`, `bn_core_net`, `bn_core_text` e `bn_limits`. Os demais crates não são interface para bibliotecas.
+
 ---
 
 ## 4. Drivers e Executáveis do Toolchain

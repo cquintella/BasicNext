@@ -22,6 +22,8 @@ pub(crate) const RETURN_STORAGE_PARAM: &str = "bn.ret";
 pub(crate) enum ReturnStorage {
     /// A STRUCT of this owner, copied into the caller's STRUCT storage.
     Struct(String),
+    /// An alternative with a STRUCT member and its ordinary ABI value.
+    AlternativeStruct(String),
     /// A fixed vector (or a general alternative carrying one), copied into
     /// the caller's vector storage.
     Vector,
@@ -33,7 +35,10 @@ pub(crate) fn storage_for_type(module: &Module, ty: &Type) -> Option<ReturnStora
     if let Some(owner) = struct_owner(module, ty) {
         return Some(ReturnStorage::Struct(owner));
     }
-    vectors::returned_vector(ty).map(|_| ReturnStorage::Vector)
+    if let Some((_, owner)) = crate::alternative_structs::member(module, ty) {
+        return Some(ReturnStorage::AlternativeStruct(owner));
+    }
+    vectors::has_fixed_storage(ty).then_some(ReturnStorage::Vector)
 }
 
 /// How `function` returns its result; `Start` keeps its own convention.
@@ -67,7 +72,7 @@ pub(crate) fn caller_storage_argument(
     storage: &ReturnStorage,
 ) -> (T, O) {
     match storage {
-        ReturnStorage::Struct(owner) => {
+        ReturnStorage::Struct(owner) | ReturnStorage::AlternativeStruct(owner) => {
             let slot = O::reg(struct_result_slot(destination));
             let held = O::reg(struct_result_owned(destination));
             let previous = format!("structprev{}_{}", destination.0, text.fresh_tag());
@@ -85,21 +90,19 @@ pub(crate) fn caller_storage_argument(
 
 /// The destinations of `function` whose STRUCT result lives in caller
 /// storage, in id order.
-pub(crate) fn struct_result_destinations(
-    analysis: &LoweringAnalysis<'_>,
-) -> Vec<(ValueId, String)> {
+pub(crate) fn struct_result_destinations<'a>(
+    analysis: &'a LoweringAnalysis<'_>,
+) -> Vec<(ValueId, String, &'a Type)> {
     let mut destinations = analysis
         .caller_struct_results
         .iter()
         .filter_map(|value| {
-            analysis
-                .values
-                .get(value)
-                .and_then(|ty| struct_owner(analysis.module, ty))
-                .map(|owner| (*value, owner))
+            let ty = analysis.values.get(value)?;
+            crate::alternative_structs::storage_owner(analysis.module, ty)
+                .map(|owner| (*value, owner, ty))
         })
         .collect::<Vec<_>>();
-    destinations.sort_by_key(|(value, _)| value.0);
+    destinations.sort_by_key(|(value, _, _)| value.0);
     destinations
 }
 
@@ -110,4 +113,37 @@ pub(crate) fn struct_storage_type(module: &Module, owner: &str) -> T {
         usize::try_from(bytes).unwrap_or(usize::MAX),
         Box::new(T::I8),
     )
+}
+
+/// The STRUCT buffer comes first. Each vector member, if present, has separate storage.
+pub(crate) fn struct_result_layout(module: &Module, ty: &Type, owner: &str) -> T {
+    let storage = struct_storage_type(module, owner);
+    if crate::alternative_vectors::has_member(ty) {
+        T::struct_of([
+            storage,
+            crate::alternative_vectors::frame_layout(module, ty),
+        ])
+    } else {
+        storage
+    }
+}
+
+pub(crate) fn result_vector_buffer(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    ty: &Type,
+    owner: &str,
+    storage: O,
+) -> O {
+    let name = format!("structretvec{}", text.fresh_tag());
+    let layout = struct_result_layout(module, ty, owner);
+    text.assign(
+        &name,
+        I::gep(
+            layout,
+            storage,
+            vec![(T::I32, O::int(0)), (T::I32, O::int(1))],
+        ),
+    );
+    O::reg(name)
 }
