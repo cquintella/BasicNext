@@ -313,7 +313,8 @@ impl Analyzer {
         let callee_type = self.expression(callee, locals)?;
         if let ExpressionKind::Member { object, name } = &callee.kind
             && let Some(Type::Module(module)) = self.recorded_type(object.id)
-            && let Some(result) = self.typed_call(module, name, arguments, locals, callee.span)?
+            && let Some(result) =
+                self.typed_call(module, name, &callee_type, arguments, locals, callee.span)?
         {
             return Ok(result);
         }
@@ -470,16 +471,25 @@ impl Analyzer {
         &mut self,
         module: ModuleId,
         name: &str,
+        callee_type: &Type,
         arguments: &[Expression],
         locals: &HashMap<String, Symbol>,
         span: Span,
     ) -> Result<Option<Type>, Diagnostic> {
-        if !self.typed_members.get(&module).is_some_and(|members| {
-            members
-                .keys()
-                .any(|member| bn_types::typed_member_public_name(member) == Some(name))
-        }) {
+        let Some(members) = self.typed_members.get(&module) else {
             return Ok(None);
+        };
+        let serves_name =
+            |member: &String| bn_types::typed_member_public_name(member) == Some(name);
+        if !members.keys().any(serves_name) {
+            return Ok(None);
+        }
+        let float_only = members
+            .keys()
+            .filter(|member| serves_name(member))
+            .all(|member| member.ends_with("_FLOAT32") || member.ends_with("_FLOAT64"));
+        if float_only {
+            return self.float_typed_call(module, name, callee_type, arguments, locals, span);
         }
         let (operand, vector) = match arguments {
             [value] => match self.expression(value, locals)? {
@@ -545,14 +555,97 @@ impl Analyzer {
         if !served {
             return Ok(None);
         }
+        let operands = vec![(!vector).then(|| operand.clone()); arguments.len()];
         self.typed_calls.insert(
             span,
             TypedCall {
                 module,
                 member,
-                operand: (!vector).then(|| operand.clone()),
+                operands,
             },
         );
         Ok(Some(operand))
+    }
+
+    /// Floating-only polymorphic library calls (`FLOOR`, `ROUND`, `POW`, `FMA`,
+    /// `StudentT`, ...): all-`FLOAT32` calls dispatch to `<Name>_FLOAT32`, mixed
+    /// `FLOAT32`/`FLOAT` calls widen to `<Name>`, and non-floating arguments in
+    /// floating positions fall through to report `TYPE_MISMATCH`.
+    fn float_typed_call(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        callee_type: &Type,
+        arguments: &[Expression],
+        locals: &HashMap<String, Symbol>,
+        span: Span,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let Type::Function { parameters, .. } = callee_type else {
+            return Ok(None);
+        };
+        if parameters.len() != arguments.len() {
+            return Ok(None);
+        }
+        let f32_member = format!("{name}_FLOAT32");
+        let served = self
+            .typed_members
+            .get(&module)
+            .and_then(|members| members.get(&f32_member))
+            .is_some_and(|arity| *arity == arguments.len());
+        if !served {
+            return Ok(None);
+        }
+        let mut saw_f32 = false;
+        let mut saw_f64 = false;
+        let mut float_args: Vec<(usize, Type)> = Vec::new();
+        for (index, (argument, expected)) in arguments.iter().zip(parameters).enumerate() {
+            if *expected == Type::Float(FloatType::Float64) {
+                let actual = self.expression(argument, locals)?;
+                match actual {
+                    Type::Float(FloatType::Float32) => saw_f32 = true,
+                    Type::Float(FloatType::Float64) => saw_f64 = true,
+                    Type::FloatLiteral => {}
+                    _ => return Ok(None),
+                }
+                float_args.push((index, actual));
+            }
+        }
+        if !saw_f32 {
+            return Ok(None);
+        }
+        for (argument, expected) in arguments.iter().zip(parameters) {
+            if *expected != Type::Float(FloatType::Float64) {
+                let actual = self.expression_as(argument, expected, locals)?;
+                if !self.compatible(expected, &actual) {
+                    return Ok(None);
+                }
+            }
+        }
+        let (target, member) = if saw_f64 {
+            (Type::Float(FloatType::Float64), name.to_owned())
+        } else {
+            for (index, actual) in &float_args {
+                float32_operand_literal(
+                    &arguments[*index],
+                    actual,
+                    &Type::Float(FloatType::Float32),
+                    name,
+                )?;
+            }
+            (Type::Float(FloatType::Float32), f32_member)
+        };
+        let operands = parameters
+            .iter()
+            .map(|expected| (*expected == Type::Float(FloatType::Float64)).then(|| target.clone()))
+            .collect();
+        self.typed_calls.insert(
+            span,
+            TypedCall {
+                module,
+                member,
+                operands,
+            },
+        );
+        Ok(Some(target))
     }
 }
