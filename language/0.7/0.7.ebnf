@@ -55,7 +55,11 @@
   - Disambiguation and conformance decisions (BDFL decision, 2026-12-29):
     functional `ASYNC(Fn[, args...])` (core pool) and `queue.Async(Fn[, args...])`
     for queues; functional `AWAIT(handle, timeout)` expression and statement;
-    `is-expression` tighter than `equality-expression`; factored numeric `NEW`;
+    `is-expression` tighter than `equality-expression`, non-associative, without
+    `IS NOT T AS name` or `WEAK`, supporting `(FUNCTION(...) AS T)`; factored
+    numeric `NEW`; mandatory `END FUNCTION` on module and class `FUNCTION` /
+    `CONSTRUCTOR` (empty body = native binding in native contexts); removal of
+    `SYSTEM` and `PARALLEL` from reserved words; `(x)++`/`++(x)` rejected;
     `VOID OR Error`, call-prefix assignment targets, `HOST.Keyboard`/`HOST.NumProcs`,
     and removal of the revoked case-insensitivity lexical note.
 
