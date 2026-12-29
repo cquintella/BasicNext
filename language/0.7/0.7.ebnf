@@ -49,6 +49,16 @@
   - eprint-statement ("EPRINT" [ expression-list ]) added; "EPRINT" is a
     reserved word.
 
+  0.7.8 amendments (zero grammatical ambiguity; BDFL decisions, 2026-12-28 and 2026-12-29):
+  - Zero-ambiguity rule (BDFL decision, 2026-12-28): this normative EBNF tolerates
+    no ambiguity; every valid token sequence must have a single derivation.
+  - Disambiguation and conformance decisions (BDFL decision, 2026-12-29):
+    functional `ASYNC(Fn[, args...])` (core pool) and `queue.Async(Fn[, args...])`
+    for queues; functional `AWAIT(handle, timeout)` expression and statement;
+    `is-expression` tighter than `equality-expression`; factored numeric `NEW`;
+    `VOID OR Error`, call-prefix assignment targets, `HOST.Keyboard`/`HOST.NumProcs`,
+    and removal of the revoked case-insensitivity lexical note.
+
   Dialect: ISO 14977-style EBNF. Quoted text is a terminal; {} repeats zero
   or more times; [] is optional; () groups alternatives; and ?...? is a lexer
   predicate. The character range A…Z is inclusive. NEWLINE and EOF are lexer
