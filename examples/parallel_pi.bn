@@ -45,10 +45,10 @@ ASYNC FUNCTION PiPart3() AS FLOAT OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET first AS Task OR Error = ASYNC PiPart0()
-    LET second AS Task OR Error = ASYNC PiPart1()
-    LET third AS Task OR Error = ASYNC PiPart2()
-    LET fourth AS Task OR Error = ASYNC PiPart3()
+    LET first AS Task OR Error = ASYNC(PiPart0)
+    LET second AS Task OR Error = ASYNC(PiPart1)
+    LET third AS Task OR Error = ASYNC(PiPart2)
+    LET fourth AS Task OR Error = ASYNC(PiPart3)
     IF first IS Error THEN
         RETURN
     END IF
@@ -61,10 +61,10 @@ FUNCTION Start() AS VOID
     IF fourth IS Error THEN
         RETURN
     END IF
-    LET p0 AS FLOAT OR Error = AWAIT first(60000)
-    LET p1 AS FLOAT OR Error = AWAIT second(60000)
-    LET p2 AS FLOAT OR Error = AWAIT third(60000)
-    LET p3 AS FLOAT OR Error = AWAIT fourth(60000)
+    LET p0 AS FLOAT OR Error = AWAIT(first, 60000)
+    LET p1 AS FLOAT OR Error = AWAIT(second, 60000)
+    LET p2 AS FLOAT OR Error = AWAIT(third, 60000)
+    LET p3 AS FLOAT OR Error = AWAIT(fourth, 60000)
     IF p0 IS Error THEN
         RETURN
     END IF

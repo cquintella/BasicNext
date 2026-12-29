@@ -19,11 +19,11 @@ FUNCTION Start() AS VOID OR Error
     PRINT Ignore(TRUE, 4)
     LET a AS FLOAT32 = 1.5
     LET b AS INT16 = 4
-    LET ticket AS Task OR Error = ASYNC Scale(a, b)
+    LET ticket AS Task OR Error = ASYNC(Scale, a, b)
     IF ticket IS Error THEN
         RETURN ticket
     END IF
-    LET scaled AS FLOAT OR Error = AWAIT ticket(1000)
+    LET scaled AS FLOAT OR Error = AWAIT(ticket, 1000)
     IF scaled IS Error THEN
         RETURN scaled
     END IF

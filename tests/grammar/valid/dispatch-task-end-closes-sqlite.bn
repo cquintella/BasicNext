@@ -42,11 +42,11 @@ FUNCTION Start() AS VOID
     IF queue IS Error THEN
         RETURN
     END IF
-    LET ticket AS Dispatch.Ticket OR Error = ASYNC queue Hold(path)
+    LET ticket AS Dispatch.Ticket OR Error = queue.Async(Hold, path)
     IF ticket IS Error THEN
         RETURN
     END IF
-    LET done AS INTEGER OR Error = AWAIT ticket(5000)
+    LET done AS INTEGER OR Error = AWAIT(ticket, 5000)
     IF done IS Error THEN
         PRINT "task failed", done
         RETURN

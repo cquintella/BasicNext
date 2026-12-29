@@ -15,44 +15,44 @@ ASYNC FUNCTION EchoBoolean(value AS BOOLEAN) AS BOOLEAN OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET integerTicket AS Task OR Error = ASYNC Add(4, 5)
+    LET integerTicket AS Task OR Error = ASYNC(Add, 4, 5)
     IF integerTicket IS Error THEN
         RETURN integerTicket
     END IF
-    LET integerResult AS INTEGER OR Error = AWAIT integerTicket(1000)
+    LET integerResult AS INTEGER OR Error = AWAIT(integerTicket, 1000)
     IF integerResult IS Error THEN
         RETURN integerResult
     END IF
     PRINT "INTEGER", integerResult
     RELEASE integerTicket
 
-    LET floatTicket AS Task OR Error = ASYNC EchoFloat(2.5)
+    LET floatTicket AS Task OR Error = ASYNC(EchoFloat, 2.5)
     IF floatTicket IS Error THEN
         RETURN floatTicket
     END IF
-    LET floatResult AS FLOAT OR Error = AWAIT floatTicket(1000)
+    LET floatResult AS FLOAT OR Error = AWAIT(floatTicket, 1000)
     IF floatResult IS Error THEN
         RETURN floatResult
     END IF
     PRINT "FLOAT", floatResult
     RELEASE floatTicket
 
-    LET stringTicket AS Task OR Error = ASYNC EchoString("ready")
+    LET stringTicket AS Task OR Error = ASYNC(EchoString, "ready")
     IF stringTicket IS Error THEN
         RETURN stringTicket
     END IF
-    LET stringResult AS STRING OR Error = AWAIT stringTicket(1000)
+    LET stringResult AS STRING OR Error = AWAIT(stringTicket, 1000)
     IF stringResult IS Error THEN
         RETURN stringResult
     END IF
     PRINT "STRING", stringResult
     RELEASE stringTicket
 
-    LET booleanTicket AS Task OR Error = ASYNC EchoBoolean(TRUE)
+    LET booleanTicket AS Task OR Error = ASYNC(EchoBoolean, TRUE)
     IF booleanTicket IS Error THEN
         RETURN booleanTicket
     END IF
-    LET booleanResult AS BOOLEAN OR Error = AWAIT booleanTicket(1000)
+    LET booleanResult AS BOOLEAN OR Error = AWAIT(booleanTicket, 1000)
     IF booleanResult IS Error THEN
         RETURN booleanResult
     END IF

@@ -48,17 +48,17 @@ ASYNC FUNCTION MutualDefection() AS VOID OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET cc AS Task OR Error = ASYNC MutualCooperation()
-    LET cd AS Task OR Error = ASYNC CooperateDefect()
-    LET dc AS Task OR Error = ASYNC DefectCooperate()
-    LET dd AS Task OR Error = ASYNC MutualDefection()
+    LET cc AS Task OR Error = ASYNC(MutualCooperation)
+    LET cd AS Task OR Error = ASYNC(CooperateDefect)
+    LET dc AS Task OR Error = ASYNC(DefectCooperate)
+    LET dd AS Task OR Error = ASYNC(MutualDefection)
     IF cc IS Error OR cd IS Error OR dc IS Error OR dd IS Error THEN
         PRINT "submission error"
         RETURN
     END IF
-    AWAIT cc(1000)
-    AWAIT cd(1000)
-    AWAIT dc(1000)
-    AWAIT dd(1000)
+    AWAIT(cc, 1000)
+    AWAIT(cd, 1000)
+    AWAIT(dc, 1000)
+    AWAIT(dd, 1000)
     PRINT "tournament complete"
 END FUNCTION

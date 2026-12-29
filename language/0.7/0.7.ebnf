@@ -49,6 +49,16 @@
   - eprint-statement ("EPRINT" [ expression-list ]) added; "EPRINT" is a
     reserved word.
 
+  0.7.8 amendments (zero grammatical ambiguity; BDFL decisions, 2026-12-28 and 2026-12-29):
+  - Zero-ambiguity rule (BDFL decision, 2026-12-28): this normative EBNF tolerates
+    no ambiguity; every valid token sequence must have a single derivation.
+  - Disambiguation and conformance decisions (BDFL decision, 2026-12-29):
+    functional `ASYNC(Fn[, args...])` (core pool) and `queue.Async(Fn[, args...])`
+    for queues; functional `AWAIT(handle, timeout)` expression and statement;
+    `is-expression` tighter than `equality-expression`; factored numeric `NEW`;
+    `VOID OR Error`, call-prefix assignment targets, `HOST.Keyboard`/`HOST.NumProcs`,
+    and removal of the revoked case-insensitivity lexical note.
+
   Dialect: ISO 14977-style EBNF. Quoted text is a terminal; {} repeats zero
   or more times; [] is optional; () groups alternatives; and ?...? is a lexer
   predicate. The character range A…Z is inclusive. NEWLINE and EOF are lexer
@@ -66,8 +76,8 @@ import-declaration   = [ "EXPORT" ] "IMPORT" import-path "AS" identifier NEWLINE
                           HOST capability) under its alias; see 0.7.md "Modules". *)
 import-path          = host-import-path | module-import-path ;
 host-import-path     = "HOST" "." importable-host-capability-name { "." identifier } ;
-importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "NativeHandle" | "Net" | "Random" ;
-host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
+importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
+host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
 module-import-path   = identifier { "." identifier } ;
                        (* 0.5.2 (I1): with two or more segments the last segment
                           names an EXPORT of the preceding module when one exists;
@@ -134,11 +144,14 @@ open-vector-type     = vector-element-type "[" "]" { "[" integer-literal "]" } ;
                           the argument's; see 0.7.md "Vectors". *)
 (* An unparenthesized function type takes the rest of its return type.
    Parenthesize it to make the function itself a member of an alternative. *)
-value-type           = function-type | data-type [ "OR" alternative-tail ] ;
-alternative-tail     = function-type | ( data-type | absence-type ) [ "OR" alternative-tail ] ;
-local-value-type     = function-type | local-data-type [ "OR" local-alternative-tail ] ;
+value-type           = function-type | "VOID" "OR" alternative-tail
+                     | data-type [ "OR" alternative-tail ] ;
+alternative-tail     = function-type
+                     | ( data-type | absence-type | "VOID" ) [ "OR" alternative-tail ] ;
+local-value-type     = function-type | "VOID" "OR" local-alternative-tail
+                     | local-data-type [ "OR" local-alternative-tail ] ;
 local-alternative-tail = function-type
-                       | ( local-data-type | absence-type ) [ "OR" local-alternative-tail ] ;
+                       | ( local-data-type | absence-type | "VOID" ) [ "OR" local-alternative-tail ] ;
 absence-type         = "NULL" | "NA" | "EOF" ;
 data-type            = scalar-type | vector-type | pointer-type | grouped-function-type
                        | weak-named-type | named-type ;
@@ -167,7 +180,8 @@ pointer-type         = "POINTER" "TO" pointer-element-type
                        [ "[" [ integer-literal ] "]" ] ;
 pointer-element-type = numeric-type | named-type | "VOID" ;
 function-type        = "FUNCTION" "(" [ parameter-type-list ] ")" "AS" return-type ;
-parameter-type-list  = parameter-type { "," parameter-type } ;
+parameter-type-list  = function-type-param { "," function-type-param } ;
+function-type-param  = [ identifier "AS" ] parameter-type ;
 
 (* Statements *)
 
@@ -178,7 +192,7 @@ parameter-type-list  = parameter-type { "," parameter-type } ;
 statement            = simple-statement NEWLINE | if-statement | while-statement
                        | repeat-statement | for-statement ;
 simple-statement     = let-declaration | const-declaration | assignment-statement
-                       | increment-statement | call-statement | print-statement | eprint-statement | input-statement | release-statement
+                       | increment-statement | call-statement | await-statement | print-statement | eprint-statement | input-statement | release-statement
                        | return-statement | exit-statement | continue-statement
                        | stop-statement ;
 let-declaration      = "LET" identifier { "," identifier } "AS" local-variable-type
@@ -190,8 +204,10 @@ destructuring-binding = identifier [ "AS" local-variable-type ] ;
 local-variable-type  = local-value-type ;
 const-declaration    = "CONST" identifier [ "AS" variable-type ] "=" expression ;
 assignment-statement = assignment-target assignment-operator expression ;
-assignment-target    = identifier { member-suffix | index-suffix }
-                       | "SELF" member-suffix { member-suffix | index-suffix } ;
+assignment-target    = identifier { target-step }
+                       | "SELF" target-final { target-step } ;
+target-step          = { call-suffix } target-final ;
+target-final         = member-suffix | index-suffix ;
 assignment-operator  = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "**=" ;
 increment-statement  = increment-expression ;
                        (* 0.5.2 (S1): exact sugar for += 1 / -= 1.
@@ -201,6 +217,7 @@ increment-statement  = increment-expression ;
                           characters and accepted only immediately before or
                           after an assignment target, so a--b is a syntax error. *)
 call-statement       = call-expression ;
+await-statement      = await-expression ;
 print-statement      = "PRINT" [ expression-list ] ;
 eprint-statement     = "EPRINT" [ expression-list ] ;
                        (* 0.7.1: PRINT rendering, written to stderr; see 0.7.md. *)
@@ -237,22 +254,26 @@ for-each-statement   = "FOR" "EACH" identifier [ "AS" variable-type ] "IN" expre
 expression           = or-expression ;
 or-expression        = xor-expression { "OR" xor-expression } ;
 xor-expression       = and-expression { "XOR" and-expression } ;
-and-expression       = is-expression { "AND" is-expression } ;
-is-expression        = equality-expression [ "IS" [ "NOT" ] is-test ] ;
+and-expression       = equality-expression { "AND" equality-expression } ;
+equality-expression  = is-expression { ( "=" | "<>" ) is-expression } ;
+is-expression        = comparison-expression [ "IS" [ "NOT" ] is-test ] ;
 is-test              = data-type [ "AS" identifier ] | "NULL" | "NA" | "EOF" | "NAN" | "INF"
                        | "-" "INF" ;
                        (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`". *)
                        (* 0.7.7: "AS" identifier names the tested value where
                           the test narrows; see 0.7.md, "Naming the tested
-                          value". A type after "AS" is a cast-suffix. *)
-equality-expression  = comparison-expression { ( "=" | "<>" ) comparison-expression } ;
+                          value". Parenthesize the test to apply a cast-suffix,
+                          e.g. (x IS INTEGER) AS STRING. *)
 comparison-expression = shift-expression { ( "<" | "<=" | ">" | ">=" ) shift-expression } ;
 shift-expression     = additive-expression { ( "SHL" | "SHR" ) additive-expression } ;
 additive-expression  = multiplicative-expression { ( "+" | "-" ) multiplicative-expression } ;
 multiplicative-expression = unary-expression { ( "*" | "/" | "DIV" | "%" ) unary-expression } ;
 unary-expression     = ( "NOT" | "-" ) unary-expression | power-expression ;
 power-expression     = postfix-expression [ "**" unary-expression ] ;
-postfix-expression   = primary { postfix-suffix } | increment-expression ;
+postfix-expression   = primary { postfix-suffix }
+                     | bare-new-expression [ bare-new-first-suffix { postfix-suffix } ]
+                     | increment-expression ;
+bare-new-first-suffix = member-suffix | cast-suffix ;
 postfix-suffix       = call-suffix | member-suffix | index-suffix | cast-suffix ;
 increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new value *)
                      | assignment-target ( "++" | "--" ) ;      (* postfix: old value *)
@@ -261,6 +282,9 @@ increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new v
                           result or cast; parentheses are transparent; not
                           chainable (i++++, ++i++ and ++++i are syntax errors). *)
 call-expression      = primary { member-suffix | index-suffix | cast-suffix }
+                       call-suffix { postfix-suffix }
+                     | bare-new-expression bare-new-first-suffix
+                       { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix } ;
 call-suffix          = "(" [ expression-list ] ")" ;
 member-suffix        = "." identifier ;
@@ -276,19 +300,19 @@ primary              = literal | identifier | "SELF" | "SUPER" | input-expressio
                        | sizeof-expression | host-capability-expression | new-expression
                        | vector-literal | async-submit-expression | await-expression
                        | "(" expression ")" ;
-(* ASYNC keyword form: ASYNC [ queue ] Function(args…).
-   Queue-less form submits to the core's bounded task pool and yields
-   Task OR Error; with a Dispatch.Queue operand, yields Dispatch.Ticket OR Error.
-   Method form (ordinary call): queue.Async(Function, arg1, …) — see 0.7.md.
-   AWAIT handle(timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
-async-submit-expression = "ASYNC" [ expression ] identifier "(" [ expression-list ] ")" ;
-await-expression        = "AWAIT" expression "(" expression ")" ;
+(* ASYNC functional form: ASYNC(Function[, arg1, …]) submits to the core's
+   bounded task pool and yields Task OR Error.
+   Queue method form (ordinary call): queue.Async(Function[, arg1, …]) — see 0.7.md.
+   AWAIT(handle, timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
+async-submit-expression = "ASYNC" "(" identifier [ "," expression-list ] ")" ;
+await-expression        = "AWAIT" "(" expression "," expression ")" ;
 host-capability-expression = "HOST" "." host-capability-name ;
 input-expression     = "INPUT" "(" ")" ;
 len-expression       = "LEN" "(" expression ")" ;
 sizeof-expression    = "SIZEOF" "(" expression ")" ;
-new-expression       = "NEW" numeric-type [ "[" expression "]" ]
+new-expression       = "NEW" numeric-type "[" expression "]"
                        | "NEW" named-type "(" [ expression-list ] ")" ;
+bare-new-expression  = "NEW" numeric-type ;
 vector-literal       = "[" [ expression-list ] "]" ;
 expression-list      = expression { "," expression } ;
 literal              = integer-literal | floating-literal | string-literal
@@ -351,9 +375,8 @@ CRLF                 = ? U+000D U+000A ? ;
      include **= before ** before *=, <= >= <> before < > =, and += -= *= /= %=.
      // and /* start comments before / is emitted. Braces are not tokens in 0.2.
    - Exact-uppercase reserved words and the exact NAN and INF literals are never
-     identifiers. Furthermore, any spelling matching a reserved word under ASCII
-     case-insensitive comparison (e.g. `for`, `For`, `fOR`) is a reserved identifier
-     and is prohibited in all identifier positions (BDFL decision, 2026-10-20).
+     identifiers; other letter-case spellings (e.g. `for`, `For`, `fOR`) are
+     ordinary identifiers (BDFL decision, 2026-10-28).
      `-INF` is the unary `-` operator applied to the `INF` literal;
      it is not a separate lexer token.
      EXTENDS and SUPER have grammar productions in 0.2.

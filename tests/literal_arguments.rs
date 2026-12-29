@@ -129,9 +129,9 @@ FUNCTION Start() AS VOID
     meter.Read(0.1)
     Wide(5)
     Wide(-5)
-    LET task AS Task OR Error = ASYNC Later(0.1)
+    LET task AS Task OR Error = ASYNC(Later, 0.1)
     IF task IS Task THEN
-        LET read AS FLOAT OR Error = AWAIT task(10000)
+        LET read AS FLOAT OR Error = AWAIT(task, 10000)
         IF read IS FLOAT THEN
             PRINT "task", read
         END IF

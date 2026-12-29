@@ -151,11 +151,11 @@ END FUNCTION
 
 FUNCTION Start() AS VOID
     PRINT \"main out\"
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -248,11 +248,11 @@ END FUNCTION
 
 ASYNC FUNCTION Outer() AS INTEGER OR Error
     PRINT \"outer before\"
-    LET t AS Task OR Error = ASYNC Inner()
+    LET t AS Task OR Error = ASYNC(Inner)
     IF t IS Error THEN
         RETURN 0
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN 0
     END IF
@@ -261,11 +261,11 @@ ASYNC FUNCTION Outer() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Outer()
+    LET t AS Task OR Error = ASYNC(Outer)
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -296,7 +296,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 {hold}
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Error THEN
         RETURN
     END IF
@@ -342,11 +342,11 @@ const LOUD_TASK_PROGRAM: &str = "ASYNC FUNCTION Loud() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Loud()
+    LET t AS Task OR Error = ASYNC(Loud)
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -411,14 +411,14 @@ ASYNC FUNCTION Loud() AS INTEGER OR Error
 END FUNCTION
 {hold}
 FUNCTION Start() AS VOID
-    LET a AS Task OR Error = ASYNC Loud()
-    LET b AS Task OR Error = ASYNC Loud()
+    LET a AS Task OR Error = ASYNC(Loud)
+    LET b AS Task OR Error = ASYNC(Loud)
     IF a IS Error OR b IS Error THEN
         RETURN
     END IF
 {wait}
-    LET ra AS INTEGER OR Error = AWAIT a(60000)
-    LET rb AS INTEGER OR Error = AWAIT b(60000)
+    LET ra AS INTEGER OR Error = AWAIT(a, 60000)
+    LET rb AS INTEGER OR Error = AWAIT(b, 60000)
     IF ra IS Error OR rb IS Error THEN
         RETURN
     END IF
@@ -454,7 +454,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 {hold}
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Error THEN
         RETURN
     END IF

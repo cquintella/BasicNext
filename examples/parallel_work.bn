@@ -41,10 +41,10 @@ ASYNC FUNCTION WorkD() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET a AS Task OR Error = ASYNC WorkA()
-    LET b AS Task OR Error = ASYNC WorkB()
-    LET c AS Task OR Error = ASYNC WorkC()
-    LET d AS Task OR Error = ASYNC WorkD()
+    LET a AS Task OR Error = ASYNC(WorkA)
+    LET b AS Task OR Error = ASYNC(WorkB)
+    LET c AS Task OR Error = ASYNC(WorkC)
+    LET d AS Task OR Error = ASYNC(WorkD)
     IF a IS Error THEN
         RETURN
     END IF
@@ -57,10 +57,10 @@ FUNCTION Start() AS VOID
     IF d IS Error THEN
         RETURN
     END IF
-    LET av AS INTEGER OR Error = AWAIT a(60000)
-    LET bv AS INTEGER OR Error = AWAIT b(60000)
-    LET cv AS INTEGER OR Error = AWAIT c(60000)
-    LET dv AS INTEGER OR Error = AWAIT d(60000)
+    LET av AS INTEGER OR Error = AWAIT(a, 60000)
+    LET bv AS INTEGER OR Error = AWAIT(b, 60000)
+    LET cv AS INTEGER OR Error = AWAIT(c, 60000)
+    LET dv AS INTEGER OR Error = AWAIT(d, 60000)
     IF av IS Error THEN
         RETURN
     END IF

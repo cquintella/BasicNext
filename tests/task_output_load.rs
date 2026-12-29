@@ -39,7 +39,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 {hold}
 FUNCTION Start() AS VOID
-    LET work AS Task OR Error = ASYNC Work()
+    LET work AS Task OR Error = ASYNC(Work)
     IF work IS Error THEN
         RETURN
     END IF

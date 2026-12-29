@@ -81,11 +81,11 @@ fn program(tasks: usize) -> String {
 FUNCTION Start() AS VOID
     LET total AS INTEGER = 0
     FOR n AS INTEGER = 1 TO {tasks}
-        LET task AS Task OR Error = ASYNC Fill(n % 10)
+        LET task AS Task OR Error = ASYNC(Fill, n % 10)
         IF task IS Error THEN
             STOP 1
         END IF
-        LET length AS INTEGER OR Error = AWAIT task(20000)
+        LET length AS INTEGER OR Error = AWAIT(task, 20000)
         IF length IS Error THEN
             PRINT length.Message, length.Cause
             STOP 2

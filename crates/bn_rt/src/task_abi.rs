@@ -481,7 +481,7 @@ fn resolve_task_handle(ctx: *const bn_ctx, task_handle: u64) -> *mut c_void {
     bn_rt_arc_resolve_library(task_handle, CORE_TASK_ARC_CLASS.as_ptr())
 }
 
-/// Submits a core `ASYNC Fn(args)` task to the bounded core worker pool and
+/// Submits a core `ASYNC(Fn, args)` task to the bounded core worker pool and
 /// writes the new ARC-managed `Task` handle to `out_task`.
 #[allow(
     unsafe_code,

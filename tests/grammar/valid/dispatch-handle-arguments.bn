@@ -7,11 +7,11 @@ ASYNC FUNCTION ChildTask(n AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 
 ASYNC FUNCTION ParentTask(val AS INTEGER) AS INTEGER OR Error
-    LET t AS Task OR Error = ASYNC ChildTask(val)
+    LET t AS Task OR Error = ASYNC(ChildTask, val)
     IF t IS Error THEN
         RETURN t
     END IF
-    LET res AS INTEGER OR Error = AWAIT t(10000)
+    LET res AS INTEGER OR Error = AWAIT(t, 10000)
     IF res IS Error THEN
         RETURN res
     END IF
@@ -27,22 +27,22 @@ ASYNC FUNCTION WorkerDate(d AS DATE, t AS TIME, ts AS TIMESTAMP) AS INTEGER OR E
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET t1 AS Task OR Error = ASYNC DoubleValue(21)
+    LET t1 AS Task OR Error = ASYNC(DoubleValue, 21)
     IF t1 IS Error THEN
         RETURN t1
     END IF
-    LET res1 AS INTEGER OR Error = AWAIT t1(10000)
+    LET res1 AS INTEGER OR Error = AWAIT(t1, 10000)
     IF res1 IS Error THEN
         RETURN res1
     END IF
     PRINT "RES1", res1
     RELEASE t1
 
-    LET t2 AS Task OR Error = ASYNC ParentTask(7)
+    LET t2 AS Task OR Error = ASYNC(ParentTask, 7)
     IF t2 IS Error THEN
         RETURN t2
     END IF
-    LET res2 AS INTEGER OR Error = AWAIT t2(10000)
+    LET res2 AS INTEGER OR Error = AWAIT(t2, 10000)
     IF res2 IS Error THEN
         RETURN res2
     END IF
@@ -52,11 +52,11 @@ FUNCTION Start() AS VOID OR Error
     LET d AS DATE = Date.Parse("1970-01-02")
     LET tm AS TIME = Time.Parse("03:04:05.006")
     LET ts AS TIMESTAMP = 97445006
-    LET t3 AS Task OR Error = ASYNC WorkerDate(d, tm, ts)
+    LET t3 AS Task OR Error = ASYNC(WorkerDate, d, tm, ts)
     IF t3 IS Error THEN
         RETURN t3
     END IF
-    LET res3 AS INTEGER OR Error = AWAIT t3(10000)
+    LET res3 AS INTEGER OR Error = AWAIT(t3, 10000)
     IF res3 IS Error THEN
         RETURN res3
     END IF

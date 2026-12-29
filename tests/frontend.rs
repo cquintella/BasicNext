@@ -21,14 +21,20 @@ fn migrated_frontend_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("frontend");
 }
 
+#[path = "frontend/async_disambiguation.rs"]
+mod async_disambiguation;
 #[path = "frontend/async_return_types.rs"]
 mod async_return_types;
+#[path = "frontend/await_disambiguation.rs"]
+mod await_disambiguation;
 #[path = "frontend/compound_assignment.rs"]
 mod compound_assignment;
 #[path = "frontend/constructor_return_type_rejected.rs"]
 mod constructor_return_type_rejected;
 #[path = "frontend/diagnostic_codes.rs"]
 mod diagnostic_codes;
+#[path = "frontend/grammar_conformance.rs"]
+mod grammar_conformance;
 #[path = "frontend/host_fs_directories.rs"]
 mod host_fs_directories;
 #[path = "frontend/imported_interface_signature.rs"]
@@ -49,6 +55,8 @@ mod module_graph;
 mod narrowing_scope;
 #[path = "frontend/native_member_fixtures.rs"]
 mod native_member_fixtures;
+#[path = "frontend/new_disambiguation.rs"]
+mod new_disambiguation;
 #[path = "frontend/numeric_literal_range.rs"]
 mod numeric_literal_range;
 #[path = "frontend/open_parameter.rs"]

@@ -29,7 +29,7 @@ const ONE_LINE: &str = "FUNCTION Start() AS VOID\n    PRINT \"one\"\nEND FUNCTIO
 const MANY_LINES: &str = "FUNCTION Start() AS VOID\n    FOR i AS INTEGER = 1 TO 200000\n        PRINT i\n    END FOR\nEND FUNCTION\n";
 const ERROR_LINE: &str =
     "FUNCTION Start() AS VOID\n    EPRINT \"gone\"\n    PRINT \"after\"\nEND FUNCTION\n";
-const TASK_LINE: &str = "ASYNC FUNCTION Work() AS INTEGER OR Error\n    PRINT \"from the task\"\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET task AS Task OR Error = ASYNC Work()\n    IF task IS Error THEN\n        RETURN\n    END IF\n    LET got AS INTEGER OR Error = AWAIT task(20000)\n    IF got IS Error THEN\n        STOP 3\n    END IF\nEND FUNCTION\n";
+const TASK_LINE: &str = "ASYNC FUNCTION Work() AS INTEGER OR Error\n    PRINT \"from the task\"\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET task AS Task OR Error = ASYNC(Work)\n    IF task IS Error THEN\n        RETURN\n    END IF\n    LET got AS INTEGER OR Error = AWAIT(task, 20000)\n    IF got IS Error THEN\n        STOP 3\n    END IF\nEND FUNCTION\n";
 const OWN_FILE: &str = "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\n    LET file AS FS.File OR Error = FS.Open(\"data\", FS.WRITE)\n    IF file IS FS.File THEN\n        file.Write(\"mine\")\n        LET values AS INTEGER[2] = [1, 2]\n        LET at AS INTEGER = 0\n        WHILE at < 5\n            at = at + 1\n            LET got AS INTEGER = values[at]\n        END WHILE\n    END IF\nEND FUNCTION\n";
 const SILENT: &str = "FUNCTION Start() AS VOID\nEND FUNCTION\n";
 

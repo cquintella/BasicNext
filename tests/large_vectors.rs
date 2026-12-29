@@ -202,9 +202,9 @@ END FUNCTION
 FUNCTION Start() AS VOID
     Hold.pairs[2999].b = 7
     FOR turn AS INTEGER = 1 TO 2
-        LET task AS Task OR Error = ASYNC Sum(turn)
+        LET task AS Task OR Error = ASYNC(Sum, turn)
         IF task IS Task THEN
-            PRINT AWAIT task(20000) AS INTEGER
+            PRINT AWAIT(task, 20000) AS INTEGER
         END IF
     END FOR
     PRINT Hold.pairs[2999].b + Hold.rows[49][59].a

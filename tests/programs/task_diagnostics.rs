@@ -48,11 +48,11 @@ ASYNC FUNCTION Work(zero AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Work(LEN(""))
+    LET task AS Task OR Error = ASYNC(Work, LEN(""))
     IF task IS Error THEN
         STOP 3
     END IF
-    Report(AWAIT task(10000))
+    Report(AWAIT(task, 10000))
     EPRINT "after the AWAIT"
     PRINT "the program goes on"
 END FUNCTION
@@ -192,21 +192,21 @@ ASYNC FUNCTION Inner(zero AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 
 ASYNC FUNCTION Outer(zero AS INTEGER) AS INTEGER OR Error
-    LET task AS Task OR Error = ASYNC Inner(zero)
+    LET task AS Task OR Error = ASYNC(Inner, zero)
     IF task IS Error THEN
         RETURN 1
     END IF
-    Report(AWAIT task(10000))
+    Report(AWAIT(task, 10000))
     PRINT "the outer task goes on"
     RETURN 42
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Outer(LEN(""))
+    LET task AS Task OR Error = ASYNC(Outer, LEN(""))
     IF task IS Error THEN
         STOP 3
     END IF
-    Report(AWAIT task(10000))
+    Report(AWAIT(task, 10000))
 END FUNCTION
 "#
     );
@@ -241,11 +241,11 @@ END FUNCTION
 
 FUNCTION Start() AS VOID
     LET zero AS INTEGER = LEN("")
-    LET task AS Task OR Error = ASYNC Work(zero)
+    LET task AS Task OR Error = ASYNC(Work, zero)
     IF task IS Error THEN
         STOP 3
     END IF
-    Report(AWAIT task(10000))
+    Report(AWAIT(task, 10000))
     PRINT 9 % zero
     PRINT "never"
 END FUNCTION

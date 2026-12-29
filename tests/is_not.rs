@@ -201,7 +201,7 @@ FUNCTION Start() AS VOID
     ELSE
         PRINT value
     END IF
-    PRINT Read(1) IS NOT INTEGER AS STRING
+    PRINT (Read(1) IS NOT INTEGER) AS STRING
 END FUNCTION
 "#,
         "

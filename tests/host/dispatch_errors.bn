@@ -9,21 +9,21 @@ ASYNC FUNCTION Answer() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS INTEGER
-    LET failing AS Task OR Error = ASYNC Fails()
+    LET failing AS Task OR Error = ASYNC(Fails)
     IF failing IS Error THEN
         RETURN 1
     END IF
-    LET failed AS INTEGER OR Error = AWAIT failing(5000)
+    LET failed AS INTEGER OR Error = AWAIT(failing, 5000)
     RELEASE failing
     IF failed IS Error THEN
         PRINT failed.Code = 6, failed.Operation
     END IF
 
-    LET answering AS Task OR Error = ASYNC Answer()
+    LET answering AS Task OR Error = ASYNC(Answer)
     IF answering IS Error THEN
         RETURN 1
     END IF
-    LET answer AS INTEGER OR Error = AWAIT answering(5000)
+    LET answer AS INTEGER OR Error = AWAIT(answering, 5000)
     RELEASE answering
     IF answer IS INTEGER THEN
         PRINT "answer", answer

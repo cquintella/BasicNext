@@ -893,6 +893,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &["marker_dates_read_one_and_several_dates_and_nothing_else"],
     ),
     rust(
+        "GRAMMAR-UNAMBIGUOUS",
+        "tests/gates/grammar_unambiguous.rs",
+        "every_valid_fixture_derives_uniquely_under_the_normative_grammar",
+        GATES_TARGET,
+        "language/0.7",
+        NONE,
+        &["a_planted_ambiguity_is_rejected_with_a_witness"],
+    ),
+    rust(
         "SUPPRESSIONS",
         "tests/gates/suppressions.rs",
         "every_suppression_is_listed_with_its_reason",

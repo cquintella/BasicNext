@@ -1715,10 +1715,10 @@ FUNCTION Start() AS VOID
         State.file_kept = res
     END IF
 
-    LET t_res AS Task OR Error = ASYNC Work()
+    LET t_res AS Task OR Error = ASYNC(Work)
     IF t_res IS Task THEN
         LET task AS Task = t_res
-        LET _done AS INTEGER OR Error = AWAIT task(5000)
+        LET _done AS INTEGER OR Error = AWAIT(task, 5000)
         State.task_kept = task
         LET _task_or_err AS Task OR Error = task
     END IF
@@ -1794,9 +1794,9 @@ fn standard_library_handles_are_released_at_end_of_binding() {
 END FUNCTION
 
 FUNCTION MakeAndRead() AS STRING
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Task THEN
-        LET _done AS INTEGER OR Error = AWAIT t(5000)
+        LET _done AS INTEGER OR Error = AWAIT(t, 5000)
         RETURN "pardal"
     END IF
     RETURN "FAIL"

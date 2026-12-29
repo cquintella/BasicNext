@@ -29,7 +29,7 @@ END FUNCTION
 /// path of the files that say which holders run.
 pub const WAIT_FOR_EARLIER_TASKS: &str = r#"
     FOR i AS INTEGER = 1 TO 8
-        LET holder AS Task OR Error = ASYNC Hold("{flag}" + (i AS STRING))
+        LET holder AS Task OR Error = ASYNC(Hold, "{flag}" + (i AS STRING))
         IF holder IS Error THEN
             RETURN
         END IF

@@ -49,11 +49,11 @@ ASYNC FUNCTION Hold() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET ticket AS Task OR Error = ASYNC Hold()
+    LET ticket AS Task OR Error = ASYNC(Hold)
     IF ticket IS Error THEN
         RETURN
     END IF
-    LET port AS INTEGER OR Error = AWAIT ticket(5000)
+    LET port AS INTEGER OR Error = AWAIT(ticket, 5000)
     RELEASE ticket
     IF port IS Error THEN
         PRINT "task failed", port

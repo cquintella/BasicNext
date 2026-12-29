@@ -21,7 +21,7 @@ const DIAGNOSTIC: &str = "ASYNC_RETURN_TYPE";
 fn program(prelude: &str, result: &str, body: &str) -> String {
     format!(
         "{prelude}\nASYNC FUNCTION W() AS {result}\n{body}\nEND FUNCTION\n\
-FUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC W()\n    \
+FUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(W)\n    \
 IF t IS Error THEN\n        PRINT \"submit failed\"\n    END IF\n    PRINT \"ok\"\nEND FUNCTION\n"
     )
 }
@@ -94,7 +94,7 @@ fn async_native_handle_result_rejected_on_every_backend() {
             program(
                 "ASYNC FUNCTION Inner() AS VOID\nEND FUNCTION",
                 "Task OR Error",
-                "    RETURN ASYNC Inner()",
+                "    RETURN ASYNC(Inner)",
             ),
         ),
     ];

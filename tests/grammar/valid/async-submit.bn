@@ -1,10 +1,10 @@
 ASYNC FUNCTION Work() AS VOID
 END FUNCTION
 FUNCTION Start() AS VOID
-LET ticket AS Task OR Error = ASYNC Work()
+LET ticket AS Task OR Error = ASYNC(Work)
 IF ticket IS Error THEN
 RETURN
 ELSE
-LET result AS VOID OR Error = AWAIT ticket(1000)
+LET result AS VOID OR Error = AWAIT(ticket, 1000)
 END IF
 END FUNCTION

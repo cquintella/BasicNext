@@ -352,7 +352,7 @@ pub enum ExpressionKind {
         target: Box<Expression>,
         arguments: Vec<Expression>,
     },
-    /// `AWAIT handle(timeoutMs)`; `ticket.Wait(timeoutMs)` is a call.
+    /// `AWAIT(handle, timeoutMs)`; `ticket.Wait(timeoutMs)` is a call.
     Await {
         handle: Box<Expression>,
         timeout: Box<Expression>,

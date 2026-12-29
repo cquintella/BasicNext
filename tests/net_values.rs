@@ -106,11 +106,11 @@ FUNCTION Fields() AS VOID
         PRINT last.ToString()
     END IF
 
-    LET task AS Task OR Error = ASYNC Kept("10.0.7.1")
+    LET task AS Task OR Error = ASYNC(Kept, "10.0.7.1")
     IF task IS Error THEN
         STOP 7
     END IF
-    LET size AS INTEGER OR Error = AWAIT task(20000)
+    LET size AS INTEGER OR Error = AWAIT(task, 20000)
     IF size IS INTEGER THEN
         PRINT size
     END IF
@@ -255,13 +255,13 @@ FUNCTION Start() AS VOID
     END IF
     PRINT file
     file.Close()
-    LET task AS Task OR Error = ASYNC One()
+    LET task AS Task OR Error = ASYNC(One)
     PRINT task
     IF task IS Error THEN
         STOP 8
     END IF
     PRINT task
-    LET result AS INTEGER OR Error = AWAIT task(5000)
+    LET result AS INTEGER OR Error = AWAIT(task, 5000)
     PRINT result
     PRINT Net.Address.Parse("none"), Net.Resolve("", 5000)
 END FUNCTION

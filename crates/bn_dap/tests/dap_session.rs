@@ -745,7 +745,7 @@ mod session {
     RETURN turns
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Ask()
+    LET task AS Task OR Error = ASYNC(Ask)
     PRINT INPUT()
 END FUNCTION
 ";

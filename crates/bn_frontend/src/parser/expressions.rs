@@ -23,34 +23,10 @@ impl<'a> ExpressionParser<'a> {
     }
 
     fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
-        let mut left = self.prefix()?;
+        let mut left = self.unary()?;
         loop {
             if self.at_end() {
                 break;
-            }
-            if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
-                // increment-expression (postfix): binds before every binary
-                // operator; the operand must be an assignment target and the
-                // suffix is not chainable (`i++++`).
-                let token = self.take();
-                left = Self::increment(left, token, false)?;
-                continue;
-            }
-            if self.symbol(Symbol::LeftParen) {
-                left = self.call(left)?;
-                continue;
-            }
-            if self.symbol(Symbol::Dot) {
-                left = self.member(left)?;
-                continue;
-            }
-            if !self.at_end() && self.symbol(Symbol::LeftBracket) {
-                left = self.index(left)?;
-                continue;
-            }
-            if self.keyword("AS") {
-                left = self.cast(left)?;
-                continue;
             }
             let Some((precedence, right_associative)) = self.binary() else {
                 break;
@@ -90,6 +66,68 @@ impl<'a> ExpressionParser<'a> {
                     span,
                 };
             }
+        }
+        Ok(left)
+    }
+
+    /// Parses `unary-expression`: `NOT` or `-` over a power/unary operand, or
+    /// a `postfix-expression` (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn unary(&mut self) -> Result<Expression, Diagnostic> {
+        if self.keyword("NOT") || self.symbol(Symbol::Minus) {
+            let token = self.take();
+            let operand = self.expression(POWER_PRECEDENCE)?;
+            let end = operand.span.end();
+            return Ok(Expression {
+                id: ExprId::fresh(),
+                kind: ExpressionKind::Unary {
+                    operator: text(token),
+                    operand: Box::new(operand),
+                },
+                span: Span::new(token.span.start(), end),
+            });
+        }
+        self.postfix()
+    }
+
+    /// Parses `postfix-expression`: a primary plus suffixes, or a prefix/postfix
+    /// increment. Postfix suffixes do not attach after `++`/`--` or binary `IS`
+    /// without explicit parentheses (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn postfix(&mut self) -> Result<Expression, Diagnostic> {
+        if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
+            // increment-expression (prefix): `++target`. The operand is parsed
+            // as a postfix expression only (no binary operators), so `++a * 2`
+            // is `(++a) * 2`; a postfix `++` on the operand is rejected as
+            // chaining, and no suffix attaches without parentheses (`(++a) AS T`).
+            let token = self.take();
+            let operand = self.postfix()?;
+            return Self::increment(operand, token, true);
+        }
+        let mut left = self.prefix()?;
+        loop {
+            if self.at_end() {
+                break;
+            }
+            if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
+                let token = self.take();
+                return Self::increment(left, token, false);
+            }
+            if self.symbol(Symbol::LeftParen) {
+                left = self.call(left)?;
+                continue;
+            }
+            if self.symbol(Symbol::Dot) {
+                left = self.member(left)?;
+                continue;
+            }
+            if self.symbol(Symbol::LeftBracket) {
+                left = self.index(left)?;
+                continue;
+            }
+            if self.keyword("AS") {
+                left = self.cast(left)?;
+                continue;
+            }
+            break;
         }
         Ok(left)
     }
@@ -138,15 +176,6 @@ impl<'a> ExpressionParser<'a> {
 
     #[allow(clippy::too_many_lines)] // Primary-expression alternatives mirror the grammar.
     fn prefix(&mut self) -> Result<Expression, Diagnostic> {
-        if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
-            // increment-expression (prefix): `++target`. The operand is parsed
-            // as a postfix expression only (no binary operators), so `++a * 2`
-            // is `(++a) * 2`; a postfix `++` on the operand is rejected as
-            // chaining.
-            let token = self.take();
-            let operand = self.expression(u8::MAX)?;
-            return Self::increment(operand, token, true);
-        }
         if self.keyword("ASYNC") {
             return self.async_submit();
         }
@@ -286,19 +315,6 @@ impl<'a> ExpressionParser<'a> {
                 span: Span::new(start, end),
             });
         }
-        if self.keyword("NOT") || self.symbol(Symbol::Minus) {
-            let token = self.take();
-            let operand = self.expression(POWER_PRECEDENCE)?;
-            let end = operand.span.end();
-            return Ok(Expression {
-                id: ExprId::fresh(),
-                kind: ExpressionKind::Unary {
-                    operator: text(token),
-                    operand: Box::new(operand),
-                },
-                span: Span::new(token.span.start(), end),
-            });
-        }
         if self.symbol(Symbol::LeftParen) {
             self.take();
             let expression = self.expression(0)?;
@@ -333,67 +349,25 @@ impl<'a> ExpressionParser<'a> {
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start();
-        // `ASYNC [queue] Function(args...)`: if an identifier follows the first
-        // prefix expression, `first` is the queue operand; otherwise `first`
-        // must be the named function call `Function(args...)` on the core pool.
-        let mut first = self.prefix()?;
-        if self.symbol(Symbol::LeftParen) && !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            first = self.call(first)?;
-        }
-        if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            let end = first.span.end();
-            let ExpressionKind::Call { callee, arguments } =
-                std::mem::replace(&mut first.kind, ExpressionKind::Super)
-            else {
-                return Err(self.error(bn_catalog::text("frontend", "msg.async_requires_call")));
-            };
-            if !matches!(callee.kind, ExpressionKind::Name { .. }) {
-                return Err(async_target_error(callee.span));
-            }
-            return Ok(Expression {
-                id: ExprId::fresh(),
-                span: Span::new(start, end),
-                kind: ExpressionKind::AsyncCoreSubmit {
-                    target: callee,
-                    arguments,
-                },
-            });
-        }
-        let queue = first;
-        let target = self.identifier_token()?;
-        let target_name = match &target.kind {
-            TokenKind::Identifier(name) => name.clone(),
-            _ => unreachable!(),
-        };
+        // `ASYNC(Function[, arg1, ...])`: core pool submission. Queue
+        // submission uses the ordinary method form `queue.Async(Function, ...)`.
         self.expect_symbol(Symbol::LeftParen)?;
-        let mut arguments = vec![Expression {
-            id: ExprId::fresh(),
-            kind: ExpressionKind::Name { name: target_name },
-            span: target.span,
-        }];
-        if !self.symbol(Symbol::RightParen) {
-            loop {
-                arguments.push(self.expression(0)?);
-                if !self.symbol(Symbol::Comma) {
-                    break;
-                }
-                self.take();
-            }
+        let target_parenthesized = self.symbol(Symbol::LeftParen);
+        let target = self.expression(0)?;
+        if target_parenthesized || !matches!(target.kind, ExpressionKind::Name { .. }) {
+            return Err(async_target_error(target.span));
+        }
+        let mut arguments = Vec::new();
+        while self.symbol(Symbol::Comma) {
+            self.take();
+            arguments.push(self.expression(0)?);
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end();
-        let member = Expression {
-            id: ExprId::fresh(),
-            span: Span::new(queue.span.start(), target.span.end()),
-            kind: ExpressionKind::Member {
-                object: Box::new(queue),
-                name: "Async".into(),
-            },
-        };
         Ok(Expression {
             id: ExprId::fresh(),
             span: Span::new(start, end),
-            kind: ExpressionKind::Call {
-                callee: Box::new(member),
+            kind: ExpressionKind::AsyncCoreSubmit {
+                target: Box::new(target),
                 arguments,
             },
         })
@@ -401,8 +375,9 @@ impl<'a> ExpressionParser<'a> {
 
     fn await_expression(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start();
-        let ticket = self.prefix()?;
         self.expect_symbol(Symbol::LeftParen)?;
+        let ticket = self.expression(0)?;
+        self.expect_symbol(Symbol::Comma)?;
         let timeout = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightParen)?.end();
         Ok(Expression {
@@ -605,17 +580,17 @@ impl<'a> ExpressionParser<'a> {
                 "OR" => (1, false),
                 "XOR" => (2, false),
                 "AND" => (3, false),
-                "IS" => (4, false),
-                "SHL" | "SHR" => (6, false),
-                "DIV" => (8, false),
+                "IS" => (5, false),
+                "SHL" | "SHR" => (7, false),
+                "DIV" => (9, false),
                 _ => return None,
             },
             TokenKind::Symbol(Symbol::Assign | Symbol::NotEqual) => (4, false),
             TokenKind::Symbol(
                 Symbol::Less | Symbol::LessEqual | Symbol::Greater | Symbol::GreaterEqual,
-            ) => (5, false),
-            TokenKind::Symbol(Symbol::Plus | Symbol::Minus) => (7, false),
-            TokenKind::Symbol(Symbol::Star | Symbol::Slash | Symbol::Percent) => (8, false),
+            ) => (6, false),
+            TokenKind::Symbol(Symbol::Plus | Symbol::Minus) => (8, false),
+            TokenKind::Symbol(Symbol::Star | Symbol::Slash | Symbol::Percent) => (9, false),
             TokenKind::Symbol(Symbol::Power) => (POWER_PRECEDENCE, true),
             _ => return None,
         };
