@@ -2406,7 +2406,7 @@ END FUNCTION
 FUNCTION Start() AS VOID
     LET c AS S.Counter = NEW S.Counter(1)
     LET t AS Task = ASYNC(BadWorker, c)
-    LET r AS VOID OR Error = AWAIT t
+    LET r AS VOID OR Error = AWAIT(t, 1000)
     IF r IS Error THEN
         RETURN
     END IF
