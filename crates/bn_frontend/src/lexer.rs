@@ -48,6 +48,7 @@ struct Lexer<'a> {
     offset: usize,
     line: usize,
     column: usize,
+    nesting_depth: usize,
     tokens: Vec<Token>,
 }
 
@@ -58,6 +59,7 @@ impl<'a> Lexer<'a> {
             offset: 0,
             line: 1,
             column: 1,
+            nesting_depth: 0,
             tokens: Vec::new(),
         }
     }
@@ -138,7 +140,9 @@ impl<'a> Lexer<'a> {
     fn newline(&mut self) {
         let start = self.position();
         self.advance();
-        self.push(TokenKind::Newline, start);
+        if self.nesting_depth == 0 {
+            self.push(TokenKind::Newline, start);
+        }
         self.line += 1;
         self.column = 1;
     }
@@ -351,6 +355,13 @@ impl<'a> Lexer<'a> {
         for _ in 0..width {
             self.advance();
         }
+        match symbol {
+            Symbol::LeftParen | Symbol::LeftBracket => self.nesting_depth += 1,
+            Symbol::RightParen | Symbol::RightBracket => {
+                self.nesting_depth = self.nesting_depth.saturating_sub(1);
+            }
+            _ => {}
+        }
         self.push(TokenKind::Symbol(symbol), start);
         Ok(())
     }
@@ -376,3 +387,7 @@ fn is_decimal(text: &str) -> bool {
     }
     digits > 0 && dots <= 1
 }
+
+#[cfg(test)]
+#[path = "lexer_tests.rs"]
+mod tests;

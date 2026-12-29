@@ -172,6 +172,10 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
             "source-file",
             "CLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION DESTRUCTOR()\n    END FUNCTION\n    PUBLIC OVERRIDE FUNCTION Speak() AS STRING\n        RETURN SUPER.Speak()\n    END FUNCTION\nEND CLASS\n",
         ),
+        (
+            "source-file",
+            "FUNCTION Combine(\n    a AS INTEGER,\n    // comment\n    b AS INTEGER\n) AS INTEGER\n    LET m AS INTEGER[2][2] = [\n        [1, 2],\n        /* row 2 */\n        [3, 4]\n    ]\n    RETURN (\n        a + b\n        + m[0][1]\n    )\nEND FUNCTION\n",
+        ),
     ] {
         let count = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert_eq!(

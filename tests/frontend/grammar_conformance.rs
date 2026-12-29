@@ -160,6 +160,7 @@ fn grammar_conformance_precedence_and_parity() {
         PARITY_PROGRAM,
         "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\n42\nFALSE TRUE\nTRUE FALSE\nFALSE\n1\nTRUE\n",
     );
+    assert_all_print("grammar-conformance-multiline", MULTILINE_PROGRAM, "12\n");
     assert_rejected_conformance_parity();
 }
 
@@ -311,6 +312,41 @@ fn assert_is_and_increment_strict_conformance() {
     );
 }
 
+const MULTILINE_PROGRAM: &str = r"
+FUNCTION Combine(
+    a AS INTEGER,
+    // comment inside signature
+    b AS INTEGER,
+    c AS INTEGER
+) AS INTEGER
+    RETURN (
+        a + b
+        + c
+    )
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET matrix AS INTEGER[2][3] = [
+        [1, 2, 3],
+        /* block comment
+           inside vector */
+        [4, 5, 6]
+    ]
+    LET cb AS (
+        FUNCTION(
+            INTEGER,
+            INTEGER,
+            INTEGER
+        ) AS INTEGER
+    ) = Combine
+    PRINT cb(
+        matrix[0][0],
+        matrix[1][1],
+        matrix[1][2]
+    )
+END FUNCTION
+";
+
 const REJECTED_CASES: &[(&str, &str, &str)] = &[
     (
         "unparenthesized-is-cast",
@@ -405,6 +441,16 @@ const REJECTED_CASES: &[(&str, &str, &str)] = &[
     (
         "standalone-null-type",
         "FUNCTION Start() AS VOID\n    LET x AS NULL = NULL\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "unclosed-paren-multiline",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER = (\n        1 + 2\n    PRINT x\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "unclosed-bracket-multiline",
+        "FUNCTION Start() AS VOID\n    LET v AS INTEGER[2] = [\n        1,\n        2\n    PRINT v[0]\nEND FUNCTION\n",
         "E0100",
     ),
 ];

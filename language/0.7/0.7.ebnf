@@ -379,8 +379,12 @@ CRLF                 = ? U+000D U+000A ? ;
 (* Lexing rules:
    - Source is valid UTF-8. Invalid UTF-8, an unterminated string/comment,
      a control character in a string, or an escape other than \" and \\ is a lexical error.
-   - Spaces, tabs, and comments are whitespace. Each physical newline inside a
-     block comment emits NEWLINE; a line comment leaves its trailing NEWLINE intact.
+   - Spaces, tabs, and comments are whitespace. Outside `(...)` and `[...]`,
+     each physical newline (including inside a block comment) emits NEWLINE and
+     a line comment leaves its trailing NEWLINE intact. While parenthesis or
+     bracket nesting depth is > 0, physical newlines (including after line
+     comments and inside block comments) are suppressed as NEWLINE tokens while
+     still advancing source line/column spans (BDFL decision, 2026-12-29).
    - If the last meaningful token is not NEWLINE, the lexer inserts one NEWLINE
      immediately before EOF. Thus a final newline is optional in source text.
    - Numeric overflow is diagnosed after tokenization. Decimal leading zeros are
