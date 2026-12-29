@@ -175,7 +175,7 @@ fn grammar_conformance_precedence_and_parity() {
     assert_all_print(
         "grammar-conformance-module-const-expr",
         MODULE_CONST_EXPR_PROGRAM,
-        "65536 65536 131073 -15\nTRUE 0.03 bn-15 2147483648\nTRUE TRUE TRUE 2147483647 2147483647\n",
+        "65536 65536 131073 -15\nTRUE 0.03 bn-15 2147483648\nTRUE TRUE TRUE 2147483647 2147483647\n0.0 0.0 TRUE TRUE FALSE FALSE TRUE TRUE\n",
     );
     assert_cross_module_const_expr_parity();
     assert_cross_module_function_is_parity();
@@ -413,13 +413,24 @@ CONST NEG_INF AS FLOAT = -INF
 CONST COPY_INF AS FLOAT = POS_INF
 CONST LOGICAL_SHR AS INTEGER = (-1) SHR 1
 CONST THIRD_F32 AS FLOAT32 = 1.0 / 3.0
+CONST F32_BASE AS FLOAT32 = 16777216.0
+CONST F32_DIFF AS FLOAT32 = (F32_BASE + 1.0) - F32_BASE
+CONST F32_EQ AS BOOLEAN = (F32_BASE + 1.0) = F32_BASE
+CONST F32_CMP AS BOOLEAN = F32_BASE = 16777217.0
+CONST F32_CAST_CMP AS BOOLEAN = F32_BASE = (16777217.0 AS FLOAT32)
 
 FUNCTION Start() AS VOID
     LET rtNeg AS INTEGER = -1
     LET rtF32 AS FLOAT32 = (1.0 / 3.0) AS FLOAT32
+    LET localBase AS FLOAT32 = 16777216.0
+    LET localDiff AS FLOAT32 = (localBase + 1.0) - localBase
+    LET localEq AS BOOLEAN = (localBase + 1.0) = localBase
+    LET localCmp AS BOOLEAN = localBase = 16777217.0
+    LET localCastCmp AS BOOLEAN = localBase = (16777217.0 AS FLOAT32)
     PRINT BASE, MASK, DOUBLE, NEG
     PRINT FLAG, SCALE, GREET, BOUND
     PRINT POS_INF = INF, NEG_INF = -INF, COPY_INF = INF AND THIRD_F32 = rtF32, LOGICAL_SHR, rtNeg SHR 1
+    PRINT F32_DIFF, localDiff, F32_EQ, localEq, F32_CMP, localCmp, F32_CAST_CMP, localCastCmp
 END FUNCTION
 "#;
 
@@ -592,6 +603,46 @@ const REJECTED_CASES: &[(&str, &str, &str)] = &[
     (
         "module-const-shl-bit-loss",
         "CONST BAD AS INTEGER = ((1 SHL 15) SHL 15) SHL 2\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-overflow",
+        "CONST A AS INT8 = 100\nCONST B AS INT8 = A + A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-intermediate-overflow",
+        "CONST A AS INT8 = 100\nCONST B AS INT8 = (A + A) - 100\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-neg-overflow",
+        "CONST A AS INT8 = -128\nCONST B AS INT8 = -A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-shl-overflow",
+        "CONST A AS INT8 = 64\nCONST B AS INT8 = A SHL 1\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-alt-overflow",
+        "CONST A AS INT8 = 100\nCONST B AS INT8 OR NULL = A + A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-typed-int8-operand-range",
+        "CONST A AS INT8 = 1\nCONST B AS INT8 = A + 1000 - 1000\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float32-intermediate-overflow",
+        "CONST A AS FLOAT32 = 2.0e38\nCONST B AS FLOAT32 = (A * 2.0) / 2.0\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float32-operand-overflow",
+        "CONST A AS FLOAT32 = 1.0\nCONST B AS FLOAT32 = A + 1.0e40\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
         "TYPE_MISMATCH",
     ),
     (
@@ -797,6 +848,28 @@ fn assert_audit_security_limits() {
     let bomb_path = dir.join("const_string_bomb.bn");
     fs::write(&bomb_path, &bomb).expect("write bomb");
     assert_dir_rejected_all_tools(&dir, &bomb_path, "const-string-bomb", "TYPE_MISMATCH");
+
+    // 3. Imported library with many exported string aliases enforces the
+    // aggregate budget before materialization.
+    let export_dir = TestDir::new("gram-conform-export-string-bomb").expect("dir");
+    let payload = "x".repeat(262_144);
+    let mut export_lib = format!("EXPORT CONST BIG AS STRING = \"{payload}\"\n");
+    for i in 0..64 {
+        let _ = writeln!(export_lib, "EXPORT CONST A{i} AS STRING = BIG");
+    }
+    fs::write(export_dir.join("BigLib.bn"), &export_lib).expect("write BigLib");
+    let importer = export_dir.join("main.bn");
+    fs::write(
+        &importer,
+        "IMPORT BigLib AS L\nFUNCTION Start() AS VOID\n    PRINT LEN(L.A0)\nEND FUNCTION\n",
+    )
+    .expect("write importer");
+    assert_dir_rejected_all_tools(
+        &export_dir,
+        &importer,
+        "imported-export-string-aliases",
+        "TYPE_MISMATCH",
+    );
 }
 
 fn assert_rejected_conformance_parity() {

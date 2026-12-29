@@ -129,7 +129,8 @@ fn target_integer_kind(ty: &Type) -> Option<IntegerType> {
 /// Evaluates all resolvable `EXPORT CONST` items for one module during graph
 /// construction (best-effort; private constants are used internally but never
 /// exported into the cross-module map, and errors are diagnosed strictly during
-/// module semantic analysis).
+/// module semantic analysis). Enforces the aggregate string materialization
+/// budget before copying exported strings into the cross-module table.
 pub(crate) fn evaluate_module_constants_best_effort(
     program: &Program,
     imports: &HashMap<String, ModuleId>,
@@ -153,10 +154,17 @@ pub(crate) fn evaluate_module_constants_best_effort(
         })
         .collect();
     let mut results = Vec::new();
+    let mut total_materialized_bytes: usize = 0;
     for name in exported_names {
-        if let Ok(typed) = evaluator.eval_named(&name, Span::unknown()) {
-            results.push((name, typed.value.into_constant_value()));
-        }
+        let Ok(typed) = evaluator.eval_named(&name, Span::unknown()) else {
+            continue;
+        };
+        let Ok(materialized) =
+            materialize_constant_value(typed.value, &mut total_materialized_bytes, Span::unknown())
+        else {
+            break;
+        };
+        results.push((name, materialized));
     }
     results
 }
@@ -189,22 +197,41 @@ pub(crate) fn resolve_program_constants(
             continue;
         };
         let typed = evaluator.eval_named(name, initializer.span)?;
-        if let EvalValue::String(ref text) = typed.value {
-            total_materialized_bytes = total_materialized_bytes.saturating_add(text.len());
-            if total_materialized_bytes > MAX_MODULE_CONST_STRING_BYTES {
-                return Err(const_error(
-                    "msg.module_const_string_limit",
-                    initializer.span,
-                ));
-            }
-        }
-        resolved.push((name.clone(), typed.value.into_constant_value()));
+        let materialized = materialize_constant_value(
+            typed.value,
+            &mut total_materialized_bytes,
+            initializer.span,
+        )?;
+        resolved.push((name.clone(), materialized));
     }
     Ok(resolved)
 }
 
+fn materialize_constant_value(
+    value: EvalValue,
+    total_materialized_bytes: &mut usize,
+    span: Span,
+) -> Result<ConstantValue, Diagnostic> {
+    if let EvalValue::String(ref text) = value {
+        *total_materialized_bytes = total_materialized_bytes.saturating_add(text.len());
+        if *total_materialized_bytes > MAX_MODULE_CONST_STRING_BYTES {
+            return Err(const_error("msg.module_const_string_limit", span));
+        }
+    }
+    Ok(value.into_constant_value())
+}
+
+fn check_integer_in_range(value: i128, kind: IntegerType, span: Span) -> Result<(), Diagnostic> {
+    let (low, high) = kind.range();
+    if (low..=high).contains(&value) {
+        Ok(())
+    } else {
+        Err(const_error("msg.module_const_overflow", span))
+    }
+}
+
 fn check_constant_fits_type(
-    value: &EvalValue,
+    evaluated: &TypedEval,
     declared_ty: &Type,
     initializer: &Expression,
 ) -> Result<(), Diagnostic> {
@@ -216,18 +243,26 @@ fn check_constant_fits_type(
         }
         return Ok(());
     }
-    if let EvalValue::Float(number) = *value
-        && float32_destination(declared_ty)
-        && number.is_finite()
-    {
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "checking whether an f64 constant overflows f32"
-        )]
-        let narrowed = number as f32;
-        if !narrowed.is_finite() {
-            return Err(const_error("msg.module_const_overflow", initializer.span));
+    match evaluated.value {
+        EvalValue::Integer(number) => {
+            if let Some(Type::Integer(kind)) = evaluated.declared_ty {
+                check_integer_in_range(number, kind, initializer.span)?;
+            }
+            if let Some(kind) = target_integer_kind(declared_ty) {
+                check_integer_in_range(number, kind, initializer.span)?;
+            }
         }
+        EvalValue::Float(number) if float32_destination(declared_ty) && number.is_finite() => {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "checking whether an f64 constant overflows f32"
+            )]
+            let narrowed = number as f32;
+            if !narrowed.is_finite() {
+                return Err(const_error("msg.module_const_overflow", initializer.span));
+            }
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -272,6 +307,7 @@ struct ModuleConstEvaluator<'a, R, C> {
     compatible_fn: &'a C,
     visiting: HashSet<&'a str>,
     memo: HashMap<&'a str, TypedEval>,
+    imported_memo: HashMap<(ModuleId, String), TypedEval>,
     total_allocated_string_bytes: usize,
 }
 
@@ -315,8 +351,17 @@ where
             compatible_fn,
             visiting: HashSet::new(),
             memo: HashMap::new(),
+            imported_memo: HashMap::new(),
             total_allocated_string_bytes: 0,
         }
+    }
+
+    fn charge_string_bytes(&mut self, bytes: usize, span: Span) -> Result<(), Diagnostic> {
+        self.total_allocated_string_bytes = self.total_allocated_string_bytes.saturating_add(bytes);
+        if self.total_allocated_string_bytes > MAX_MODULE_CONST_STRING_BYTES {
+            return Err(const_error("msg.module_const_string_limit", span));
+        }
+        Ok(())
     }
 
     fn eval_named(&mut self, name: &str, span: Span) -> Result<TypedEval, Diagnostic> {
@@ -337,7 +382,7 @@ where
         let eval_result = self.eval_expr(initializer, shift_kind);
         self.visiting.remove(key);
         let evaluated = eval_result?;
-        check_constant_fits_type(&evaluated.value, &declared_ty, initializer)?;
+        check_constant_fits_type(&evaluated, &declared_ty, initializer)?;
         let actual_ty = evaluated.effective_type();
         if !(self.compatible_fn)(&declared_ty, &actual_ty) {
             return Err(value_mismatch(
@@ -370,24 +415,39 @@ where
     ) -> Result<TypedEval, Diagnostic> {
         match &expression.kind {
             ExpressionKind::Literal(literal) => {
-                eval_literal(literal, expression.span).map(TypedEval::untyped)
+                let value = eval_literal(literal, expression.span)?;
+                if let EvalValue::String(ref text) = value {
+                    self.charge_string_bytes(text.len(), expression.span)?;
+                }
+                Ok(TypedEval::untyped(value))
             }
             ExpressionKind::Name { name } => self.eval_named(name, expression.span),
             ExpressionKind::Member { object, name } => {
                 if let ExpressionKind::Name { name: alias } = &object.kind
                     && let Some(&module_id) = self.imports.get(alias)
-                    && let Some(value) = self.known.get(&(module_id, name.clone()))
-                    && let Some(eval) = EvalValue::from_constant_value(value)
                 {
-                    let declared_ty = self
-                        .known_exports
-                        .get(&module_id)
-                        .and_then(|exports| exports.get(name))
-                        .cloned();
-                    return Ok(TypedEval {
-                        value: eval,
-                        declared_ty,
-                    });
+                    let key = (module_id, name.clone());
+                    if let Some(cached) = self.imported_memo.get(&key) {
+                        return Ok(cached.clone());
+                    }
+                    if let Some(value) = self.known.get(&key)
+                        && let Some(eval) = EvalValue::from_constant_value(value)
+                    {
+                        if let EvalValue::String(ref text) = eval {
+                            self.charge_string_bytes(text.len(), expression.span)?;
+                        }
+                        let declared_ty = self
+                            .known_exports
+                            .get(&module_id)
+                            .and_then(|exports| exports.get(name))
+                            .cloned();
+                        let typed = TypedEval {
+                            value: eval,
+                            declared_ty,
+                        };
+                        self.imported_memo.insert(key, typed.clone());
+                        return Ok(typed);
+                    }
                 }
                 Err(const_error(
                     "msg.module_const_not_constant",
@@ -409,7 +469,11 @@ where
             }
             ExpressionKind::Cast { value, type_ref } => {
                 let evaluated = self.eval_expr(value, target_int)?;
-                eval_cast(&evaluated.value, type_ref, expression.span)
+                let cast = eval_cast(&evaluated, type_ref, expression.span)?;
+                if let EvalValue::String(ref text) = cast.value {
+                    self.charge_string_bytes(text.len(), expression.span)?;
+                }
+                Ok(cast)
             }
             _ => Err(const_error(
                 "msg.module_const_not_constant",
@@ -430,8 +494,19 @@ where
             (EvalValue::Integer(left), EvalValue::Integer(right)) => {
                 let int_ty =
                     common_integer_type(lhs.declared_ty.as_ref(), rhs.declared_ty.as_ref(), span)?;
+                if let Some(kind) = int_ty {
+                    if lhs.declared_ty.is_none() {
+                        check_integer_in_range(*left, kind, span)?;
+                    }
+                    if rhs.declared_ty.is_none() {
+                        check_integer_in_range(*right, kind, span)?;
+                    }
+                }
                 let effective_width = int_ty.or(target_int).unwrap_or(IntegerType::Int32);
                 let result = eval_int_binary(operator, *left, *right, effective_width, span)?;
+                if let (EvalValue::Integer(number), Some(kind)) = (&result, int_ty) {
+                    check_integer_in_range(*number, kind, span)?;
+                }
                 let declared_ty = match result {
                     EvalValue::Integer(_) => int_ty.map(Type::Integer),
                     EvalValue::Float(_) => Some(Type::Float(FloatType::Float64)),
@@ -446,7 +521,7 @@ where
             (EvalValue::Float(left), EvalValue::Float(right)) => {
                 let float_ty =
                     common_float_type(lhs.declared_ty.as_ref(), rhs.declared_ty.as_ref(), span)?;
-                let result = eval_float_binary(operator, *left, *right, span)?;
+                let result = eval_float_binary(operator, *left, *right, float_ty, span)?;
                 let declared_ty = match result {
                     EvalValue::Float(_) => float_ty.map(Type::Float),
                     EvalValue::Boolean(_) => Some(Type::Boolean),
@@ -461,8 +536,12 @@ where
                 if lhs.declared_ty.is_some() {
                     return Err(const_error("msg.module_const_not_constant", span));
                 }
+                let float_ty = match rhs.declared_ty {
+                    Some(Type::Float(kind)) => Some(kind),
+                    _ => None,
+                };
                 let left_f = exact_int_to_f64(*left, span)?;
-                let result = eval_float_binary(operator, left_f, *right, span)?;
+                let result = eval_float_binary(operator, left_f, *right, float_ty, span)?;
                 let declared_ty = match result {
                     EvalValue::Float(_) => rhs.declared_ty,
                     EvalValue::Boolean(_) => Some(Type::Boolean),
@@ -477,8 +556,12 @@ where
                 if rhs.declared_ty.is_some() {
                     return Err(const_error("msg.module_const_not_constant", span));
                 }
+                let float_ty = match lhs.declared_ty {
+                    Some(Type::Float(kind)) => Some(kind),
+                    _ => None,
+                };
                 let right_f = exact_int_to_f64(*right, span)?;
-                let result = eval_float_binary(operator, *left, right_f, span)?;
+                let result = eval_float_binary(operator, *left, right_f, float_ty, span)?;
                 let declared_ty = match result {
                     EvalValue::Float(_) => lhs.declared_ty,
                     EvalValue::Boolean(_) => Some(Type::Boolean),
@@ -514,11 +597,7 @@ where
                 if total > MAX_CONST_STRING_BYTES {
                     return Err(const_error("msg.module_const_string_limit", span));
                 }
-                self.total_allocated_string_bytes =
-                    self.total_allocated_string_bytes.saturating_add(total);
-                if self.total_allocated_string_bytes > MAX_MODULE_CONST_STRING_BYTES {
-                    return Err(const_error("msg.module_const_string_limit", span));
-                }
+                self.charge_string_bytes(total, span)?;
                 let mut joined = String::with_capacity(total);
                 joined.push_str(left);
                 joined.push_str(right);
@@ -591,11 +670,29 @@ fn eval_literal(literal: &Literal, span: Span) -> Result<EvalValue, Diagnostic> 
 fn eval_unary(operator: &str, operand: TypedEval, span: Span) -> Result<TypedEval, Diagnostic> {
     let declared_ty = operand.declared_ty;
     let value = match (operator, operand.value) {
-        ("Minus", EvalValue::Integer(number)) => number
-            .checked_neg()
-            .map(EvalValue::Integer)
-            .ok_or_else(|| const_error("msg.module_const_overflow", span))?,
-        ("Minus", EvalValue::Float(number)) => EvalValue::Float(-number),
+        ("Minus", EvalValue::Integer(number)) => {
+            let negated = number
+                .checked_neg()
+                .ok_or_else(|| const_error("msg.module_const_overflow", span))?;
+            if let Some(Type::Integer(kind)) = declared_ty {
+                check_integer_in_range(negated, kind, span)?;
+            }
+            EvalValue::Integer(negated)
+        }
+        ("Minus", EvalValue::Float(number)) => {
+            let negated = match declared_ty {
+                Some(Type::Float(FloatType::Float32)) => {
+                    #[allow(
+                        clippy::cast_possible_truncation,
+                        reason = "FLOAT32 unary negation operates in f32 precision"
+                    )]
+                    let narrowed = -(number as f32);
+                    f64::from(narrowed)
+                }
+                _ => -number,
+            };
+            EvalValue::Float(negated)
+        }
         ("NOT", EvalValue::Boolean(flag)) => EvalValue::Boolean(!flag),
         _ => return Err(const_error("msg.module_const_not_constant", span)),
     };
@@ -673,12 +770,69 @@ fn eval_int_binary(
     }
 }
 
-fn eval_float_binary(
+fn narrow_to_f32_checked(value: f64, span: Span) -> Result<f32, Diagnostic> {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "FLOAT32 operation coerces operands to f32 and checks finite overflow"
+    )]
+    let narrowed = value as f32;
+    if value.is_finite() && !narrowed.is_finite() {
+        Err(const_error("msg.module_const_overflow", span))
+    } else {
+        Ok(narrowed)
+    }
+}
+
+fn eval_float32_binary(
     operator: &str,
     left: f64,
     right: f64,
     span: Span,
 ) -> Result<EvalValue, Diagnostic> {
+    let l = narrow_to_f32_checked(left, span)?;
+    let r = narrow_to_f32_checked(right, span)?;
+    let checked = |result: f32| -> Result<EvalValue, Diagnostic> {
+        if l.is_finite() && r.is_finite() && result.is_infinite() {
+            Err(const_error("msg.module_const_overflow", span))
+        } else {
+            Ok(EvalValue::Float(f64::from(result)))
+        }
+    };
+    match operator {
+        "Plus" => checked(l + r),
+        "Minus" => checked(l - r),
+        "Star" => checked(l * r),
+        "Slash" => {
+            if r == 0.0 {
+                return Err(const_error("msg.module_const_div_zero", span));
+            }
+            checked(l / r)
+        }
+        "Power" => checked(l.powf(r)),
+        "Assign" => Ok(EvalValue::Boolean(
+            left.partial_cmp(&right) == Some(std::cmp::Ordering::Equal),
+        )),
+        "NotEqual" => Ok(EvalValue::Boolean(
+            left.partial_cmp(&right) != Some(std::cmp::Ordering::Equal),
+        )),
+        "Less" => Ok(EvalValue::Boolean(left < right)),
+        "LessEqual" => Ok(EvalValue::Boolean(left <= right)),
+        "Greater" => Ok(EvalValue::Boolean(left > right)),
+        "GreaterEqual" => Ok(EvalValue::Boolean(left >= right)),
+        _ => Err(const_error("msg.module_const_not_constant", span)),
+    }
+}
+
+fn eval_float_binary(
+    operator: &str,
+    left: f64,
+    right: f64,
+    float_ty: Option<FloatType>,
+    span: Span,
+) -> Result<EvalValue, Diagnostic> {
+    if float_ty == Some(FloatType::Float32) {
+        return eval_float32_binary(operator, left, right, span);
+    }
     let checked = |result: f64| -> Result<EvalValue, Diagnostic> {
         if left.is_finite() && right.is_finite() && result.is_infinite() {
             Err(const_error("msg.module_const_overflow", span))
@@ -728,19 +882,20 @@ fn eval_bool_binary(
 }
 
 fn eval_cast(
-    value: &EvalValue,
+    operand: &TypedEval,
     type_ref: &TypeReference,
     span: Span,
 ) -> Result<TypedEval, Diagnostic> {
+    let value = &operand.value;
+    let source_float_kind = match operand.declared_ty {
+        Some(Type::Float(kind)) => kind,
+        _ => FloatType::Float64,
+    };
     let target = type_from_reference(type_ref);
     let evaluated = match (value, &target) {
         (EvalValue::Integer(number), Type::Integer(kind)) => {
-            let (low, high) = kind.range();
-            if (low..=high).contains(number) {
-                EvalValue::Integer(*number)
-            } else {
-                return Err(const_error("msg.module_const_overflow", span));
-            }
+            check_integer_in_range(*number, *kind, span)?;
+            EvalValue::Integer(*number)
         }
         (EvalValue::Integer(number), Type::Float(kind)) => {
             #[allow(
@@ -756,14 +911,7 @@ fn eval_cast(
         }
         (EvalValue::Float(number), Type::Float(FloatType::Float64)) => EvalValue::Float(*number),
         (EvalValue::Float(number), Type::Float(FloatType::Float32)) => {
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "explicit FLOAT32 cast in constant expression"
-            )]
-            let narrowed = *number as f32;
-            if number.is_finite() && !narrowed.is_finite() {
-                return Err(const_error("msg.module_const_overflow", span));
-            }
+            let narrowed = narrow_to_f32_checked(*number, span)?;
             EvalValue::Float(f64::from(narrowed))
         }
         (EvalValue::Float(number), Type::Integer(kind)) if number.is_finite() => {
@@ -791,9 +939,9 @@ fn eval_cast(
         (EvalValue::Integer(number), Type::String) => {
             EvalValue::String(Arc::from(number.to_string()))
         }
-        (EvalValue::Float(number), Type::String) => EvalValue::String(Arc::from(
-            bn_types::text::float(*number, FloatType::Float64),
-        )),
+        (EvalValue::Float(number), Type::String) => {
+            EvalValue::String(Arc::from(bn_types::text::float(*number, source_float_kind)))
+        }
         (EvalValue::String(text), Type::String) => EvalValue::String(Arc::clone(text)),
         (EvalValue::Boolean(flag), Type::Boolean) => EvalValue::Boolean(*flag),
         _ => return Err(const_error("msg.module_const_cast", span)),
