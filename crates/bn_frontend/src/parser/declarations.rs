@@ -106,7 +106,8 @@ impl Parser<'_> {
             if assign == 1 {
                 return Err(self.error("CONST requires a type and initializer"));
             }
-            let type_ref = self.type_reference(&line[1..assign], false)?;
+            let type_ref =
+                self.type_reference(&line[1..assign], type_references::TypeContext::Value)?;
             initializer = float_literal_initializer(&type_ref, initializer);
             type_ref
         } else {
@@ -215,7 +216,10 @@ impl Parser<'_> {
         if extends + 1 == end {
             return Err(self.error("EXTENDS requires a class name"));
         }
-        Ok(Some(self.type_reference(&line[extends + 1..end], false)?))
+        Ok(Some(self.type_reference(
+            &line[extends + 1..end],
+            type_references::TypeContext::BaseClass,
+        )?))
     }
 
     pub(crate) fn implemented_interfaces(&self) -> Result<Vec<String>, Diagnostic> {

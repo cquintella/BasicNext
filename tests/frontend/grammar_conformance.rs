@@ -311,60 +311,106 @@ fn assert_is_and_increment_strict_conformance() {
     );
 }
 
+const REJECTED_CASES: &[(&str, &str, &str)] = &[
+    (
+        "unparenthesized-is-cast",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER AS STRING\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "unparenthesized-is-member",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER.Foo\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "postfix-after-increment",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT x++ AS STRING\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "chained-is",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER IS BOOLEAN\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "is-arbitrary-expr",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS 1 + 2\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "is-not-as-name",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    IF x IS NOT INTEGER AS n THEN PRINT 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "parenthesized-postfix-inc",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT (x)++\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "parenthesized-prefix-inc",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT ++(x)\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "bare-super-expr",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER = SUPER + 1\nEND FUNCTION\n",
+        "INVALID_SUPER",
+    ),
+    (
+        "uncalled-super-member",
+        "CLASS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Speak() AS INTEGER\n        RETURN 1\n    END FUNCTION\nEND CLASS\nCLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION Bad() AS VOID\n        PRINT SUPER.Speak\n    END FUNCTION\nEND CLASS\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "INVALID_SUPER",
+    ),
+    (
+        "void-in-alternative-tail",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR VOID = 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "void-or-void",
+        "FUNCTION Start() AS VOID\n    LET x AS VOID OR VOID = 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "void-or-error-field",
+        "CLASS Bad\n    PUBLIC r AS VOID OR Error\nEND CLASS\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "weak-scalar",
+        "FUNCTION Start() AS VOID\n    LET w AS WEAK INTEGER = 1\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "pointer-missing-to",
+        "FUNCTION Start() AS VOID\n    LET p AS POINTER INTEGER = NEW INTEGER\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "pointer-two-dims",
+        "FUNCTION Start() AS VOID\n    LET p AS POINTER TO INTEGER[2][3] = NEW INTEGER[2]\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "function-type-missing-return",
+        "FUNCTION Start() AS VOID\n    LET f AS FUNCTION(INTEGER)\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "trailing-token-in-type",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER Foo = 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "standalone-null-type",
+        "FUNCTION Start() AS VOID\n    LET x AS NULL = NULL\nEND FUNCTION\n",
+        "E0100",
+    ),
+];
+
 fn assert_rejected_conformance_parity() {
-    let cases = [
-        (
-            "unparenthesized-is-cast",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER AS STRING\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "unparenthesized-is-member",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER.Foo\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "postfix-after-increment",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT x++ AS STRING\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "chained-is",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER IS BOOLEAN\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "is-arbitrary-expr",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS 1 + 2\nEND FUNCTION\n",
-            "E0100",
-        ),
-        (
-            "is-not-as-name",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    IF x IS NOT INTEGER AS n THEN PRINT 1\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "parenthesized-postfix-inc",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT (x)++\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "parenthesized-prefix-inc",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT ++(x)\nEND FUNCTION\n",
-            "E0101",
-        ),
-        (
-            "bare-super-expr",
-            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = SUPER + 1\nEND FUNCTION\n",
-            "INVALID_SUPER",
-        ),
-        (
-            "uncalled-super-member",
-            "CLASS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Speak() AS INTEGER\n        RETURN 1\n    END FUNCTION\nEND CLASS\nCLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION Bad() AS VOID\n        PRINT SUPER.Speak\n    END FUNCTION\nEND CLASS\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "INVALID_SUPER",
-        ),
-    ];
-    for (label, src, code) in cases {
+    for &(label, src, code) in REJECTED_CASES {
         let dir = TestDir::new(&format!("gram-conform-{label}")).expect("dir");
         let main = dir.join("main.bn");
         fs::write(&main, src).expect("write");

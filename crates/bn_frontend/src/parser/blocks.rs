@@ -228,7 +228,7 @@ impl Parser<'_> {
                         "msg.expected_a_type_in_for_each",
                     )));
                 }
-                Some(self.type_reference(&line[4..in_index], false)?)
+                Some(self.type_reference(&line[4..in_index], type_references::TypeContext::Value)?)
             } else if in_index == 3 {
                 None
             } else {
@@ -263,7 +263,7 @@ impl Parser<'_> {
                     "msg.expected_for_name_as_type_start_to_end",
                 )));
             }
-            Some(self.type_reference(&line[3..equal], false)?)
+            Some(self.type_reference(&line[3..equal], type_references::TypeContext::Value)?)
         } else if equal == 2 {
             None
         } else {
