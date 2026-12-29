@@ -362,6 +362,8 @@ struct Constructor {
 pub(crate) struct ImportedTypeInfo {
     kind: DeclarationKind,
     members: HashMap<String, Member>,
+    /// Declaring `(ModuleId, class)` for inherited members in `members`.
+    member_owners: std::collections::BTreeMap<String, (ModuleId, String)>,
     constructor: Option<Constructor>,
     /// Data fields in declaration order. Empty when `kind` is not a `STRUCT`.
     field_order: Vec<RecordMember>,

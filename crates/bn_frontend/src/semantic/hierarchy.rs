@@ -105,6 +105,34 @@ impl Analyzer {
         Ok(())
     }
 
+    fn register_imported_base_members(
+        &mut self,
+        module: ModuleId,
+        imported_name: &str,
+        info: &ImportedTypeInfo,
+    ) -> String {
+        let key = format!("#{}.{imported_name}", module.0);
+        self.members.insert(key.clone(), info.members.clone());
+        if let Some(constructor) = &info.constructor {
+            self.constructors.insert(key.clone(), constructor.clone());
+        }
+        let own_declared = info
+            .members
+            .keys()
+            .filter(|member_name| !info.member_owners.contains_key(*member_name))
+            .cloned()
+            .collect();
+        self.declared_members.insert(key.clone(), own_declared);
+        for (member_name, (anc_module, anc_name)) in &info.member_owners {
+            let anc_key = format!("#{}.{anc_name}", anc_module.0);
+            self.declared_members
+                .entry(anc_key)
+                .or_default()
+                .insert(member_name.clone());
+        }
+        key
+    }
+
     pub(crate) fn declare_bases(&mut self, program: &Program) -> Result<(), Diagnostic> {
         for item in &program.items {
             let Item::Declaration {
@@ -164,14 +192,8 @@ impl Analyzer {
                             base_class.span,
                         ));
                     }
-                    let key = format!("#{}.{imported_name}", module.0);
-                    self.members.insert(key.clone(), info.members.clone());
-                    if let Some(constructor) = &info.constructor {
-                        self.constructors.insert(key.clone(), constructor.clone());
-                    }
-                    self.declared_members
-                        .insert(key.clone(), info.members.keys().cloned().collect());
-                    key
+                    let info = info.clone();
+                    self.register_imported_base_members(module, &imported_name, &info)
                 }
                 _ => {
                     let base = qualified_type_name(&base_class.alternatives[0]);

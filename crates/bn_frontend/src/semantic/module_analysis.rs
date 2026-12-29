@@ -609,6 +609,7 @@ pub(crate) fn imported_type_catalog(
                 ImportedTypeInfo {
                     kind: *kind,
                     members,
+                    member_owners: std::collections::BTreeMap::new(),
                     constructor,
                     field_order,
                     is_native_handle,
@@ -623,24 +624,26 @@ pub(crate) fn imported_type_catalog(
             continue;
         }
         let mut merged = HashMap::new();
+        let mut member_owners = std::collections::BTreeMap::new();
         for ancestor in ancestors.into_iter().skip(1).rev() {
             if let Some((anc_module, anc_name)) = parse_imported_class_key(ancestor)
                 && let Some(anc_members) = all_class_members.get(&(anc_module, anc_name.to_owned()))
             {
                 for (member_name, member) in anc_members {
-                    if !member.is_static {
-                        merged.insert(member_name.clone(), member.clone());
-                    }
+                    merged.insert(member_name.clone(), member.clone());
+                    member_owners.insert(member_name.clone(), (anc_module, anc_name.to_owned()));
                 }
             }
         }
         if let Some(own_members) = all_class_members.get(&(module, name.clone())) {
             for (member_name, member) in own_members {
                 merged.insert(member_name.clone(), member.clone());
+                member_owners.remove(member_name);
             }
         }
         if let Some(info) = catalog.get_mut(&(module, name)) {
             info.members = merged;
+            info.member_owners = member_owners;
         }
     }
     catalog

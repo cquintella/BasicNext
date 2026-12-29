@@ -43,10 +43,8 @@ impl Analyzer {
         } = object
         {
             let static_access = matches!(object, Type::ImportedTypeName { .. });
-            let member = self
-                .imported_types
-                .get(&(*module, imported_name.clone()))
-                .and_then(|info| info.members.get(name));
+            let info = self.imported_types.get(&(*module, imported_name.clone()));
+            let member = info.and_then(|info| info.members.get(name));
             let member = member.ok_or_else(|| {
                 name_not_found(
                     name,
@@ -74,7 +72,12 @@ impl Analyzer {
                 ));
             }
             if member.visibility == MemberVisibility::Protected {
-                let owner = format!("#{}.{imported_name}", module.0);
+                let owner = info
+                    .and_then(|info| info.member_owners.get(name))
+                    .map_or_else(
+                        || format!("#{}.{imported_name}", module.0),
+                        |(decl_module, decl_owner)| format!("#{}.{decl_owner}", decl_module.0),
+                    );
                 if !self.within_hierarchy_of(&owner) {
                     return Err(error(
                         DiagId::PROTECTED_ACCESS,

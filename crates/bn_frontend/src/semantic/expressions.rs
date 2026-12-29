@@ -685,8 +685,6 @@ impl Analyzer {
             }
             let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
-                // The model holds the hierarchy of this module only: an imported
-                // owner may have the name of a class here.
                 let resolved_owner = target
                     .owner
                     .as_deref()
@@ -694,6 +692,14 @@ impl Analyzer {
                     .and_then(|owner| self.member_owner(owner, name));
                 if let Some(owner) = resolved_owner {
                     target.owner = Some(owner);
+                } else if let (Some(module), Some(owner)) = (target.module, target.owner.as_deref())
+                    && let Some((decl_module, decl_owner)) = self
+                        .imported_types
+                        .get(&(module, owner.to_owned()))
+                        .and_then(|info| info.member_owners.get(name))
+                {
+                    target.module = Some(*decl_module);
+                    target.owner = Some(decl_owner.clone());
                 }
                 if let Some(resolved) = self.resolved_mut(expression.id) {
                     resolved.member_target = Some(target);

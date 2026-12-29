@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/static_initialization::imported_inherited_static_rejects_private_protected_and_wrong_access",
+    "bn::test/static_initialization::imported_inherited_static_runs_identically_on_bni_and_bnc",
     "bn::test/programs::imported_subclass_assignability::imported_subclass_assignability_rejects_unrelated_and_downcast",
     "bn::test/programs::imported_subclass_assignability::imported_subclass_assignability_runs_identically_on_bni_and_bnc",
     "bn::test/frontend::imported_interface_signature::imported_interface_signature_rejects_mismatched_imported_types",

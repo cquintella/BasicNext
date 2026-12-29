@@ -255,16 +255,23 @@ impl<'a> Builder<'a> {
     /// The class that declares the `STATIC` member `member`, read from the class
     /// name `object_type`: an ancestor when the member is inherited.
     pub(super) fn static_class(&self, member: &Expression, object_type: &Type) -> String {
-        let owner = self
+        let target = self
             .model
             .expression(member.id)
-            .and_then(|resolved| resolved.member_target.as_ref())
-            .and_then(|target| target.owner.as_ref());
-        match (object_type, owner) {
-            (Type::TypeName(_), Some(owner)) if is_user_class_name(owner) => {
-                format!("{}{owner}", self.prefix)
+            .and_then(|resolved| resolved.member_target.as_ref());
+        match (object_type, target) {
+            (Type::TypeName(_), Some(target)) if let Some(owner) = target.owner.as_deref() => {
+                if owner.starts_with('#') || !is_user_class_name(owner) {
+                    owner.to_owned()
+                } else {
+                    format!("{}{owner}", self.prefix)
+                }
             }
-            (Type::TypeName(_), Some(owner)) => owner.clone(),
+            (Type::ImportedTypeName { .. }, Some(target))
+                if let (Some(module), Some(owner)) = (target.module, target.owner.as_deref()) =>
+            {
+                format!("#{}.{owner}", module.0)
+            }
             _ => static_class_name(object_type, &self.prefix),
         }
     }

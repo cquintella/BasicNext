@@ -274,3 +274,249 @@ END FUNCTION
         );
     }
 }
+
+const STATIC_BASE_LIB: &str = r#"
+EXPORT CLASS Base
+    PUBLIC STATIC n AS INTEGER = 10
+    PUBLIC STATIC items AS INTEGER[2] = [3, 4]
+    PROTECTED STATIC prot AS INTEGER = 5
+    PRIVATE STATIC secret AS INTEGER = 77
+    PUBLIC tag AS STRING = "base"
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC STATIC FUNCTION Add(delta AS INTEGER) AS INTEGER
+        Base.n += delta
+        RETURN Base.n
+    END FUNCTION
+END CLASS
+
+CLASS HiddenMid EXTENDS Base
+    PUBLIC STATIC mid AS INTEGER = 20
+END CLASS
+
+EXPORT CLASS Sub EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS Deep EXTENDS Sub
+END CLASS
+
+EXPORT CLASS Leaf EXTENDS HiddenMid
+END CLASS
+"#;
+
+const STATIC_EXTRA_LIB: &str = r"
+IMPORT StaticBase AS B
+
+EXPORT CLASS RemoteSub EXTENDS B.Sub
+END CLASS
+";
+
+const STATIC_MAIN_OK: &str = r"
+IMPORT StaticBase AS L
+IMPORT StaticBase.Sub AS SubAlias
+IMPORT StaticExtra AS Extra
+
+CLASS LocalSub EXTENDS Extra.RemoteSub
+    PUBLIC STATIC FUNCTION BumpProtected() AS INTEGER
+        LocalSub.prot += 2
+        RETURN L.Sub.prot
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    PRINT L.Sub.n, L.Base.n
+    L.Sub.n = 15
+    PRINT L.Base.n, L.Deep.n, L.Leaf.n, Extra.RemoteSub.n, SubAlias.n, LocalSub.n
+    L.Deep.n += 5
+    Extra.RemoteSub.n++
+    PRINT L.Base.n, L.Sub.Add(4), L.Leaf.Add(1), Extra.RemoteSub.Add(2), SubAlias.Add(3), LocalSub.Add(5)
+    L.Sub.items[0] = 30
+    Extra.RemoteSub.items[1] = 40
+    PRINT L.Base.items[0], L.Leaf.items[1]
+    L.Leaf.mid += 7
+    PRINT L.Leaf.mid
+    PRINT LocalSub.BumpProtected()
+END FUNCTION
+";
+
+const STATIC_REJECT_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "private-static",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Start() AS VOID
+    PRINT L.Sub.secret
+END FUNCTION
+",
+        "NAME_NOT_FOUND",
+        "secret",
+    ),
+    (
+        "missing-static",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Start() AS VOID
+    PRINT L.Sub.missing
+END FUNCTION
+",
+        "NAME_NOT_FOUND",
+        "missing",
+    ),
+    (
+        "protected-outside-hierarchy",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Start() AS VOID
+    PRINT L.Sub.prot
+END FUNCTION
+",
+        "PROTECTED_ACCESS",
+        "prot",
+    ),
+    (
+        "static-method-write",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Other(x AS INTEGER) AS INTEGER
+    RETURN x
+END FUNCTION
+FUNCTION Start() AS VOID
+    L.Sub.Add = Other
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Add",
+    ),
+    (
+        "instance-access-to-static",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Start() AS VOID
+    LET s AS L.Sub = NEW L.Sub()
+    PRINT s.n
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "instance member",
+    ),
+    (
+        "type-access-to-instance",
+        r"
+IMPORT StaticBase AS L
+FUNCTION Start() AS VOID
+    PRINT L.Sub.tag
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "STATIC member",
+    ),
+];
+
+fn write_imported_static_case(label: &str, main_source: &str) -> (TestDir, std::path::PathBuf) {
+    let dir = TestDir::new(label).expect("test directory");
+    std::fs::write(dir.join("StaticBase.bn"), STATIC_BASE_LIB).expect("write StaticBase.bn");
+    std::fs::write(dir.join("StaticExtra.bn"), STATIC_EXTRA_LIB).expect("write StaticExtra.bn");
+    let main = dir.join("main.bn");
+    std::fs::write(&main, main_source).expect("write main.bn");
+    (dir, main)
+}
+
+#[test]
+fn imported_inherited_static_runs_identically_on_bni_and_bnc() {
+    let (dir, main) = write_imported_static_case("imported-static-ok", STATIC_MAIN_OK);
+    let interpreted = bni().arg("run").arg(&main).output().expect("run bni");
+    assert!(
+        interpreted.status.success(),
+        "bni run failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&interpreted.stdout),
+        String::from_utf8_lossy(&interpreted.stderr),
+    );
+    let interpreted_stdout = String::from_utf8_lossy(&interpreted.stdout).replace("\r\n", "\n");
+    let expected = "\
+10 10
+15 15 15 15 15 15
+21 25 26 28 31 36
+30 40
+27
+7
+";
+    assert_eq!(interpreted_stdout, expected);
+
+    let artifact = dir.join(format!("imported_static{}", std::env::consts::EXE_SUFFIX));
+    let built = bnc()
+        .arg(&main)
+        .arg("-o")
+        .arg(&artifact)
+        .output()
+        .expect("run bnc");
+    assert!(
+        built.status.success(),
+        "bnc failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr),
+    );
+    let compiled = Command::new(&artifact).output().expect("run compiled");
+    assert!(
+        compiled.status.success(),
+        "compiled binary failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&compiled.stdout),
+        String::from_utf8_lossy(&compiled.stderr),
+    );
+    let compiled_stdout = String::from_utf8_lossy(&compiled.stdout).replace("\r\n", "\n");
+    assert_eq!(compiled_stdout, expected, "bni and bnc output must match");
+}
+
+#[test]
+fn imported_inherited_static_rejects_private_protected_and_wrong_access() {
+    for (label, source, expected_code, expected_blamed) in STATIC_REJECT_CASES {
+        let (dir, main) =
+            write_imported_static_case(&format!("imported-static-reject-{label}"), source);
+
+        let check = bni().arg("check").arg(&main).output().expect("bni check");
+        assert!(
+            !check.status.success(),
+            "case {label}: bni check unexpectedly accepted invalid program"
+        );
+        let check_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert!(
+            check_err.contains(expected_code) && check_err.contains(expected_blamed),
+            "case {label}: bni check expected {expected_code} blaming {expected_blamed}, got:\n{check_err}"
+        );
+
+        let artifact = dir.join(format!("reject_{label}{}", std::env::consts::EXE_SUFFIX));
+        let compile = bnc()
+            .arg(&main)
+            .arg("-o")
+            .arg(&artifact)
+            .output()
+            .expect("bnc");
+        assert!(
+            !compile.status.success(),
+            "case {label}: bnc unexpectedly accepted invalid program"
+        );
+        let compile_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert!(
+            compile_err.contains(expected_code) && compile_err.contains(expected_blamed),
+            "case {label}: bnc expected {expected_code} blaming {expected_blamed}, got:\n{compile_err}"
+        );
+        assert_eq!(
+            compile_err, check_err,
+            "case {label}: bnc and bni check diagnostics must match"
+        );
+    }
+}
