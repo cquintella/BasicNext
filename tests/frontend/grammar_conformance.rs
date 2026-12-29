@@ -80,6 +80,7 @@ fn grammar_conformance_precedence_and_parity() {
         parse_expr("x++ AS STRING").is_err(),
         "cast suffix after x++ must be rejected"
     );
+    assert_unary_and_increment_postfix_conformance();
 
     let program = r"
 STRUCT Cell
@@ -121,6 +122,74 @@ END FUNCTION
         "TRUE\nTRUE\nTRUE\nTRUE\n7\nTRUE\n",
     );
     assert_rejected_conformance_parity();
+}
+
+fn assert_unary_and_increment_postfix_conformance() {
+    assert!(
+        parse_expr("++x AS STRING").is_err(),
+        "cast suffix after ++x must be rejected"
+    );
+    let paren_prefix_inc =
+        parse_expr("(++x) AS STRING").expect("parenthesized (++x) AS STRING parses");
+    assert!(
+        matches!(
+            &paren_prefix_inc.kind,
+            ExpressionKind::Cast { value, .. }
+            if matches!(&value.kind, ExpressionKind::Increment { prefix: true, .. })
+        ),
+        "expected Cast(Increment(prefix=true), STRING), got {:?}",
+        paren_prefix_inc.kind
+    );
+    let paren_postfix_inc =
+        parse_expr("(x++) AS STRING").expect("parenthesized (x++) AS STRING parses");
+    assert!(
+        matches!(
+            &paren_postfix_inc.kind,
+            ExpressionKind::Cast { value, .. }
+            if matches!(&value.kind, ExpressionKind::Increment { prefix: false, .. })
+        ),
+        "expected Cast(Increment(prefix=false), STRING), got {:?}",
+        paren_postfix_inc.kind
+    );
+    let unary_over_cast =
+        parse_expr("-x AS FLOAT32").expect("-x AS FLOAT32 parses as -(x AS FLOAT32)");
+    assert!(
+        matches!(
+            &unary_over_cast.kind,
+            ExpressionKind::Unary { operator, operand }
+            if operator == "Minus"
+                && matches!(&operand.kind, ExpressionKind::Cast { .. })
+        ),
+        "expected Unary(Minus, Cast(x, FLOAT32)), got {:?}",
+        unary_over_cast.kind
+    );
+    let unary_power_cast = parse_expr("-2 ** 2 AS FLOAT32")
+        .expect("-2 ** 2 AS FLOAT32 parses as -(2 ** (2 AS FLOAT32))");
+    assert!(
+        matches!(
+            &unary_power_cast.kind,
+            ExpressionKind::Unary { operator, operand }
+            if operator == "Minus"
+                && matches!(
+                    &operand.kind,
+                    ExpressionKind::Binary { operator: op, right, .. }
+                    if op == "Power" && matches!(&right.kind, ExpressionKind::Cast { .. })
+                )
+        ),
+        "expected Unary(Minus, Power(2, Cast(2, FLOAT32))), got {:?}",
+        unary_power_cast.kind
+    );
+    let paren_unary_cast = parse_expr("(-2 ** 2) AS STRING")
+        .expect("(-2 ** 2) AS STRING parses as Cast(Unary, STRING)");
+    assert!(
+        matches!(
+            &paren_unary_cast.kind,
+            ExpressionKind::Cast { value, .. }
+            if matches!(&value.kind, ExpressionKind::Unary { operator, .. } if operator == "Minus")
+        ),
+        "expected Cast(Unary(Minus, Power(2, 2)), STRING), got {:?}",
+        paren_unary_cast.kind
+    );
 }
 
 fn assert_rejected_conformance_parity() {

@@ -72,6 +72,10 @@ fn async_disambiguation_ast_and_three_mode_parity() {
         parse_expr("ASYNC(a.b)").is_err(),
         "member target in ASYNC(a.b) must fail"
     );
+    assert!(
+        parse_expr("ASYNC((Work))").is_err(),
+        "parenthesized target in ASYNC((Work)) must fail"
+    );
 
     let program = r#"
 ASYNC FUNCTION Zero() AS INTEGER OR Error
@@ -114,6 +118,11 @@ fn assert_rejected_async_parity() {
         (
             "non-named-target",
             "FUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(1)\nEND FUNCTION\n",
+            "ASYNC_TARGET",
+        ),
+        (
+            "parenthesized-target",
+            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC((Work))\nEND FUNCTION\n",
             "ASYNC_TARGET",
         ),
     ];

@@ -23,7 +23,7 @@ impl<'a> ExpressionParser<'a> {
     }
 
     fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
-        let mut left = self.postfix()?;
+        let mut left = self.unary()?;
         loop {
             if self.at_end() {
                 break;
@@ -70,14 +70,39 @@ impl<'a> ExpressionParser<'a> {
         Ok(left)
     }
 
+    /// Parses `unary-expression`: `NOT` or `-` over a power/unary operand, or
+    /// a `postfix-expression` (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn unary(&mut self) -> Result<Expression, Diagnostic> {
+        if self.keyword("NOT") || self.symbol(Symbol::Minus) {
+            let token = self.take();
+            let operand = self.expression(POWER_PRECEDENCE)?;
+            let end = operand.span.end();
+            return Ok(Expression {
+                id: ExprId::fresh(),
+                kind: ExpressionKind::Unary {
+                    operator: text(token),
+                    operand: Box::new(operand),
+                },
+                span: Span::new(token.span.start(), end),
+            });
+        }
+        self.postfix()
+    }
+
     /// Parses `postfix-expression`: a primary plus suffixes, or a prefix/postfix
     /// increment. Postfix suffixes do not attach after `++`/`--` or binary `IS`
     /// without explicit parentheses (`0.7.ebnf`, BDFL decision 2026-12-29).
     fn postfix(&mut self) -> Result<Expression, Diagnostic> {
-        let mut left = self.prefix()?;
-        if matches!(left.kind, ExpressionKind::Increment { .. }) {
-            return Ok(left);
+        if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
+            // increment-expression (prefix): `++target`. The operand is parsed
+            // as a postfix expression only (no binary operators), so `++a * 2`
+            // is `(++a) * 2`; a postfix `++` on the operand is rejected as
+            // chaining, and no suffix attaches without parentheses (`(++a) AS T`).
+            let token = self.take();
+            let operand = self.postfix()?;
+            return Self::increment(operand, token, true);
         }
+        let mut left = self.prefix()?;
         loop {
             if self.at_end() {
                 break;
@@ -151,15 +176,6 @@ impl<'a> ExpressionParser<'a> {
 
     #[allow(clippy::too_many_lines)] // Primary-expression alternatives mirror the grammar.
     fn prefix(&mut self) -> Result<Expression, Diagnostic> {
-        if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
-            // increment-expression (prefix): `++target`. The operand is parsed
-            // as a postfix expression only (no binary operators), so `++a * 2`
-            // is `(++a) * 2`; a postfix `++` on the operand is rejected as
-            // chaining.
-            let token = self.take();
-            let operand = self.postfix()?;
-            return Self::increment(operand, token, true);
-        }
         if self.keyword("ASYNC") {
             return self.async_submit();
         }
@@ -299,19 +315,6 @@ impl<'a> ExpressionParser<'a> {
                 span: Span::new(start, end),
             });
         }
-        if self.keyword("NOT") || self.symbol(Symbol::Minus) {
-            let token = self.take();
-            let operand = self.expression(POWER_PRECEDENCE)?;
-            let end = operand.span.end();
-            return Ok(Expression {
-                id: ExprId::fresh(),
-                kind: ExpressionKind::Unary {
-                    operator: text(token),
-                    operand: Box::new(operand),
-                },
-                span: Span::new(token.span.start(), end),
-            });
-        }
         if self.symbol(Symbol::LeftParen) {
             self.take();
             let expression = self.expression(0)?;
@@ -349,8 +352,9 @@ impl<'a> ExpressionParser<'a> {
         // `ASYNC(Function[, arg1, ...])`: core pool submission. Queue
         // submission uses the ordinary method form `queue.Async(Function, ...)`.
         self.expect_symbol(Symbol::LeftParen)?;
+        let target_parenthesized = self.symbol(Symbol::LeftParen);
         let target = self.expression(0)?;
-        if !matches!(target.kind, ExpressionKind::Name { .. }) {
+        if target_parenthesized || !matches!(target.kind, ExpressionKind::Name { .. }) {
             return Err(async_target_error(target.span));
         }
         let mut arguments = Vec::new();
