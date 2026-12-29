@@ -106,7 +106,7 @@ interface-member-block = { NEWLINE | interface-function-declaration } ;
 (* Module declarations *)
 
 function-declaration = [ "ASYNC" ] "FUNCTION" identifier "(" [ parameters ] ")" "AS"
-                       return-type NEWLINE [ statement-block "END" "FUNCTION" NEWLINE ] ;
+                       return-type NEWLINE statement-block "END" "FUNCTION" NEWLINE ;
 class-declaration    = "CLASS" identifier [ "EXTENDS" base-class-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
                        member-block "END" "CLASS" NEWLINE ;
 base-class-type      = named-type | "HOST" "." "NativeHandle" ;
@@ -128,7 +128,7 @@ static-member        = "STATIC" ( static-field-declaration | function-declaratio
 field-declaration    = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 static-field-declaration = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 constructor-declaration = "FUNCTION" "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
-                       [ statement-block "END" "FUNCTION" NEWLINE ] ;
+                       statement-block "END" "FUNCTION" NEWLINE ;
 destructor-declaration = "FUNCTION" "DESTRUCTOR" "(" ")" NEWLINE statement-block
                        "END" "FUNCTION" NEWLINE ;
 struct-field-declaration = identifier "AS" field-type [ "=" expression ] NEWLINE ;

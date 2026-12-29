@@ -496,8 +496,12 @@ impl Analyzer {
                     if name == "CONSTRUCTOR" {
                         self.check_field_initialization(declaration_name, statements, body)?;
                     }
+                    let is_native_empty = body.statements.is_empty()
+                        && name != "DESTRUCTOR"
+                        && (self.is_standard_module
+                            || self.native_handle_classes.contains(declaration_name));
                     if let Some(signature) = signature
-                        && (!self.is_standard_module || !body.statements.is_empty())
+                        && !is_native_empty
                     {
                         validate_returns(&body.statements, &signature.return_type, false)?;
                     }

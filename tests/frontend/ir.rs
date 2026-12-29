@@ -207,7 +207,7 @@ fn library_provider_is_not_lowered_as_executable_bn() {
     std::fs::create_dir_all(&bn_dir).expect("create modules/bn");
     std::fs::write(
         bn_dir.join("TestData.bn"),
-        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS DataBox EXTENDS NativeHandle\nPUBLIC FUNCTION CONSTRUCTOR()\nPUBLIC FUNCTION RowCount() AS INTEGER\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nEND CLASS\n",
+        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS DataBox EXTENDS NativeHandle\nPUBLIC FUNCTION CONSTRUCTOR()\nEND FUNCTION\nPUBLIC FUNCTION RowCount() AS INTEGER\nEND FUNCTION\nPUBLIC FUNCTION ColumnCount() AS INTEGER\nEND FUNCTION\nEND CLASS\n",
     )
     .expect("write TestData.bn");
     std::fs::write(

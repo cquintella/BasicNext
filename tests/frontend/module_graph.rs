@@ -90,7 +90,7 @@ fn bnmath_exports_come_from_the_module_file() {
     fs::create_dir_all(&bn_dir).expect("create modules/bn");
     fs::write(
         bn_dir.join("BNMath.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
     )
     .expect("write BNMath.bn");
     fs::write(
@@ -119,7 +119,7 @@ fn bnmath_unknown_export_is_rejected() {
     fs::create_dir_all(&bn_dir).expect("create modules/bn");
     fs::write(
         bn_dir.join("BNMath.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\n",
     )
     .expect("write BNMath.bn");
     fs::write(

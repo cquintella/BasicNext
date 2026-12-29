@@ -121,19 +121,6 @@ impl Parser<'_> {
         let parameters = self.member_function_parameters()?;
         let signature = self.member_function_signature()?;
         self.consume_to_newline()?;
-        if self.is_bodyless_class_member() {
-            let span = Span::new(start, self.previous().span.end());
-            return Ok(crate::ast::Statement::MemberFunction {
-                name,
-                visibility,
-                is_static,
-                is_override,
-                parameters,
-                signature,
-                body: None,
-                span,
-            });
-        }
         let (end, body) = self.block("FUNCTION")?;
         let span = Span::new(start, end);
         Ok(crate::ast::Statement::MemberFunction {
@@ -149,78 +136,6 @@ impl Parser<'_> {
             }),
             span,
         })
-    }
-
-    fn is_bodyless_class_member(&self) -> bool {
-        let mut cursor = self.index;
-        while matches!(
-            self.tokens.get(cursor).map(|token| &token.kind),
-            Some(TokenKind::Newline)
-        ) {
-            cursor += 1;
-        }
-        let Some(first) = self.tokens.get(cursor) else {
-            return false;
-        };
-        match &first.kind {
-            TokenKind::Keyword(word) if *word == "END" => !matches!(
-                self.tokens.get(cursor + 1).map(|token| &token.kind),
-                Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
-            ),
-            TokenKind::Keyword(word)
-                if matches!(
-                    *word,
-                    "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE" | "FUNCTION"
-                ) =>
-            {
-                true
-            }
-            TokenKind::Identifier(_)
-                if matches!(
-                    self.tokens.get(cursor + 1).map(|token| &token.kind),
-                    Some(TokenKind::Keyword(next)) if *next == "AS"
-                ) =>
-            {
-                true
-            }
-            TokenKind::Keyword(word) if *word == "CONST" => {
-                !self.has_matching_end_function_in_class(cursor)
-            }
-            _ => false,
-        }
-    }
-
-    fn has_matching_end_function_in_class(&self, mut cursor: usize) -> bool {
-        while let Some(token) = self.tokens.get(cursor) {
-            match &token.kind {
-                TokenKind::Eof => return false,
-                TokenKind::Keyword(word) if *word == "END" => {
-                    if matches!(
-                        self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
-                    ) {
-                        return true;
-                    }
-                    if matches!(
-                        self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if *next == "CLASS"
-                    ) {
-                        return false;
-                    }
-                }
-                TokenKind::Keyword(word)
-                    if matches!(
-                        *word,
-                        "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE" | "FUNCTION"
-                    ) =>
-                {
-                    return false;
-                }
-                _ => {}
-            }
-            cursor += 1;
-        }
-        false
     }
 
     pub(crate) fn loop_statement(

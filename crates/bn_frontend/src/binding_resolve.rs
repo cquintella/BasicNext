@@ -284,7 +284,10 @@ fn collect_class_signatures(
                 result,
                 full_result,
                 is_static: *is_static || name == "CONSTRUCTOR",
-                bodyless: body.is_none(),
+                bodyless: name != "DESTRUCTOR"
+                    && body
+                        .as_ref()
+                        .is_none_or(|block| block.statements.is_empty()),
             },
         );
     }

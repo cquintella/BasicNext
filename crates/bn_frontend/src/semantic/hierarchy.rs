@@ -444,29 +444,16 @@ impl Analyzer {
             else {
                 continue;
             };
-            if *kind == DeclarationKind::Function && *bodyless {
-                if *asynchronous {
-                    return Err(error(
-                        DiagId::INVALID_NATIVE_DECLARATION,
-                        bn_catalog::fill(
-                            "frontend",
-                            "msg.native_bodyless_async",
-                            &[("name", name)],
-                        ),
-                        *span,
-                    ));
-                }
-                if !self.is_standard_module {
-                    return Err(error(
-                        DiagId::INVALID_NATIVE_DECLARATION,
-                        bn_catalog::fill(
-                            "frontend",
-                            "msg.native_bodyless_outside_native",
-                            &[("name", name)],
-                        ),
-                        *span,
-                    ));
-                }
+            if *kind == DeclarationKind::Function
+                && *bodyless
+                && *asynchronous
+                && self.is_standard_module
+            {
+                return Err(error(
+                    DiagId::INVALID_NATIVE_DECLARATION,
+                    bn_catalog::fill("frontend", "msg.native_bodyless_async", &[("name", name)]),
+                    *span,
+                ));
             }
             if *kind != DeclarationKind::Function {
                 let is_native_handle =
@@ -523,31 +510,6 @@ impl Analyzer {
                             ),
                             *member_span,
                         ));
-                    }
-                    if *kind == DeclarationKind::Class && body.is_none() {
-                        if member_name == "DESTRUCTOR" {
-                            return Err(error(
-                                DiagId::INVALID_NATIVE_DECLARATION,
-                                bn_catalog::fill(
-                                    "frontend",
-                                    "msg.native_bodyless_destructor",
-                                    &[("class", name)],
-                                ),
-                                *member_span,
-                            ));
-                        }
-                        if !is_native_handle && !self.is_standard_module {
-                            let qualified = format!("{name}.{member_name}");
-                            return Err(error(
-                                DiagId::INVALID_NATIVE_DECLARATION,
-                                bn_catalog::fill(
-                                    "frontend",
-                                    "msg.native_bodyless_outside_native",
-                                    &[("name", &qualified)],
-                                ),
-                                *member_span,
-                            ));
-                        }
                     }
                     if matches!(member_name.as_str(), "CONSTRUCTOR" | "DESTRUCTOR") && *is_static {
                         return Err(error(
@@ -642,7 +604,6 @@ impl Analyzer {
             checked?;
             self.current_class = previous_class;
             if *kind == DeclarationKind::Function
-                && !*bodyless
                 && let Some(signature) = signature
                 && (!self.is_standard_module || !statements.is_empty())
             {

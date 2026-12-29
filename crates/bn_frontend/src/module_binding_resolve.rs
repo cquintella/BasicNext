@@ -206,7 +206,11 @@ fn resolve_class_members(
             continue;
         };
         let key = format!("{class_name}.{member_name}");
-        if body.is_some() {
+        let is_native = member_name != "DESTRUCTOR"
+            && body
+                .as_ref()
+                .is_none_or(|block| block.statements.is_empty());
+        if !is_native {
             reject_body_overrides(raw, &key)?;
             resolved.members.insert(key, MemberBinding::Body);
             continue;

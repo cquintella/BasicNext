@@ -40,7 +40,7 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const EXE: &str = std::env::consts::EXE_SUFFIX;
 const ARCHIVE: &str = "vendor_sum";
 const RECORD: &str = "share/bn/bnstd.release";
-const MODULE_SOURCE: &str = "EXPORT CLASS Sum\n    PUBLIC STATIC FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER\nEND CLASS\n";
+const MODULE_SOURCE: &str = "EXPORT CLASS Sum\n    PUBLIC STATIC FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER\n    END FUNCTION\nEND CLASS\n";
 const BINDING_SOURCE: &str =
     "binding\t2\nabi\t0\narchive\tvendor_sum\nsymbol\tSum.Pair\tvendor_sum_pair\n";
 const PROGRAM: &str = "IMPORT VendorSum AS V\n\nFUNCTION Start() AS VOID\n    PRINT V.Sum.Pair(19, 23)\nEND FUNCTION\n";

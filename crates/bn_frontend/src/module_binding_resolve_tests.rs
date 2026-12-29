@@ -27,8 +27,11 @@ fn constructor_stop_uses_fallible_handle_result() {
 fn region_and_vector_parameters_preserve_abi_kind_and_declared_elements() {
     let source = "\
 FUNCTION Mean(values AS FLOAT[]) AS FLOAT
+END FUNCTION
 FUNCTION CopyFloats(dest AS POINTER TO FLOAT[]) AS VOID OR Error
+END FUNCTION
 FUNCTION CopyInts(dest AS POINTER TO INTEGER[]) AS VOID OR Error
+END FUNCTION
 ";
     let file = crate::source::SourceFile::new("TestMod.bn", source);
     let tokens = crate::lexer::lex(&file).expect("lex");
