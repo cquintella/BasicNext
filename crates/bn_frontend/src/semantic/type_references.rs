@@ -335,13 +335,6 @@ pub(crate) fn validate_type_reference(reference: &TypeReference) -> Result<(), D
                 alternative.span,
             ));
         }
-        if alternative.name == "SYSTEM" {
-            return Err(name_not_found(
-                "SYSTEM",
-                "Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)",
-                alternative.span,
-            ));
-        }
         let ty = type_from_atom(alternative);
         if types.contains(&ty) {
             return Err(type_mismatch(

@@ -839,7 +839,6 @@ crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[{length}]
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
-crates/bn_frontend/src/semantic/type_references.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
 crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
 crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
 crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported

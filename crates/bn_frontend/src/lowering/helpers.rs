@@ -401,7 +401,7 @@ pub(crate) fn is_host_or_builtin_owner(name: &str) -> bool {
         || name.ends_with(".File")
         || matches!(
             name,
-            "Error" | "SYSTEM" | "Float" | "Date" | "Time" | "TimeZone" | "Timestamp"
+            "Error" | "Float" | "Date" | "Time" | "TimeZone" | "Timestamp"
         )
 }
 
@@ -414,7 +414,7 @@ pub(crate) fn user_class_name(ty: &Type) -> Option<String> {
         Type::TypeName(name)
             if !matches!(
                 name.as_str(),
-                "Float" | "Date" | "Time" | "TimeZone" | "Timestamp" | "Error" | "SYSTEM"
+                "Float" | "Date" | "Time" | "TimeZone" | "Timestamp" | "Error"
             ) =>
         {
             Some(name.clone())

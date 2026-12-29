@@ -15,7 +15,9 @@ except as amended below.
 | **Retained** | `NEW`, `DESTRUCTOR` — allocation and destructor bodies remain; lifetime is ARC, not manual dispose. |
 
 `ASYNC` and `AWAIT` remain exact-uppercase reserved words. `BNDispatch` remains an
-explicitly imported external module. `PARALLEL` remains reserved lexical-only.
+explicitly imported external module. `PARALLEL` and `SYSTEM` were removed from
+the reserved-word list in 0.7.8 (BDFL decision, 2026-12-29) and are ordinary
+identifiers.
 Weak class types use the reserved word `WEAK` in `AS WEAK ClassName` forms.
 
 HOST resource teardown uses capability methods (`Close`, `*_close`), which are
@@ -71,7 +73,6 @@ NOT
 NULL
 OR
 OVERRIDE
-PARALLEL
 POINTER
 PRINT
 PRIVATE
@@ -90,7 +91,6 @@ STOP
 STRING
 STRUCT
 SUPER
-SYSTEM
 THEN
 TIME
 TIMESTAMP
@@ -156,6 +156,12 @@ ship with O3, `OVERRIDE` semantics with O2.
 0.6.5 adds **no reserved word**. `HOST.Env` is a capability reached through
 `IMPORT HOST.Env AS <alias>`; `Env`, `Get`, `Has` are identifiers on host types,
 not keywords.
+
+## 0.7.8 changes
+
+| Change | Detail |
+|---|---|
+| **Removed** | `PARALLEL`, `SYSTEM` — removed from the reserved-word list (BDFL decision, 2026-12-29); both are ordinary identifiers. |
 
 ### Reserved words are exact uppercase (BDFL decision, 2026-10-28)
 

@@ -101,6 +101,17 @@ FUNCTION Done() AS VOID OR Error
     RETURN
 END FUNCTION
 
+FUNCTION PARALLEL(v AS INTEGER) AS INTEGER
+    RETURN v * 2
+END FUNCTION
+
+CLASS SYSTEM
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+END CLASS
+
 FUNCTION Start() AS VOID
     LET x AS INTEGER OR NULL = 42
     PRINT x IS INTEGER = TRUE
@@ -109,6 +120,8 @@ FUNCTION Start() AS VOID
     PRINT (x IS INTEGER) AS STRING
     LET For AS INTEGER = 7
     PRINT For
+    LET sys AS SYSTEM = NEW SYSTEM(PARALLEL(5))
+    PRINT sys.id
     LET c AS Cell
     c.n = 9
     MakeHolder().c = c
@@ -119,7 +132,7 @@ END FUNCTION
     assert_all_print(
         "grammar-conformance-ok",
         program,
-        "TRUE\nTRUE\nTRUE\nTRUE\n7\nTRUE\n",
+        "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\nTRUE\n",
     );
     assert_rejected_conformance_parity();
 }

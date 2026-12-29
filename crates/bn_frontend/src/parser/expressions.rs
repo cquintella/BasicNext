@@ -335,7 +335,7 @@ impl<'a> ExpressionParser<'a> {
             || self.keyword("EOF")
             || self.keyword("SELF")
             || self.keyword("SUPER")
-            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word, "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "STRING" | "SYSTEM"))
+            || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word, "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "STRING"))
         {
             let token = self.take();
             return Ok(Expression {
@@ -470,7 +470,7 @@ impl<'a> ExpressionParser<'a> {
             || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word,
                 "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16"
                 | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT"
-                | "TIMESTAMP" | "STRING" | "DATE" | "TIME" | "TIMEZONE" | "SYSTEM" | "POINTER"))
+                | "TIMESTAMP" | "STRING" | "DATE" | "TIME" | "TIMEZONE" | "POINTER"))
     }
     fn type_test(&mut self) -> Result<Expression, Diagnostic> {
         let first = self.take();

@@ -173,8 +173,6 @@ numeric-type         = "BYTE" | "INT8" | "INT16" | "INT32" | "INT64"
 integer-type         = "BYTE" | "INT8" | "INT16" | "INT32" | "INT64"
                        | "UINT16" | "UINT32" | "UINT64" | "INTEGER" | "TIMESTAMP" ;
 named-type           = identifier { "." identifier } ;
-(* SYSTEM: withdrawn in 0.2 with HOST.Main; it stays a reserved word and is
-   no type (since 0.6.5). *)
 vector-type          = vector-element-type "[" integer-literal "]"
                        { "[" integer-literal "]" } ;
 local-vector-type    = vector-element-type "[" expression "]"
@@ -331,9 +329,9 @@ reserved-word        = "AND" | "AS" | "ASYNC" | "AWAIT" | "BOOLEAN" | "BYTE" | "
                        | "FLOAT" | "FLOAT32" | "FLOAT64" | "FOR" | "FUNCTION" | "HOST" | "IF"
                        | "IMPLEMENTS" | "IMPORT" | "IN" | "INPUT" | "INT8" | "INT16" | "INT32"
                        | "INT64" | "INTEGER" | "INTERFACE" | "IS" | "LEN" | "LET" | "NA" | "NEW" | "NOT"
-                       | "NULL" | "OR" | "OVERRIDE" | "PARALLEL" | "POINTER" | "PRIVATE" | "PRINT"
+                       | "NULL" | "OR" | "OVERRIDE" | "POINTER" | "PRIVATE" | "PRINT"
                        | "PROTECTED" | "PUBLIC" | "RELEASE" | "REPEAT" | "RETURN" | "SELF" | "SHL" | "SHR" | "SIZEOF" | "STATIC"
-                       | "STEP" | "STOP" | "STRING" | "STRUCT" | "SUPER" | "SYSTEM" | "THEN" | "TO" | "TRUE"
+                       | "STEP" | "STOP" | "STRING" | "STRUCT" | "SUPER" | "THEN" | "TO" | "TRUE"
                        | "TIMESTAMP" | "TIME" | "TIMEZONE" | "UINT16" | "UINT32" | "UINT64"
                        | "UNTIL" | "VOID" | "WEAK" | "WHILE" | "XOR" ;
 identifier           = identifier-start { identifier-continue } ;
@@ -384,7 +382,8 @@ CRLF                 = ? U+000D U+000A ? ;
      `-INF` is the unary `-` operator applied to the `INF` literal;
      it is not a separate lexer token.
      EXTENDS and SUPER have grammar productions in 0.2.
-     CLS, BEEP, and PRINTAT are not reserved in 0.2; console operations are
-     methods on HOST.Console. PARALLEL is reserved lexical-only: it has no
-     grammar production in 0.2.
+     CLS, BEEP, and PRINTAT are not reserved; console operations are
+     methods on HOST.Console. PARALLEL and SYSTEM were removed from the
+     reserved-word list in 0.7.8 (BDFL decision, 2026-12-29) and are ordinary
+     identifiers.
 *)
