@@ -81,7 +81,7 @@ fn program(tasks: usize) -> String {
 FUNCTION Start() AS VOID
     LET total AS INTEGER = 0
     FOR n AS INTEGER = 1 TO {tasks}
-        LET task AS Task OR Error = ASYNC Fill(n % 10)
+        LET task AS Task OR Error = ASYNC(Fill, n % 10)
         IF task IS Error THEN
             STOP 1
         END IF

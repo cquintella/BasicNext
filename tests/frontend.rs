@@ -21,6 +21,8 @@ fn migrated_frontend_tests_match_the_ledger() {
     migration_target::assert_matches_ledger("frontend");
 }
 
+#[path = "frontend/async_disambiguation.rs"]
+mod async_disambiguation;
 #[path = "frontend/async_return_types.rs"]
 mod async_return_types;
 #[path = "frontend/await_disambiguation.rs"]

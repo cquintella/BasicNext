@@ -29,7 +29,7 @@ const TWO_TASKS: &str = "ASYNC FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
     RETURN d
 END FUNCTION
 FUNCTION Run(n AS INTEGER) AS VOID
-    LET task AS Task OR Error = ASYNC Worker(n)
+    LET task AS Task OR Error = ASYNC(Worker, n)
     IF task IS Task THEN
         LET d AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT d
@@ -52,7 +52,7 @@ const ENDLESS: &str = "ASYNC FUNCTION Worker() AS INTEGER OR Error
     RETURN n
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Worker()
+    LET task AS Task OR Error = ASYNC(Worker)
     IF task IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(task, 60000)
     END IF

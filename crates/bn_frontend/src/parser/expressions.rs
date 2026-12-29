@@ -333,67 +333,24 @@ impl<'a> ExpressionParser<'a> {
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start();
-        // `ASYNC [queue] Function(args...)`: if an identifier follows the first
-        // prefix expression, `first` is the queue operand; otherwise `first`
-        // must be the named function call `Function(args...)` on the core pool.
-        let mut first = self.prefix()?;
-        if self.symbol(Symbol::LeftParen) && !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            first = self.call(first)?;
-        }
-        if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            let end = first.span.end();
-            let ExpressionKind::Call { callee, arguments } =
-                std::mem::replace(&mut first.kind, ExpressionKind::Super)
-            else {
-                return Err(self.error(bn_catalog::text("frontend", "msg.async_requires_call")));
-            };
-            if !matches!(callee.kind, ExpressionKind::Name { .. }) {
-                return Err(async_target_error(callee.span));
-            }
-            return Ok(Expression {
-                id: ExprId::fresh(),
-                span: Span::new(start, end),
-                kind: ExpressionKind::AsyncCoreSubmit {
-                    target: callee,
-                    arguments,
-                },
-            });
-        }
-        let queue = first;
-        let target = self.identifier_token()?;
-        let target_name = match &target.kind {
-            TokenKind::Identifier(name) => name.clone(),
-            _ => unreachable!(),
-        };
+        // `ASYNC(Function[, arg1, ...])`: core pool submission. Queue
+        // submission uses the ordinary method form `queue.Async(Function, ...)`.
         self.expect_symbol(Symbol::LeftParen)?;
-        let mut arguments = vec![Expression {
-            id: ExprId::fresh(),
-            kind: ExpressionKind::Name { name: target_name },
-            span: target.span,
-        }];
-        if !self.symbol(Symbol::RightParen) {
-            loop {
-                arguments.push(self.expression(0)?);
-                if !self.symbol(Symbol::Comma) {
-                    break;
-                }
-                self.take();
-            }
+        let target = self.expression(0)?;
+        if !matches!(target.kind, ExpressionKind::Name { .. }) {
+            return Err(async_target_error(target.span));
+        }
+        let mut arguments = Vec::new();
+        while self.symbol(Symbol::Comma) {
+            self.take();
+            arguments.push(self.expression(0)?);
         }
         let end = self.expect_symbol(Symbol::RightParen)?.end();
-        let member = Expression {
-            id: ExprId::fresh(),
-            span: Span::new(queue.span.start(), target.span.end()),
-            kind: ExpressionKind::Member {
-                object: Box::new(queue),
-                name: "Async".into(),
-            },
-        };
         Ok(Expression {
             id: ExprId::fresh(),
             span: Span::new(start, end),
-            kind: ExpressionKind::Call {
-                callee: Box::new(member),
+            kind: ExpressionKind::AsyncCoreSubmit {
+                target: Box::new(target),
                 arguments,
             },
         })

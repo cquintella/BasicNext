@@ -163,7 +163,7 @@ fn a_library_task_keeps_its_origin_after_the_public_call_returns() {
 END FUNCTION
 
 EXPORT FUNCTION Launch(divisor AS INTEGER) AS Task OR Error
-    RETURN ASYNC Work(divisor)
+    RETURN ASYNC(Work, divisor)
 END FUNCTION
 ",
     )

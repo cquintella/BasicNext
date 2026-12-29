@@ -89,8 +89,8 @@ FUNCTION Start() AS INTEGER
     END IF
     LET port AS INTEGER = bound.Port() AS INTEGER
 
-    LET first AS Task OR Error = ASYNC Client(port, "hello from client 1")
-    LET second AS Task OR Error = ASYNC Client(port, "hello from client 2")
+    LET first AS Task OR Error = ASYNC(Client, port, "hello from client 1")
+    LET second AS Task OR Error = ASYNC(Client, port, "hello from client 2")
     IF first IS Error OR second IS Error THEN
         PRINT "submit failed"
         RETURN 1

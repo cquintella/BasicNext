@@ -26,7 +26,7 @@ FUNCTION Start() AS VOID
     LET ok AS INTEGER = 0
     LET failed AS INTEGER = 0
     FOR round AS INTEGER = 1 TO 200
-        LET ticket AS Task OR Error = ASYNC Hold(round)
+        LET ticket AS Task OR Error = ASYNC(Hold, round)
         IF ticket IS Error THEN
             RETURN
         END IF

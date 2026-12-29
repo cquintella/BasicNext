@@ -3,7 +3,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET ticket AS Task OR Error = ASYNC Work()
+    LET ticket AS Task OR Error = ASYNC(Work)
     IF ticket IS Error THEN
         RETURN ticket
     END IF

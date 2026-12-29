@@ -105,11 +105,11 @@ FUNCTION Identity(t AS Task) AS Task
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET t1 AS Task OR Error = ASYNC Make(7)
+    LET t1 AS Task OR Error = ASYNC(Make, 7)
     IF t1 IS Error THEN
         RETURN t1
     END IF
-    LET t2 AS Task OR Error = ASYNC Make(14)
+    LET t2 AS Task OR Error = ASYNC(Make, 14)
     IF t2 IS Error THEN
         RETURN t2
     END IF
@@ -131,7 +131,7 @@ fn assert_rejected_await_parity() {
     let cases = [
         (
             "legacy-await",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC Work()\n    IF t IS Error THEN\n        RETURN\n    END IF\n    LET r AS INTEGER OR Error = AWAIT t(1000)\n    PRINT r\nEND FUNCTION\n",
+            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(Work)\n    IF t IS Error THEN\n        RETURN\n    END IF\n    LET r AS INTEGER OR Error = AWAIT t(1000)\n    PRINT r\nEND FUNCTION\n",
             "E0100",
         ),
         (

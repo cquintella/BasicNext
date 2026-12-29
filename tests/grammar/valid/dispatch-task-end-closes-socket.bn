@@ -49,7 +49,7 @@ ASYNC FUNCTION Hold() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET ticket AS Task OR Error = ASYNC Hold()
+    LET ticket AS Task OR Error = ASYNC(Hold)
     IF ticket IS Error THEN
         RETURN
     END IF

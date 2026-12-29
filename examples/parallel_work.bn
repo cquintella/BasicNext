@@ -41,10 +41,10 @@ ASYNC FUNCTION WorkD() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET a AS Task OR Error = ASYNC WorkA()
-    LET b AS Task OR Error = ASYNC WorkB()
-    LET c AS Task OR Error = ASYNC WorkC()
-    LET d AS Task OR Error = ASYNC WorkD()
+    LET a AS Task OR Error = ASYNC(WorkA)
+    LET b AS Task OR Error = ASYNC(WorkB)
+    LET c AS Task OR Error = ASYNC(WorkC)
+    LET d AS Task OR Error = ASYNC(WorkD)
     IF a IS Error THEN
         RETURN
     END IF

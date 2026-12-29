@@ -49,8 +49,8 @@ ASYNC FUNCTION Outer(own AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 FUNCTION Start() AS VOID
     LET note AS STRING = \"waits\"
-    LET one AS Task OR Error = ASYNC Turning(7)
-    LET two AS Task OR Error = ASYNC Outer(8)
+    LET one AS Task OR Error = ASYNC(Turning, 7)
+    LET two AS Task OR Error = ASYNC(Outer, 8)
     IF one IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(one, 60000)
     END IF
@@ -206,7 +206,7 @@ fn a_wait_that_ends_while_the_program_is_stopped_stays_as_it_was() {
     RETURN turns
 END FUNCTION
 ASYNC FUNCTION Quick(own AS INTEGER) AS INTEGER OR Error
-    LET other AS Task OR Error = ASYNC Never()
+    LET other AS Task OR Error = ASYNC(Never)
     LET tries AS INTEGER = 0
     WHILE other IS Task
         LET ended AS INTEGER OR Error = AWAIT(other, 100)
@@ -215,7 +215,7 @@ ASYNC FUNCTION Quick(own AS INTEGER) AS INTEGER OR Error
     RETURN own
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Quick(5)
+    LET task AS Task OR Error = ASYNC(Quick, 5)
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns
@@ -269,7 +269,7 @@ ASYNC FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
     RETURN 3
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Listen(5)
+    LET task AS Task OR Error = ASYNC(Listen, 5)
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns

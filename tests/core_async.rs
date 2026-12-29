@@ -47,7 +47,7 @@ ASYNC FUNCTION Quiet() AS VOID OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET t1 AS Task OR Error = ASYNC DoubleInt(21)
+    LET t1 AS Task OR Error = ASYNC(DoubleInt, 21)
     IF t1 IS Error THEN
         RETURN t1
     END IF
@@ -63,7 +63,7 @@ FUNCTION Start() AS VOID OR Error
     END IF
     PRINT r1_again
 
-    LET t2 AS Task OR Error = ASYNC Greet("bn")
+    LET t2 AS Task OR Error = ASYNC(Greet, "bn")
     IF t2 IS Error THEN
         RETURN t2
     END IF
@@ -73,7 +73,7 @@ FUNCTION Start() AS VOID OR Error
     END IF
     PRINT r2
 
-    LET t3 AS Task OR Error = ASYNC FailTask()
+    LET t3 AS Task OR Error = ASYNC(FailTask)
     IF t3 IS Error THEN
         RETURN t3
     END IF
@@ -82,7 +82,7 @@ FUNCTION Start() AS VOID OR Error
         PRINT "ERR"
     END IF
 
-    LET t4 AS Task OR Error = ASYNC CheckBool(TRUE, 2.5)
+    LET t4 AS Task OR Error = ASYNC(CheckBool, TRUE, 2.5)
     IF t4 IS Error THEN
         RETURN t4
     END IF
@@ -92,7 +92,7 @@ FUNCTION Start() AS VOID OR Error
     END IF
     PRINT r4
 
-    LET t5 AS Task OR Error = ASYNC Quiet()
+    LET t5 AS Task OR Error = ASYNC(Quiet)
     IF t5 IS Error THEN
         RETURN t5
     END IF
@@ -127,7 +127,7 @@ fn core_async_rejects_invalid_surface_uses() {
         ),
         (
             "await timeout zero",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\nRETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID OR Error\nLET t AS Task OR Error = ASYNC Work()\nIF t IS Error THEN\nRETURN t\nEND IF\nLET r AS INTEGER OR Error = AWAIT(t, 0)\nEND FUNCTION\n",
+            "ASYNC FUNCTION Work() AS INTEGER OR Error\nRETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID OR Error\nLET t AS Task OR Error = ASYNC(Work)\nIF t IS Error THEN\nRETURN t\nEND IF\nLET r AS INTEGER OR Error = AWAIT(t, 0)\nEND FUNCTION\n",
         ),
     ];
     for (label, source) in cases {
@@ -171,11 +171,11 @@ ASYNC FUNCTION MaybeFail(fail AS BOOLEAN) AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET t1 AS Task OR Error = ASYNC Compute(10)
-    LET t2 AS Task OR Error = ASYNC Compute(20)
-    LET t3 AS Task OR Error = ASYNC Tag("worker", "3")
-    LET t4 AS Task OR Error = ASYNC MaybeFail(TRUE)
-    LET t5 AS Task OR Error = ASYNC MaybeFail(FALSE)
+    LET t1 AS Task OR Error = ASYNC(Compute, 10)
+    LET t2 AS Task OR Error = ASYNC(Compute, 20)
+    LET t3 AS Task OR Error = ASYNC(Tag, "worker", "3")
+    LET t4 AS Task OR Error = ASYNC(MaybeFail, TRUE)
+    LET t5 AS Task OR Error = ASYNC(MaybeFail, FALSE)
     IF t1 IS Error OR t2 IS Error OR t3 IS Error OR t4 IS Error OR t5 IS Error THEN
         PRINT "SUBMIT_ERR"
         RETURN
@@ -237,8 +237,8 @@ ASYNC FUNCTION UseArc(fail AS BOOLEAN) AS STRING OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET ok_task AS Task OR Error = ASYNC UseArc(FALSE)
-    LET err_task AS Task OR Error = ASYNC UseArc(TRUE)
+    LET ok_task AS Task OR Error = ASYNC(UseArc, FALSE)
+    LET err_task AS Task OR Error = ASYNC(UseArc, TRUE)
     IF ok_task IS Error OR err_task IS Error THEN
         PRINT "SUBMIT_ERR"
         RETURN
@@ -285,7 +285,7 @@ FUNCTION Start() AS VOID OR Error
     IF taken THEN
         path = path + "-2"
     END IF
-    LET t AS Task OR Error = ASYNC AfterSignal(path)
+    LET t AS Task OR Error = ASYNC(AfterSignal, path)
     IF t IS Error THEN
         RETURN t
     END IF
@@ -322,12 +322,12 @@ fn core_async_unawaited_and_released_tasks_clean_up_without_leaks() {
 END FUNCTION
 
 FUNCTION SpawnAndDrop() AS VOID OR Error
-    LET t1 AS Task OR Error = ASYNC Background(1)
+    LET t1 AS Task OR Error = ASYNC(Background, 1)
     IF t1 IS Error THEN
         RETURN t1
     END IF
     RELEASE t1
-    LET t2 AS Task OR Error = ASYNC Background(2)
+    LET t2 AS Task OR Error = ASYNC(Background, 2)
     IF t2 IS Error THEN
         RETURN t2
     END IF

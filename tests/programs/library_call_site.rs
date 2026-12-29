@@ -72,7 +72,7 @@ ASYNC FUNCTION Busy() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Busy()
+    LET t AS Task OR Error = ASYNC(Busy)
     PRINT t IS Error
     PRINT P.Apply(0, {start_spins})
 END FUNCTION

@@ -368,7 +368,7 @@ ASYNC FUNCTION MakeCounter() AS S.Counter OR Error
     RETURN NEW S.Counter(12)
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC MakeCounter()
+    LET t AS Task OR Error = ASYNC(MakeCounter)
     PRINT \"ok\"
 END FUNCTION
 ";

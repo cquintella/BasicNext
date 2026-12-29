@@ -62,10 +62,10 @@ ASYNC FUNCTION Rule184() AS VOID
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET r30 AS Task OR Error = ASYNC Rule30()
-    LET r45 AS Task OR Error = ASYNC Rule45()
-    LET r110 AS Task OR Error = ASYNC Rule110()
-    LET r184 AS Task OR Error = ASYNC Rule184()
+    LET r30 AS Task OR Error = ASYNC(Rule30)
+    LET r45 AS Task OR Error = ASYNC(Rule45)
+    LET r110 AS Task OR Error = ASYNC(Rule110)
+    LET r184 AS Task OR Error = ASYNC(Rule184)
     IF r30 IS Error OR r45 IS Error OR r110 IS Error OR r184 IS Error THEN
         PRINT "submission error"
         RETURN

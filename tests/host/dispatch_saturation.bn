@@ -6,7 +6,7 @@ FUNCTION Start() AS INTEGER
     LET successCount AS INTEGER = 0
 
     FOR i AS INTEGER = 1 TO 64
-        LET ticket AS Task OR Error = ASYNC Quick(i)
+        LET ticket AS Task OR Error = ASYNC(Quick, i)
         IF ticket IS Error THEN
             PRINT "UNEXPECTED ERROR", ticket.Code
             RETURN 1

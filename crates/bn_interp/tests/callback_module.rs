@@ -45,7 +45,7 @@ fn program(idle: usize) -> String {
          LET hit AS INTEGER OR Error = AWAIT(ticket, 60000)\n    IF hit IS Error THEN\n        RETURN 0\n    END IF\n    \
          RETURN hit\nEND FUNCTION\n\n\
          FUNCTION Start() AS VOID\n    LET sum AS INTEGER = 0\n    FOR n AS INTEGER = 1 TO {TASKS}\n        \
-         sum = sum + Done(ASYNC Hit())\n    END FOR\n    \
+         sum = sum + Done(ASYNC(Hit))\n    END FOR\n    \
          PRINT sum, State.hits\nEND FUNCTION\n"
     ));
     text

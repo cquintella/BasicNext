@@ -603,9 +603,9 @@ fn async_functions_return_their_results_to_each_await_and_replay_them() {
     let source = "ASYNC FUNCTION DoubleInt(n AS INTEGER) AS INTEGER OR Error\n    RETURN n * 2\nEND FUNCTION\n\n\
 ASYNC FUNCTION Greet(name AS STRING) AS STRING OR Error\n    RETURN \"hi \" + name\nEND FUNCTION\n\n\
 FUNCTION Start() AS VOID OR Error\n\
-    LET t1 AS Task OR Error = ASYNC DoubleInt(21)\n\
+    LET t1 AS Task OR Error = ASYNC(DoubleInt, 21)\n\
     IF t1 IS Error THEN\n        RETURN t1\n    END IF\n\
-    LET t2 AS Task OR Error = ASYNC Greet(\"bn\")\n\
+    LET t2 AS Task OR Error = ASYNC(Greet, \"bn\")\n\
     IF t2 IS Error THEN\n        RETURN t2\n    END IF\n\
     LET second AS STRING OR Error = AWAIT(t2, 5000)\n\
     IF second IS Error THEN\n        RETURN second\n    END IF\n\

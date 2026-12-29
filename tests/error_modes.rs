@@ -650,7 +650,7 @@ FUNCTION Start() AS VOID
     IF invalid IS Error THEN
         PRINT invalid.Domain, invalid.Code
     END IF
-    LET ticket AS Task OR Error = ASYNC Halt()
+    LET ticket AS Task OR Error = ASYNC(Halt)
     IF ticket IS Error THEN
         PRINT ticket
         RETURN

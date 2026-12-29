@@ -49,8 +49,8 @@ ASYNC FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
     RETURN c
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET other AS Task OR Error = ASYNC Turning()
-    LET work AS Task OR Error = ASYNC Worker(5)
+    LET other AS Task OR Error = ASYNC(Turning)
+    LET work AS Task OR Error = ASYNC(Worker, 5)
     LET waits AS INTEGER = 0
     WHILE other IS Task
         LET ended AS INTEGER OR Error = AWAIT(other, 50)
@@ -179,7 +179,7 @@ const FAILS: &str = "ASYNC FUNCTION Divide(by AS INTEGER) AS INTEGER OR Error
     RETURN quotient
 END FUNCTION
 FUNCTION Waits() AS VOID
-    LET task AS Task OR Error = ASYNC Divide(0)
+    LET task AS Task OR Error = ASYNC(Divide, 0)
     IF task IS Task THEN
         LET result AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT result IS Error
@@ -237,7 +237,7 @@ FUNCTION Down(n AS INTEGER) AS INTEGER
     RETURN Down(next)
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Worker(0)
+    LET task AS Task OR Error = ASYNC(Worker, 0)
     IF task IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT ended IS Error

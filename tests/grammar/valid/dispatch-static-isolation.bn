@@ -66,11 +66,11 @@ FUNCTION Start() AS VOID
     State.row[2] = 300
     State.point.x = 500
     State.tag = NEW Tag()
-    Report(ASYNC Observe())
-    Report(ASYNC Observe())
-    LET first AS Task OR Error = ASYNC Observe()
-    LET second AS Task OR Error = ASYNC Observe()
-    LET third AS Task OR Error = ASYNC Observe()
+    Report(ASYNC(Observe))
+    Report(ASYNC(Observe))
+    LET first AS Task OR Error = ASYNC(Observe)
+    LET second AS Task OR Error = ASYNC(Observe)
+    LET third AS Task OR Error = ASYNC(Observe)
     Report(first)
     Report(second)
     Report(third)

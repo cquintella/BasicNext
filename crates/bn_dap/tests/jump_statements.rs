@@ -157,7 +157,7 @@ FUNCTION Start() AS VOID
     FOR EACH n IN numbers
         b += n
     END FOR
-    LET task AS Task OR Error = ASYNC Work(1)
+    LET task AS Task OR Error = ASYNC(Work, 1)
     IF task IS Task THEN
         LET done AS INTEGER OR Error = AWAIT(task, 5000)
         IF done IS INTEGER THEN PRINT done + LIMIT

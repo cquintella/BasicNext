@@ -15,7 +15,7 @@ ASYNC FUNCTION VoidWork() AS VOID OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET floatTicket AS Task OR Error = ASYNC FloatWork()
+    LET floatTicket AS Task OR Error = ASYNC(FloatWork)
     IF floatTicket IS Error THEN
         RETURN floatTicket
     END IF
@@ -26,7 +26,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "FLOAT", floatResult
     RELEASE floatTicket
 
-    LET stringTicket AS Task OR Error = ASYNC StringWork()
+    LET stringTicket AS Task OR Error = ASYNC(StringWork)
     IF stringTicket IS Error THEN
         RETURN stringTicket
     END IF
@@ -37,7 +37,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "STRING", stringResult
     RELEASE stringTicket
 
-    LET booleanTicket AS Task OR Error = ASYNC BooleanWork()
+    LET booleanTicket AS Task OR Error = ASYNC(BooleanWork)
     IF booleanTicket IS Error THEN
         RETURN booleanTicket
     END IF
@@ -48,7 +48,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "BOOLEAN", booleanResult
     RELEASE booleanTicket
 
-    LET voidTicket AS Task OR Error = ASYNC VoidWork()
+    LET voidTicket AS Task OR Error = ASYNC(VoidWork)
     IF voidTicket IS Error THEN
         RETURN voidTicket
     END IF

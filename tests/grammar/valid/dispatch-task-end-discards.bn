@@ -39,7 +39,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Run() AS VOID
-    LET ticket AS Task OR Error = ASYNC Work()
+    LET ticket AS Task OR Error = ASYNC(Work)
     IF ticket IS Error THEN
         PRINT "ticket error"
         RETURN

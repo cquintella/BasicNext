@@ -130,13 +130,6 @@ fn earley_checker_detects_planted_ambiguity_and_verifies_unambiguous_controls() 
 fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
     let (_, cfg) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
 
-    let async_ambig =
-        check_snippet(&cfg, "expression", "ASYNC f(1) + ASYNC g(2) h(3)").expect("check snippet");
-    assert!(
-        matches!(async_ambig, ParseCount::Ambiguous { .. }),
-        "expected `ASYNC f(1) + ASYNC g(2) h(3)` to be ambiguous in current 0.7.ebnf, got {async_ambig:?}"
-    );
-
     for (rule, snippet) in [
         ("expression", "NEW INTEGER[2]"),
         ("expression", "NEW INTEGER[2][0]"),
@@ -151,6 +144,9 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "AWAIT(t, 1) AS INTEGER"),
         ("expression", "AWAIT(t, 1) AS BOOLEAN OR flag"),
         ("statement", "AWAIT(t, 1)\n"),
+        ("expression", "ASYNC(f)"),
+        ("expression", "ASYNC(f, 1)"),
+        ("expression", "ASYNC(f, 1) + ASYNC(g, 2)"),
         ("statement", "LET x AS INTEGER = 1\n"),
         (
             "statement",
@@ -168,6 +164,8 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
     for (rule, snippet) in [
         ("expression", "NEW INTEGER()"),
         ("expression", "AWAIT t(1)"),
+        ("expression", "ASYNC f(1)"),
+        ("expression", "ASYNC f(1) + ASYNC g(2) h(3)"),
     ] {
         let rejected = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert!(

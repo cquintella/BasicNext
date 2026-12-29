@@ -15,7 +15,7 @@ ASYNC FUNCTION EchoBoolean(value AS BOOLEAN) AS BOOLEAN OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID OR Error
-    LET integerTicket AS Task OR Error = ASYNC Add(4, 5)
+    LET integerTicket AS Task OR Error = ASYNC(Add, 4, 5)
     IF integerTicket IS Error THEN
         RETURN integerTicket
     END IF
@@ -26,7 +26,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "INTEGER", integerResult
     RELEASE integerTicket
 
-    LET floatTicket AS Task OR Error = ASYNC EchoFloat(2.5)
+    LET floatTicket AS Task OR Error = ASYNC(EchoFloat, 2.5)
     IF floatTicket IS Error THEN
         RETURN floatTicket
     END IF
@@ -37,7 +37,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "FLOAT", floatResult
     RELEASE floatTicket
 
-    LET stringTicket AS Task OR Error = ASYNC EchoString("ready")
+    LET stringTicket AS Task OR Error = ASYNC(EchoString, "ready")
     IF stringTicket IS Error THEN
         RETURN stringTicket
     END IF
@@ -48,7 +48,7 @@ FUNCTION Start() AS VOID OR Error
     PRINT "STRING", stringResult
     RELEASE stringTicket
 
-    LET booleanTicket AS Task OR Error = ASYNC EchoBoolean(TRUE)
+    LET booleanTicket AS Task OR Error = ASYNC(EchoBoolean, TRUE)
     IF booleanTicket IS Error THEN
         RETURN booleanTicket
     END IF

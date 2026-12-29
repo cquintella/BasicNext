@@ -51,7 +51,7 @@ ASYNC FUNCTION Mark(n AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 FUNCTION Start() AS VOID
     FOR i = 1 TO {TASKS}
-        LET task AS Task OR Error = ASYNC Mark(i)
+        LET task AS Task OR Error = ASYNC(Mark, i)
         IF task IS Task THEN
             LET ended AS INTEGER OR Error = AWAIT(task, 60000)
         END IF
@@ -108,7 +108,7 @@ fn a_thread_that_comes_to_no_statement_shows_its_stack_alone() {
     RETURN own
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET task AS Task OR Error = ASYNC Turning(5)
+    LET task AS Task OR Error = ASYNC(Turning, 5)
     LET line AS STRING = \"0123456789012345678901234567890123456789\"
     WHILE TRUE
         PRINT line, line, line, line, line, line, line, line, line, line

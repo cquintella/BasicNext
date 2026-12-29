@@ -627,7 +627,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     PRINT t IS Error
     LET z AS INTEGER = 0
     PRINT 1 DIV z
@@ -757,7 +757,7 @@ END FUNCTION
 FUNCTION Start() AS INTEGER
     LET h AS S.ArcHandleBox = NEW S.ArcHandleBox(5)
     PRINT h.Value()
-    LET task AS Task OR Error = ASYNC Halt(3)
+    LET task AS Task OR Error = ASYNC(Halt, 3)
     IF task IS Error THEN
         RETURN 1
     END IF

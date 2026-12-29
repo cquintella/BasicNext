@@ -3,7 +3,7 @@ ASYNC FUNCTION Compute() AS INTEGER OR Error
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET ticket AS Task OR Error = ASYNC Compute()
+    LET ticket AS Task OR Error = ASYNC(Compute)
     IF ticket IS Error THEN
         PRINT "TICKET ERROR"
         RETURN

@@ -106,7 +106,7 @@ FUNCTION Fields() AS VOID
         PRINT last.ToString()
     END IF
 
-    LET task AS Task OR Error = ASYNC Kept("10.0.7.1")
+    LET task AS Task OR Error = ASYNC(Kept, "10.0.7.1")
     IF task IS Error THEN
         STOP 7
     END IF
@@ -255,7 +255,7 @@ FUNCTION Start() AS VOID
     END IF
     PRINT file
     file.Close()
-    LET task AS Task OR Error = ASYNC One()
+    LET task AS Task OR Error = ASYNC(One)
     PRINT task
     IF task IS Error THEN
         STOP 8

@@ -194,7 +194,7 @@ END FUNCTION
 ASYNC FUNCTION Work() AS VOID
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Task THEN
         PRINT t.Wait(100).Missing
     END IF
@@ -291,7 +291,7 @@ END FUNCTION
     fn async_target() {
         let source = "\
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC 1()
+    LET t AS Task OR Error = ASYNC(1)
 END FUNCTION
 ";
         let file = SourceFile::new("async_target.bn", source);
@@ -307,7 +307,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Task THEN
         LET x AS INTEGER = AWAIT(t, 5)
     END IF
@@ -325,7 +325,7 @@ ASYNC FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Task THEN
         {line}
     END IF
@@ -356,7 +356,7 @@ END FUNCTION
 ASYNC FUNCTION Work() AS VOID
 END FUNCTION
 FUNCTION Start() AS VOID
-    LET t AS Task OR Error = ASYNC Work()
+    LET t AS Task OR Error = ASYNC(Work)
     IF t IS Task THEN
         t.Wait(0)
     END IF

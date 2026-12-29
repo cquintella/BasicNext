@@ -50,10 +50,10 @@ ASYNC FUNCTION LineD() AS VOID
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    LET a AS Task OR Error = ASYNC LineA()
-    LET b AS Task OR Error = ASYNC LineB()
-    LET c AS Task OR Error = ASYNC LineC()
-    LET d AS Task OR Error = ASYNC LineD()
+    LET a AS Task OR Error = ASYNC(LineA)
+    LET b AS Task OR Error = ASYNC(LineB)
+    LET c AS Task OR Error = ASYNC(LineC)
+    LET d AS Task OR Error = ASYNC(LineD)
     IF a IS Error OR b IS Error OR c IS Error OR d IS Error THEN
         PRINT "submission error"
         RETURN

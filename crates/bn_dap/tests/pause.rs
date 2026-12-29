@@ -65,7 +65,7 @@ ASYNC FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
     RETURN 3
 END FUNCTION
 ASYNC FUNCTION Middle(note AS INTEGER) AS INTEGER OR Error
-    LET task AS Task OR Error = ASYNC Listen(5)
+    LET task AS Task OR Error = ASYNC(Listen, 5)
     IF task IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(task, 60000)
     END IF
@@ -73,7 +73,7 @@ ASYNC FUNCTION Middle(note AS INTEGER) AS INTEGER OR Error
 END FUNCTION
 FUNCTION Start() AS VOID
     LET own AS INTEGER = 6
-    LET task AS Task OR Error = ASYNC Middle(7)
+    LET task AS Task OR Error = ASYNC(Middle, 7)
     IF task IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(task, 60000)
     END IF
