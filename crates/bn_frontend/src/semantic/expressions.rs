@@ -675,13 +675,15 @@ impl Analyzer {
         if let ExpressionKind::Member { object, name } = &expression.kind {
             if matches!(object.kind, ExpressionKind::Super)
                 && let Ok(base) = self.direct_base(expression.span)
-                && let Some(resolved) = self.resolved_mut(expression.id)
             {
-                resolved.member_target = Some(MemberTarget {
-                    module: None,
-                    owner: Some(base),
-                    name: name.clone(),
-                });
+                let declaring = self.member_owner(&base, name).unwrap_or(base);
+                if let Some(resolved) = self.resolved_mut(expression.id) {
+                    resolved.member_target = Some(MemberTarget {
+                        module: None,
+                        owner: Some(declaring),
+                        name: name.clone(),
+                    });
+                }
             }
             let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
             if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {

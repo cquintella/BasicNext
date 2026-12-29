@@ -88,6 +88,28 @@ EXPORT CLASS Leaf EXTENDS HiddenMid
     END FUNCTION
 END CLASS
 
+EXPORT CLASS QuietMid EXTENDS Node
+    PUBLIC FUNCTION CONSTRUCTOR(t AS STRING)
+        SUPER(t)
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS QuietSub EXTENDS Node
+    PUBLIC FUNCTION CONSTRUCTOR(t AS STRING)
+        SUPER(t)
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS QuietDeep EXTENDS QuietSub
+    PUBLIC FUNCTION CONSTRUCTOR(t AS STRING)
+        SUPER(t)
+    END FUNCTION
+
+    PUBLIC OVERRIDE FUNCTION Speak() AS STRING
+        RETURN "QuietDeep(" + SELF.tag + ")"
+    END FUNCTION
+END CLASS
+
 EXPORT CLASS Unrelated
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
@@ -104,6 +126,20 @@ EXPORT CLASS RemoteSub EXTENDS B.Sub
 
     PUBLIC OVERRIDE FUNCTION Speak() AS STRING
         RETURN "RemoteSub(" + SELF.tag + ")"
+    END FUNCTION
+
+    PUBLIC FUNCTION DescribeWithSuper() AS STRING
+        RETURN SUPER.Speak() + "+" + SELF.Label()
+    END FUNCTION
+END CLASS
+
+EXPORT CLASS TransitiveRemoteSub EXTENDS B.QuietMid
+    PUBLIC FUNCTION CONSTRUCTOR(t AS STRING)
+        SUPER(t)
+    END FUNCTION
+
+    PUBLIC OVERRIDE FUNCTION Speak() AS STRING
+        RETURN "Transitive(" + SUPER.Speak() + "+" + SELF.Label() + ")"
     END FUNCTION
 END CLASS
 "#;
@@ -212,6 +248,14 @@ FUNCTION Start() AS VOID
     h.item = NEW Lib.Sub("st1")
     LET bx AS Box = NEW Box(NEW Extra.RemoteSub("bx1"))
     PRINT h.item.Speak(), bx.item.Speak()
+
+    LET qs AS Lib.QuietSub = NEW Lib.QuietSub("q1")
+    LET qpoly AS Lib.QuietSub = NEW Lib.QuietDeep("qd1")
+    LET rs AS Extra.RemoteSub = NEW Extra.RemoteSub("rs1")
+    LET tr AS Extra.TransitiveRemoteSub = NEW Extra.TransitiveRemoteSub("tr1")
+    PRINT qs.Speak(), qs.Label(), qpoly.Speak()
+    PRINT rs.DescribeWithSuper()
+    PRINT tr.Speak()
 END FUNCTION
 "#;
 
@@ -332,7 +376,10 @@ fn imported_subclass_assignability_runs_identically_on_bni_and_bnc() {
             && interpreted_stdout.contains("sub:n1 sub:n2 sub:n3\n")
             && interpreted_stdout.contains("Node(v0) Sub(v1) RemoteSub(v2)\n")
             && interpreted_stdout.contains("Sub(opt)\n")
-            && interpreted_stdout.contains("Sub(st1) RemoteSub(bx1)\n"),
+            && interpreted_stdout.contains("Sub(st1) RemoteSub(bx1)\n")
+            && interpreted_stdout.contains("Node(q1) node:q1 QuietDeep(qd1)\n")
+            && interpreted_stdout.contains("Sub(rs1)+sub:rs1\n")
+            && interpreted_stdout.contains("Transitive(Node(tr1)+node:tr1)\n"),
         "unexpected return/interface/vector/alternative/field outputs:\n{interpreted_stdout}"
     );
 

@@ -435,11 +435,9 @@ impl<'a> Builder<'a> {
                 let receiver = self.load(receiver, receiver_type, callee.span);
                 let mut values = vec![receiver];
                 values.extend(self.operands(arguments, true)?);
+                let owner = qualified_class_name(&self.prefix, &owner);
                 return Ok((
-                    self.function_constant(
-                        &format!("@super:{}{}.{}", self.prefix, owner, name),
-                        callee.span,
-                    ),
+                    self.function_constant(&format!("@super:{owner}.{name}"), callee.span),
                     values,
                 ));
             }
@@ -451,19 +449,28 @@ impl<'a> Builder<'a> {
                 && !self.methods.is_field(&field_owner, name)
             {
                 let receiver = self.operand(object, &[], true)?;
-                let owner = self
+                let target = self
                     .model
                     .expression(callee.id)
-                    .and_then(|resolved| resolved.member_target.as_ref())
-                    .and_then(|target| target.owner.clone())
-                    .unwrap_or_else(|| display_type(&object_type));
-                let qualified = match &object_type {
-                    Type::ImportedNamed {
-                        module,
-                        name: class,
-                    } => format!("#{}.{class}.{name}", module.0),
-                    _ if is_host_or_builtin_owner(&owner) => format!("{owner}.{name}"),
-                    _ => format!("{}{owner}.{name}", self.prefix),
+                    .and_then(|resolved| resolved.member_target.as_ref());
+                let qualified = if let Type::ImportedNamed {
+                    module,
+                    name: class,
+                } = &object_type
+                {
+                    let (decl_module, decl_class) = target
+                        .and_then(|target| target.module.zip(target.owner.as_deref()))
+                        .unwrap_or((*module, class.as_str()));
+                    format!("#{}.{decl_class}.{name}", decl_module.0)
+                } else {
+                    let owner = target
+                        .and_then(|target| target.owner.clone())
+                        .unwrap_or_else(|| display_type(&object_type));
+                    if is_host_or_builtin_owner(&owner) {
+                        format!("{owner}.{name}")
+                    } else {
+                        format!("{}.{name}", qualified_class_name(&self.prefix, &owner))
+                    }
                 };
                 let callee = self.function_constant(&qualified, callee.span);
                 let mut values = vec![receiver];
