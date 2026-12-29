@@ -595,6 +595,21 @@ const TREE_RULES: &[GateSpec] = &[
         unavailable: NO_SPEC,
     },
     GateSpec {
+        id: "GRAMMAR-UNAMBIGUOUS",
+        owner: gates(
+            "grammar_unambiguous::every_valid_fixture_derives_uniquely_under_the_normative_grammar",
+        ),
+        violation: &[Step::Replace(
+            "language/0.7/0.7.ebnf",
+            "new-expression       = \"NEW\" numeric-type \"[\" expression \"]\"",
+            "new-expression       = \"NEW\" numeric-type [ \"[\" expression \"]\" ]",
+        )],
+        component: "language/0.7/0.7.ebnf",
+        member: Member::FixedScope("README.md", "NEW INTEGER[2]\n"),
+        stale: Stale::Registration,
+        unavailable: Unavailable::Steps(&[Step::Remove("language/0.7/0.7.ebnf")]),
+    },
+    GateSpec {
         id: "SUPPRESSIONS",
         owner: gates("suppressions::every_suppression_is_listed_with_its_reason"),
         violation: &[Step::Write(PROBE, "#[allow(dead_code)]\nfn probe() {}\n")],

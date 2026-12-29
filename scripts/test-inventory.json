@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/gates::grammar_unambiguous::a_planted_ambiguity_is_rejected_with_a_witness",
+    "bn::test/gates::grammar_unambiguous::every_valid_fixture_derives_uniquely_under_the_normative_grammar",
     "bn::test/frontend::grammar_conformance::grammar_conformance_precedence_and_parity",
     "bn::test/frontend::async_disambiguation::async_disambiguation_ast_and_three_mode_parity",
     "bn::test/frontend::await_disambiguation::await_disambiguation_ast_and_three_mode_parity",
@@ -1676,6 +1678,7 @@
     "shared_cores": "gates",
     "shared_logic": "gates",
     "spec_decisions": "gates",
+    "grammar_unambiguous": "gates",
     "source_size": "gates",
     "spec_0_6_5_s13": "programs",
     "suppressions": "gates",

@@ -12,6 +12,12 @@
 
 #[path = "support/dependency_rules.rs"]
 mod dependency_rules;
+#[allow(
+    dead_code,
+    reason = "shared grammar checker; LR analysis used by tests/gate_grammar.rs"
+)]
+#[path = "support/grammar_checker/mod.rs"]
+mod grammar_checker;
 #[path = "support/migration_target.rs"]
 mod migration_target;
 mod support;
@@ -28,6 +34,8 @@ mod catalog_keys;
 mod core_library_names;
 #[path = "gates/dependency_gate.rs"]
 mod dependency_gate;
+#[path = "gates/grammar_unambiguous.rs"]
+mod grammar_unambiguous;
 #[path = "gates/migration_ledger.rs"]
 mod migration_ledger;
 #[path = "gates/no_python.rs"]
