@@ -314,7 +314,7 @@ impl Analyzer {
                 return self.validate_await_call(arguments, locals, span);
             }
         }
-        let callee_type = self.expression(callee, locals)?;
+        let callee_type = self.call_target_expression(callee, locals)?;
         if let ExpressionKind::Member { object, name } = &callee.kind
             && let Some(Type::Module(module)) = self.recorded_type(object.id)
             && let Some(result) =

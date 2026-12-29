@@ -486,6 +486,7 @@ fn collect_declared_imported_members(
                     Member {
                         ty: qualify_local_type(module, type_from_reference(type_ref)),
                         is_static: *is_static,
+                        kind: MemberKind::Field,
                         visibility: MemberVisibility::of(kind, *visibility),
                         overrides: false,
                         span: Span::unknown(),
@@ -510,6 +511,7 @@ fn collect_declared_imported_members(
                     Member {
                         ty: qualify_local_type(module, function_type(signature)),
                         is_static: *is_static,
+                        kind: MemberKind::Method,
                         visibility: MemberVisibility::of(kind, *visibility),
                         overrides: false,
                         span: Span::unknown(),

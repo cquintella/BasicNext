@@ -324,10 +324,19 @@ struct Symbol {
     /// A parameter: a constant binding (0.7.md, "Memory model (ARC)").
     parameter: bool,
 }
+/// Distinguishes fields/constants (including `FUNCTION`-typed fields) from
+/// declared methods (`FUNCTION` members and host methods).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberKind {
+    Field,
+    Method,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Member {
     ty: Type,
     is_static: bool,
+    kind: MemberKind,
     visibility: MemberVisibility,
     mutable: bool,
     /// Declared with `OVERRIDE` (0.5.2 O2); only meaningful for local class methods.
@@ -338,9 +347,16 @@ pub(crate) struct Member {
 
 impl From<crate::host_spec::SpecMember> for Member {
     fn from(value: crate::host_spec::SpecMember) -> Self {
+        let ty: Type = value.ty.into();
+        let kind = if matches!(ty, Type::Function { .. }) {
+            MemberKind::Method
+        } else {
+            MemberKind::Field
+        };
         Self {
-            ty: value.ty.into(),
+            ty,
             is_static: value.is_static,
+            kind,
             visibility: if value.private {
                 MemberVisibility::Private
             } else {

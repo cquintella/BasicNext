@@ -149,6 +149,10 @@ EXPORT CLASS RemoteWorker
 
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
+
+    PUBLIC FUNCTION Speak(x AS INTEGER) AS INTEGER
+        RETURN x + 1
+    END FUNCTION
 END CLASS
 ";
 
@@ -333,6 +337,141 @@ END FUNCTION
         "TYPE_MISMATCH",
         "initializer",
     ),
+    (
+        "instance-method-as-value",
+        r"
+CLASS All
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Run(x AS INTEGER) AS INTEGER
+        RETURN x + 1
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET all AS All = NEW All()
+    LET f AS FUNCTION(INTEGER) AS INTEGER = all.Run
+    PRINT f(1)
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Run",
+    ),
+    (
+        "self-method-as-value",
+        r"
+CLASS All
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Run(x AS INTEGER) AS INTEGER
+        RETURN x + 1
+    END FUNCTION
+    PUBLIC FUNCTION Bad() AS INTEGER
+        LET f AS FUNCTION(INTEGER) AS INTEGER = SELF.Run
+        RETURN f(1)
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Run",
+    ),
+    (
+        "interface-method-as-value",
+        r"
+INTERFACE Runner
+    FUNCTION Run(x AS INTEGER) AS INTEGER
+END INTERFACE
+CLASS Impl IMPLEMENTS Runner
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Run(x AS INTEGER) AS INTEGER
+        RETURN x + 1
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET r AS Runner = NEW Impl()
+    LET f AS FUNCTION(INTEGER) AS INTEGER = r.Run
+    PRINT f(1)
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Run",
+    ),
+    (
+        "super-method-as-value",
+        r"
+CLASS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Run(x AS INTEGER) AS INTEGER
+        RETURN x + 1
+    END FUNCTION
+END CLASS
+CLASS Child EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+    PUBLIC FUNCTION Bad() AS INTEGER
+        LET f AS FUNCTION(INTEGER) AS INTEGER = SUPER.Run
+        RETURN f(1)
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+END FUNCTION
+",
+        "INVALID_SUPER",
+        "SUPER",
+    ),
+    (
+        "super-function-field-call",
+        r"
+FUNCTION Inc(x AS INTEGER) AS INTEGER
+    RETURN x + 1
+END FUNCTION
+CLASS Base
+    PUBLIC cb AS FUNCTION(INTEGER) AS INTEGER = Inc
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+CLASS Child EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+    PUBLIC FUNCTION Bad() AS INTEGER
+        RETURN SUPER.cb(1)
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+END FUNCTION
+",
+        "INVALID_SUPER",
+        "cb",
+    ),
+    (
+        "imported-method-as-value",
+        r"
+IMPORT FnFieldLib AS Lib
+FUNCTION Start() AS VOID
+    LET rw AS Lib.RemoteWorker = NEW Lib.RemoteWorker()
+    LET f AS FUNCTION(INTEGER) AS INTEGER = rw.Speak
+    PRINT f(1)
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Speak",
+    ),
+    (
+        "host-method-as-value",
+        r"
+FUNCTION Start() AS VOID
+    LET f AS FUNCTION() AS VOID = HOST.Console.Beep
+    f()
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "Beep",
+    ),
 ];
 
 #[test]
@@ -364,6 +503,7 @@ fn function_typed_field_runs_identically_in_three_modes() {
 fn function_typed_field_rejects_bad_calls_and_missing_initializers() {
     for (label, source, expected_code, expected_blamed) in FN_FIELD_REJECT_CASES {
         let directory = TestDir::new(&format!("fn-field-reject-{label}")).expect("a directory");
+        fs::write(directory.join("FnFieldLib.bn"), FN_FIELD_LIB).expect("write FnFieldLib.bn");
         let main = directory.join("main.bn");
         fs::write(&main, source).expect("write main.bn");
 
