@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/frontend::new_disambiguation::new_disambiguation_ast_and_three_mode_parity",
     "bn::test/frontend::imported_interface_signature::imported_interface_signature_accepts_qualified_interface_alias",
     "bn::test/frontend::constructor_return_type_rejected::constructor_return_type_rejected_on_bni_and_bnc",
     "bn::test/function_type_alternatives::function_typed_field_rejects_bad_calls_and_missing_initializers",

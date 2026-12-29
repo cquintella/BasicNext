@@ -49,6 +49,8 @@ mod module_graph;
 mod narrowing_scope;
 #[path = "frontend/native_member_fixtures.rs"]
 mod native_member_fixtures;
+#[path = "frontend/new_disambiguation.rs"]
+mod new_disambiguation;
 #[path = "frontend/numeric_literal_range.rs"]
 mod numeric_literal_range;
 #[path = "frontend/open_parameter.rs"]

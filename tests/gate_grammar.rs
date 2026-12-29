@@ -131,8 +131,6 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
     let (_, cfg) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
 
     for (rule, snippet) in [
-        ("expression", "NEW INTEGER[2]"),
-        ("expression", "NEW INTEGER[2][0]"),
         ("expression", "AWAIT t(1)(2)"),
         ("expression", "AWAIT t(1) + f(2)"),
         ("expression", "AWAIT t(1)[0](2)"),
@@ -146,6 +144,9 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
     }
 
     for (rule, snippet) in [
+        ("expression", "NEW INTEGER[2]"),
+        ("expression", "NEW INTEGER[2][0]"),
+        ("expression", "NEW INTEGER"),
         ("expression", "NEW Box()"),
         ("expression", "(NEW INTEGER)[2]"),
         ("expression", "AWAIT (t(1))(2)"),
@@ -159,9 +160,15 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         assert_eq!(
             count,
             ParseCount::Unique,
-            "expected control `{snippet}` under `{rule}` to derive uniquely"
+            "expected `{snippet}` under `{rule}` to derive uniquely"
         );
     }
+
+    let rejected_new = check_snippet(&cfg, "expression", "NEW INTEGER()").expect("check snippet");
+    assert!(
+        matches!(rejected_new, ParseCount::Rejected { .. }),
+        "NEW INTEGER() must be rejected by 0.7.ebnf, got {rejected_new:?}"
+    );
 }
 
 struct CorpusSweep {
@@ -388,8 +395,13 @@ fn grammar_inventory_report() {
     }
 
     assert!(
-        sweep.valid_unique > 200,
-        "expected > 200 valid corpus files to derive uniquely, got {}",
+        sweep.valid_ambiguous.is_empty(),
+        "valid corpus files still ambiguous under 0.7.ebnf: {:?}",
+        sweep.valid_ambiguous
+    );
+    assert!(
+        sweep.valid_unique > 220,
+        "expected > 220 valid corpus files to derive uniquely, got {}",
         sweep.valid_unique
     );
     assert!(

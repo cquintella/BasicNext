@@ -262,7 +262,10 @@ additive-expression  = multiplicative-expression { ( "+" | "-" ) multiplicative-
 multiplicative-expression = unary-expression { ( "*" | "/" | "DIV" | "%" ) unary-expression } ;
 unary-expression     = ( "NOT" | "-" ) unary-expression | power-expression ;
 power-expression     = postfix-expression [ "**" unary-expression ] ;
-postfix-expression   = primary { postfix-suffix } | increment-expression ;
+postfix-expression   = primary { postfix-suffix }
+                     | bare-new-expression [ bare-new-first-suffix { postfix-suffix } ]
+                     | increment-expression ;
+bare-new-first-suffix = member-suffix | cast-suffix ;
 postfix-suffix       = call-suffix | member-suffix | index-suffix | cast-suffix ;
 increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new value *)
                      | assignment-target ( "++" | "--" ) ;      (* postfix: old value *)
@@ -271,6 +274,9 @@ increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new v
                           result or cast; parentheses are transparent; not
                           chainable (i++++, ++i++ and ++++i are syntax errors). *)
 call-expression      = primary { member-suffix | index-suffix | cast-suffix }
+                       call-suffix { postfix-suffix }
+                     | bare-new-expression bare-new-first-suffix
+                       { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix } ;
 call-suffix          = "(" [ expression-list ] ")" ;
 member-suffix        = "." identifier ;
@@ -297,8 +303,9 @@ host-capability-expression = "HOST" "." host-capability-name ;
 input-expression     = "INPUT" "(" ")" ;
 len-expression       = "LEN" "(" expression ")" ;
 sizeof-expression    = "SIZEOF" "(" expression ")" ;
-new-expression       = "NEW" numeric-type [ "[" expression "]" ]
+new-expression       = "NEW" numeric-type "[" expression "]"
                        | "NEW" named-type "(" [ expression-list ] ")" ;
+bare-new-expression  = "NEW" numeric-type ;
 vector-literal       = "[" [ expression-list ] "]" ;
 expression-list      = expression { "," expression } ;
 literal              = integer-literal | floating-literal | string-literal
