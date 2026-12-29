@@ -539,7 +539,68 @@ fn collect_declared_imported_members(
     (members, constructor)
 }
 
-#[allow(clippy::too_many_lines)] // Imported type catalogs preserve declaration shape explicitly.
+fn struct_field_order(
+    module: &crate::module_graph::LoadedModule,
+    statements: &[Statement],
+) -> Vec<RecordMember> {
+    statements
+        .iter()
+        .filter_map(|statement| {
+            let Statement::Binding {
+                name: member_name,
+                type_ref,
+                is_static: false,
+                ..
+            } = statement
+            else {
+                return None;
+            };
+            Some(RecordMember {
+                name: member_name.clone(),
+                ty: qualify_local_type(module, type_from_reference(type_ref)),
+                span: Span::unknown(),
+            })
+        })
+        .collect()
+}
+
+fn merge_imported_class_members(
+    exported_classes: Vec<(ModuleId, String)>,
+    imported_hierarchy: &ClassModel,
+    all_class_members: &HashMap<(ModuleId, String), Vec<(String, Member)>>,
+    catalog: &mut HashMap<(ModuleId, String), ImportedTypeInfo>,
+) {
+    for (module, name) in exported_classes {
+        let key = format!("#{}.{name}", module.0);
+        let ancestors = imported_hierarchy.ancestors(&key);
+        if ancestors.len() <= 1 {
+            continue;
+        }
+        let mut merged = HashMap::new();
+        let mut member_owners = std::collections::BTreeMap::new();
+        for ancestor in ancestors.into_iter().skip(1).rev() {
+            if let Some((anc_module, anc_name)) = parse_imported_class_key(ancestor)
+                && let Some(anc_members) = all_class_members.get(&(anc_module, anc_name.to_owned()))
+            {
+                for (member_name, member) in anc_members {
+                    merged.insert(member_name.clone(), member.clone());
+                    member_owners.insert(member_name.clone(), (anc_module, anc_name.to_owned()));
+                }
+            }
+        }
+        if let Some(own_members) = all_class_members.get(&(module, name.clone())) {
+            for (member_name, member) in own_members {
+                merged.insert(member_name.clone(), member.clone());
+                member_owners.remove(member_name);
+            }
+        }
+        if let Some(info) = catalog.get_mut(&(module, name)) {
+            info.members = merged;
+            info.member_owners = member_owners;
+        }
+    }
+}
+
 pub(crate) fn imported_type_catalog(
     graph: &ModuleGraph,
     imported_hierarchy: &ClassModel,
@@ -578,25 +639,7 @@ pub(crate) fn imported_type_catalog(
             let is_native_handle = *kind == DeclarationKind::Class
                 && is_native_handle_base_ref(base_class.as_ref(), &native_aliases);
             let field_order = if *kind == DeclarationKind::Struct {
-                statements
-                    .iter()
-                    .filter_map(|statement| {
-                        let Statement::Binding {
-                            name: member_name,
-                            type_ref,
-                            is_static: false,
-                            ..
-                        } = statement
-                        else {
-                            return None;
-                        };
-                        Some(RecordMember {
-                            name: member_name.clone(),
-                            ty: qualify_local_type(module, type_from_reference(type_ref)),
-                            span: Span::unknown(),
-                        })
-                    })
-                    .collect()
+                struct_field_order(module, statements)
             } else {
                 Vec::new()
             };
@@ -617,35 +660,12 @@ pub(crate) fn imported_type_catalog(
             );
         }
     }
-    for (module, name) in exported_classes {
-        let key = format!("#{}.{name}", module.0);
-        let ancestors = imported_hierarchy.ancestors(&key);
-        if ancestors.len() <= 1 {
-            continue;
-        }
-        let mut merged = HashMap::new();
-        let mut member_owners = std::collections::BTreeMap::new();
-        for ancestor in ancestors.into_iter().skip(1).rev() {
-            if let Some((anc_module, anc_name)) = parse_imported_class_key(ancestor)
-                && let Some(anc_members) = all_class_members.get(&(anc_module, anc_name.to_owned()))
-            {
-                for (member_name, member) in anc_members {
-                    merged.insert(member_name.clone(), member.clone());
-                    member_owners.insert(member_name.clone(), (anc_module, anc_name.to_owned()));
-                }
-            }
-        }
-        if let Some(own_members) = all_class_members.get(&(module, name.clone())) {
-            for (member_name, member) in own_members {
-                merged.insert(member_name.clone(), member.clone());
-                member_owners.remove(member_name);
-            }
-        }
-        if let Some(info) = catalog.get_mut(&(module, name)) {
-            info.members = merged;
-            info.member_owners = member_owners;
-        }
-    }
+    merge_imported_class_members(
+        exported_classes,
+        imported_hierarchy,
+        &all_class_members,
+        &mut catalog,
+    );
     catalog
 }
 

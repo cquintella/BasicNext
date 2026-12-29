@@ -12,133 +12,6 @@ pub(crate) fn module_prefix(root: ModuleId, id: ModuleId) -> String {
     }
 }
 
-pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for item in &program.items {
-        let Item::Declaration {
-            kind,
-            name,
-            base_class,
-            statements,
-            ..
-        } = item
-        else {
-            continue;
-        };
-        if matches!(kind, DeclarationKind::Class | DeclarationKind::Struct) {
-            for statement in statements {
-                if let Statement::Binding {
-                    name: field,
-                    type_ref,
-                    is_static,
-                    ..
-                } = statement
-                {
-                    if *is_static {
-                        names.insert(format!("{prefix}{name}.{field}.$static_field"));
-                    } else {
-                        names.insert(format!("{prefix}{name}.{field}.$field"));
-                    }
-                    if type_ref
-                        .alternatives
-                        .first()
-                        .is_some_and(|atom| atom.name == "WEAK")
-                    {
-                        names.insert(format!("{prefix}{name}.{field}.$weak"));
-                    }
-                }
-            }
-        }
-        match kind {
-            DeclarationKind::Class => {
-                for statement in statements {
-                    if let Statement::MemberFunction { name: method, .. } = statement {
-                        names.insert(format!("{prefix}{name}.{method}"));
-                    }
-                }
-                names.insert(format!("{prefix}{name}.$init"));
-                if statements.iter().any(static_initializer_runs_code) {
-                    names.insert(format!("{prefix}{name}{INIT_RUNS_CODE}"));
-                }
-                names.insert(format!("{prefix}{name}.$fields"));
-                names.insert(format!("{prefix}{name}.$release"));
-                if base_class.is_some()
-                    && !statements.iter().any(|statement| {
-                        matches!(statement, Statement::MemberFunction { name, body: None, .. } if name == "CONSTRUCTOR")
-                    })
-                {
-                    names.insert(format!("{prefix}{name}.CONSTRUCTOR"));
-                }
-            }
-            DeclarationKind::Struct => {
-                names.insert(format!("{prefix}{name}.$default"));
-            }
-            DeclarationKind::Function => {
-                names.insert(format!("{prefix}{name}"));
-            }
-            // A value of an interface type holds an object.
-            DeclarationKind::Interface => {
-                names.insert(format!("{prefix}{name}.$interface"));
-            }
-        }
-    }
-    loop {
-        let mut changed = false;
-        for item in &program.items {
-            let Item::Declaration {
-                kind: DeclarationKind::Class,
-                name,
-                base_class: Some(base),
-                ..
-            } = item
-            else {
-                continue;
-            };
-            let Some(base) = base.alternatives.first() else {
-                continue;
-            };
-            let base_destructor = class_method_name(prefix, &base.name, "DESTRUCTOR");
-            if names.contains(&base_destructor) {
-                changed |= names.insert(class_method_name(prefix, name, "DESTRUCTOR"));
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    names
-}
-
-pub(crate) fn collect_weak_statics(program: &Program, prefix: &str) -> BTreeSet<(String, String)> {
-    let mut fields = BTreeSet::new();
-    for item in &program.items {
-        if let Item::Declaration {
-            kind: DeclarationKind::Class,
-            name,
-            statements,
-            ..
-        } = item
-        {
-            for statement in statements {
-                if let Statement::Binding {
-                    name: field,
-                    type_ref,
-                    is_static: true,
-                    ..
-                } = statement
-                    && type_ref
-                        .alternatives
-                        .first()
-                        .is_some_and(|atom| atom.name == "WEAK")
-                {
-                    fields.insert((format!("{prefix}{name}"), field.clone()));
-                }
-            }
-        }
-    }
-    fields
-}
-
 #[allow(clippy::too_many_lines)] // Class lowering keeps construction order explicit.
 pub(crate) fn lower_program(
     program: &Program,
@@ -929,7 +802,7 @@ pub(crate) const INIT_RUNS_CODE: &str = ".$init.$code";
 
 /// Whether `statement` is a `STATIC` field whose value is more than an
 /// expression over literals.
-fn static_initializer_runs_code(statement: &Statement) -> bool {
+pub(super) fn static_initializer_runs_code(statement: &Statement) -> bool {
     let Statement::Binding {
         is_static: true,
         initializer,

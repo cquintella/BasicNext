@@ -641,9 +641,8 @@ pub fn lower_graph(graph: &ModuleGraph, models: &[SemanticModel]) -> Result<Modu
 
 #[path = "lowering/lowering.rs"]
 mod program_lowering;
-use program_lowering::{
-    collect_methods, collect_weak_statics, lower_program, lower_standard_module_data, module_prefix,
-};
+use method_index::{collect_methods, collect_weak_statics};
+use program_lowering::{lower_program, lower_standard_module_data, module_prefix};
 
 #[path = "lowering/helpers.rs"]
 mod helpers;

@@ -6,7 +6,6 @@ use crate::diagnostic::DiagId;
 
 impl Analyzer {
     #[allow(clippy::too_many_lines)] // Member lookup enumerates every accepted owner type.
-    #[allow(clippy::too_many_lines)] // Member lookup enumerates every accepted owner type.
     pub(crate) fn member_type(
         &self,
         object: &Type,
