@@ -177,3 +177,4 @@ msg.member_access = member access
 msg.super_method_required = SUPER.{name} must name an ancestor instance method
 msg.increment_target = ++ and -- require an assignment target (an identifier, member, or index)
 msg.is_literal_binding = expected a type test before AS; NULL, NA, EOF, NAN and INF cannot bind a name
+msg.super_call_only = SUPER is only valid as SUPER(...) or SUPER.Name(...)

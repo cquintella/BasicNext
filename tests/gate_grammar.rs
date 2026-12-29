@@ -164,6 +164,14 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
             "statement",
             "LET f AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = NULL\n",
         ),
+        (
+            "source-file",
+            "FUNCTION Check(r AS VOID OR Error) AS VOID OR Error\n    RETURN r\nEND FUNCTION\n",
+        ),
+        (
+            "source-file",
+            "CLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION DESTRUCTOR()\n    END FUNCTION\n    PUBLIC OVERRIDE FUNCTION Speak() AS STRING\n        RETURN SUPER.Speak()\n    END FUNCTION\nEND CLASS\n",
+        ),
     ] {
         let count = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert_eq!(
@@ -185,6 +193,15 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "(x)++"),
         ("expression", "++(x)"),
         ("expression", "x++.y"),
+        ("expression", "SUPER"),
+        ("expression", "SUPER + 1"),
+        ("expression", "SUPER.Speak"),
+        ("statement", "LET x AS INTEGER OR VOID = 1\n"),
+        ("statement", "LET x AS VOID OR VOID = 1\n"),
+        (
+            "source-file",
+            "CLASS Bad\n    PUBLIC r AS VOID OR Error\nEND CLASS\n",
+        ),
     ] {
         let rejected = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert!(

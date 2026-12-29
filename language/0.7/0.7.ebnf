@@ -79,9 +79,10 @@ import-declaration   = [ "EXPORT" ] "IMPORT" import-path "AS" identifier NEWLINE
                        (* 0.6.5 (E3): EXPORT IMPORT re-exports a module import (not a
                           HOST capability) under its alias; see 0.7.md "Modules". *)
 import-path          = host-import-path | module-import-path ;
-host-import-path     = "HOST" "." importable-host-capability-name { "." identifier } ;
-importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
-host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
+host-import-path     = "HOST" "." identifier { "." identifier } ;
+                       (* The valid HOST capability names are defined normatively
+                          in 0.7.md and host.md, not as grammar terminals
+                          (BDFL decision, 2026-12-29). *)
 module-import-path   = identifier { "." identifier } ;
                        (* 0.5.2 (I1): with two or more segments the last segment
                           names an EXPORT of the preceding module when one exists;
@@ -105,11 +106,12 @@ interface-member-block = { NEWLINE | interface-function-declaration } ;
 
 (* Module declarations *)
 
-function-declaration = [ "ASYNC" ] "FUNCTION" identifier "(" [ parameters ] ")" "AS"
-                       return-type NEWLINE statement-block "END" "FUNCTION" NEWLINE ;
+function-declaration = [ "ASYNC" ] "FUNCTION" function-signature-body ;
+function-signature-body = identifier "(" [ parameters ] ")" "AS" return-type NEWLINE
+                       statement-block "END" "FUNCTION" NEWLINE ;
 class-declaration    = "CLASS" identifier [ "EXTENDS" base-class-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
                        member-block "END" "CLASS" NEWLINE ;
-base-class-type      = named-type | "HOST" "." "NativeHandle" ;
+base-class-type      = named-type | host-capability-expression ;
 struct-declaration   = "STRUCT" identifier NEWLINE struct-member-block
                        "END" "STRUCT" NEWLINE ;
 interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
@@ -117,45 +119,50 @@ interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
 interface-list       = named-type { "," named-type } ;
 
 class-member         = [ visibility ] ( static-member | field-declaration
-                       | method-declaration | constructor-declaration
-                       | destructor-declaration ) ;
-method-declaration   = [ "OVERRIDE" ] function-declaration ;
+                       | override-method-declaration | async-method-declaration
+                       | class-function-member ) ;
+override-method-declaration = "OVERRIDE" function-declaration ;
                        (* 0.5.2 (O2): "OVERRIDE" stands immediately before
                           "FUNCTION" (PUBLIC OVERRIDE FUNCTION Name). *)
+async-method-declaration = "ASYNC" "FUNCTION" function-signature-body ;
+class-function-member = "FUNCTION" ( constructor-body | destructor-body
+                       | function-signature-body ) ;
 visibility           = "PUBLIC" | "PRIVATE" | "PROTECTED" ;
                        (* "PROTECTED": 0.5.2 (O3). *)
 static-member        = "STATIC" ( static-field-declaration | function-declaration ) ;
 field-declaration    = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 static-field-declaration = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
-constructor-declaration = "FUNCTION" "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
+constructor-body     = "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
                        statement-block "END" "FUNCTION" NEWLINE ;
-destructor-declaration = "FUNCTION" "DESTRUCTOR" "(" ")" NEWLINE statement-block
+destructor-body      = "DESTRUCTOR" "(" ")" NEWLINE statement-block
                        "END" "FUNCTION" NEWLINE ;
 struct-field-declaration = identifier "AS" field-type [ "=" expression ] NEWLINE ;
 interface-function-declaration = "FUNCTION" identifier "(" [ parameters ] ")"
                        "AS" return-type NEWLINE ;
 
-(* VOID is permitted as a function return or an opaque pointer element. *)
+(* VOID is permitted as a function return, VOID OR Error in returns/parameters/locals,
+   or as an opaque pointer element (POINTER TO VOID); never in fields or alternative tails
+   (BDFL decision, 2026-12-29). *)
 
 parameters           = parameter { "," parameter } ;
 parameter            = identifier "AS" parameter-type ;
-return-type          = "VOID" | value-type ;
+return-type          = "VOID" [ "OR" alternative-tail ] | value-type ;
 variable-type        = value-type ;
 field-type           = value-type ;
-parameter-type       = value-type | open-vector-type ;
+parameter-type       = "VOID" "OR" alternative-tail | value-type | open-vector-type ;
 open-vector-type     = vector-element-type "[" "]" { "[" integer-literal "]" } ;
                        (* 0.6.5 (A8): a parameter vector whose first dimension is
                           the argument's; see 0.7.md "Vectors". *)
 (* An unparenthesized function type takes the rest of its return type.
    Parenthesize it to make the function itself a member of an alternative. *)
-value-type           = function-type | "VOID" "OR" alternative-tail
+value-type           = function-type
                      | data-type [ "OR" alternative-tail ] ;
 alternative-tail     = function-type
-                     | ( data-type | absence-type | "VOID" ) [ "OR" alternative-tail ] ;
+                     | ( data-type | absence-type ) [ "OR" alternative-tail ] ;
 local-value-type     = function-type | "VOID" "OR" local-alternative-tail
                      | local-data-type [ "OR" local-alternative-tail ] ;
 local-alternative-tail = function-type
-                       | ( local-data-type | absence-type | "VOID" ) [ "OR" local-alternative-tail ] ;
+                       | ( local-data-type | absence-type ) [ "OR" local-alternative-tail ] ;
 absence-type         = "NULL" | "NA" | "EOF" ;
 data-type            = scalar-type | vector-type | pointer-type | grouped-function-type
                        | weak-named-type | named-type ;
@@ -277,6 +284,7 @@ multiplicative-expression = unary-expression { ( "*" | "/" | "DIV" | "%" ) unary
 unary-expression     = ( "NOT" | "-" ) unary-expression | power-expression ;
 power-expression     = postfix-expression [ "**" unary-expression ] ;
 postfix-expression   = primary { postfix-suffix }
+                     | super-call { postfix-suffix }
                      | bare-new-expression [ bare-new-first-suffix { postfix-suffix } ]
                      | increment-expression ;
 bare-new-first-suffix = member-suffix | cast-suffix ;
@@ -289,9 +297,13 @@ increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new v
                           and ++++i are syntax errors; BDFL decision, 2026-12-29). *)
 call-expression      = primary { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix }
+                     | super-call { postfix-suffix }
                      | bare-new-expression bare-new-first-suffix
                        { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix } ;
+super-call           = "SUPER" ( call-suffix | member-suffix call-suffix ) ;
+                       (* SUPER is only valid as a constructor or parent-method call,
+                          never as a bare value (BDFL decision, 2026-12-29). *)
 call-suffix          = "(" [ expression-list ] ")" ;
 member-suffix        = "." identifier ;
 index-suffix         = "[" expression "]" ;
@@ -302,7 +314,7 @@ cast-suffix          = "AS" ( numeric-type | "BOOLEAN" | "STRING" ) ;
                           of the task, T OR Error, and converts nothing. *)
                        (* Class downcast ("AS" named-type → T OR Error, O1) is
                           deferred past 0.5.2; see 0.7.md. *)
-primary              = literal | identifier | "SELF" | "SUPER" | input-expression | len-expression
+primary              = literal | identifier | "SELF" | input-expression | len-expression
                        | sizeof-expression | host-capability-expression | new-expression
                        | vector-literal | async-submit-expression | await-expression
                        | "(" expression ")" ;
@@ -312,7 +324,7 @@ primary              = literal | identifier | "SELF" | "SUPER" | input-expressio
    AWAIT(handle, timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
 async-submit-expression = "ASYNC" "(" identifier [ "," expression-list ] ")" ;
 await-expression        = "AWAIT" "(" expression "," expression ")" ;
-host-capability-expression = "HOST" "." host-capability-name ;
+host-capability-expression = "HOST" "." identifier ;
 input-expression     = "INPUT" "(" ")" ;
 len-expression       = "LEN" "(" expression ")" ;
 sizeof-expression    = "SIZEOF" "(" expression ")" ;

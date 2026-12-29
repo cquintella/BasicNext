@@ -62,6 +62,8 @@ fn syntax_error_fixtures_are_rejected_by_the_parser() {
         "tests/grammar/invalid/increment-chained.bn",
         "tests/grammar/invalid/increment-adjacent-minus.bn",
         "tests/grammar/invalid/override-keyword-order.bn",
+        "tests/grammar/invalid/super-as-value.bn",
+        "tests/grammar/invalid/super-member-as-value.bn",
     ] {
         assert!(parse_path(path).is_err(), "{path} must fail parsing");
     }

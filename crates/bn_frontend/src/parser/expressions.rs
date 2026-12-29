@@ -340,6 +340,9 @@ impl<'a> ExpressionParser<'a> {
             self.expect_symbol(Symbol::RightParen)?;
             return Ok(expression);
         }
+        if self.keyword("SUPER") {
+            return self.super_call();
+        }
         if matches!(
             *self.peek_kind(),
             TokenKind::Identifier(_)
@@ -353,7 +356,6 @@ impl<'a> ExpressionParser<'a> {
             || self.keyword("NA")
             || self.keyword("EOF")
             || self.keyword("SELF")
-            || self.keyword("SUPER")
             || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word, "BOOLEAN" | "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP" | "STRING"))
         {
             let token = self.take();
@@ -364,6 +366,29 @@ impl<'a> ExpressionParser<'a> {
             });
         }
         Err(self.error("expected expression"))
+    }
+
+    /// `super-call = "SUPER" ( call-suffix | member-suffix call-suffix )`
+    /// (BDFL decision, 2026-12-29): bare `SUPER` and uncalled `SUPER.Name`
+    /// are rejected directly with `INVALID_SUPER`.
+    fn super_call(&mut self) -> Result<Expression, Diagnostic> {
+        let super_token = self.take();
+        let super_expr = Expression {
+            id: ExprId::fresh(),
+            kind: ExpressionKind::Super,
+            span: super_token.span,
+        };
+        if self.symbol(Symbol::LeftParen) {
+            return self.call(super_expr);
+        }
+        if self.symbol(Symbol::Dot) {
+            let member = self.member(super_expr)?;
+            if self.symbol(Symbol::LeftParen) {
+                return self.call(member);
+            }
+            return Err(invalid_super_error(member.span));
+        }
+        Err(invalid_super_error(super_token.span))
     }
 
     fn async_submit(&mut self) -> Result<Expression, Diagnostic> {
@@ -815,6 +840,24 @@ fn syntax_error(message: impl Into<String>, span: Span) -> Diagnostic {
         span,
         structured: None,
     })
+}
+
+/// `INVALID_SUPER`: bare `SUPER` or `SUPER.Name` without a call.
+fn invalid_super_error(span: Span) -> Diagnostic {
+    use crate::diagnostic::{DiagId, DiagnosticValue, Label, LabelStyle};
+    Diagnostic::structured(
+        DiagId::INVALID_SUPER,
+        vec![(
+            "message".into(),
+            DiagnosticValue::Text(bn_catalog::text("frontend", "msg.super_call_only").into()),
+        )],
+        vec![Label {
+            span,
+            style: LabelStyle::Primary,
+            text: None,
+        }],
+    )
+    .expect("INVALID_SUPER takes one message argument")
 }
 
 /// `ASYNC_TARGET`: an `ASYNC` submission whose target is not a named function.

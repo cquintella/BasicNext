@@ -292,6 +292,23 @@ fn assert_is_and_increment_strict_conformance() {
         parse_expr("++(x)").is_err(),
         "parenthesized ++(x) must be rejected"
     );
+    assert!(
+        parse_expr("SUPER").is_err(),
+        "bare SUPER must be rejected by parser"
+    );
+    assert!(
+        parse_expr("SUPER + 1").is_err(),
+        "SUPER in binary expression must be rejected by parser"
+    );
+    assert!(
+        parse_expr("SUPER.Speak").is_err(),
+        "uncalled SUPER.Speak must be rejected by parser"
+    );
+    assert!(parse_expr("SUPER()").is_ok(), "SUPER() call must parse");
+    assert!(
+        parse_expr("SUPER.Speak(1)").is_ok(),
+        "SUPER.Speak(1) call must parse"
+    );
 }
 
 fn assert_rejected_conformance_parity() {
@@ -335,6 +352,16 @@ fn assert_rejected_conformance_parity() {
             "parenthesized-prefix-inc",
             "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT ++(x)\nEND FUNCTION\n",
             "E0101",
+        ),
+        (
+            "bare-super-expr",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = SUPER + 1\nEND FUNCTION\n",
+            "INVALID_SUPER",
+        ),
+        (
+            "uncalled-super-member",
+            "CLASS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Speak() AS INTEGER\n        RETURN 1\n    END FUNCTION\nEND CLASS\nCLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION Bad() AS VOID\n        PRINT SUPER.Speak\n    END FUNCTION\nEND CLASS\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+            "INVALID_SUPER",
         ),
     ];
     for (label, src, code) in cases {
