@@ -187,16 +187,7 @@ impl Analyzer {
         let Some(current) = self.current_class.as_deref() else {
             return false;
         };
-        let mut class = current;
-        loop {
-            if class == owner {
-                return true;
-            }
-            match self.class_model.bases.get(class) {
-                Some(base) => class = base,
-                None => return false,
-            }
-        }
+        self.class_model.ancestors(current).contains(&owner)
     }
 
     /// The expression resolved for node `id`.

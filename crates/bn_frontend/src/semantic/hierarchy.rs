@@ -5,19 +5,26 @@ use super::*;
 use crate::diagnostic::DiagId;
 
 impl Analyzer {
-    /// The identity of an interface named in `IMPLEMENTS`: `alias.Name`
-    /// resolves through this module's imports to `#<module>.Name`; a local
-    /// name stays bare.
+    /// The identity of an interface named in `IMPLEMENTS`: `alias.Name` and
+    /// `IMPORT M.I AS Alias` resolve through this module's imports to
+    /// `#<module>.Name`; a local name stays bare.
     pub(crate) fn interface_identity(&self, interface: &str) -> String {
-        interface
-            .split_once('.')
-            .and_then(|(alias, name)| {
-                let module = self.module_imports.get(alias)?;
+        if let Some((alias, name)) = interface.split_once('.') {
+            if let Some(module) = self.module_imports.get(alias) {
                 // `IMPLEMENTS Alias.Name` uses the import.
                 self.type_alias_uses.borrow_mut().insert(alias.to_owned());
-                Some(format!("#{}.{name}", module.0))
-            })
-            .unwrap_or_else(|| interface.to_string())
+                return format!("#{}.{name}", module.0);
+            }
+        } else if self.declaration_kinds.get(interface) != Some(&DeclarationKind::Interface)
+            && let Some(exported) = self.export_selectors.get(interface)
+            && let Some(module) = self.module_imports.get(interface)
+        {
+            self.type_alias_uses
+                .borrow_mut()
+                .insert(interface.to_owned());
+            return format!("#{}.{exported}", module.0);
+        }
+        interface.to_string()
     }
 
     /// Imported classes enter the class relation with their direct bases and

@@ -135,6 +135,7 @@ pub(crate) fn analyze_with_modules_mode(
         program,
         &analyzer.imported_types,
         &analyzer.module_imports,
+        &analyzer.export_selectors,
         &analyzer.members,
     )?;
     analyzer.analyze_declarations(program)?;
@@ -429,14 +430,13 @@ pub(crate) fn imported_class_model(graph: &ModuleGraph) -> ClassModel {
                     Some((alias, iface_name)) => aliases
                         .get(alias)
                         .map(|target| format!("#{}.{iface_name}", target.0)),
-                    None if !local_interfaces.contains(interface.as_str()) => selectors
-                        .get(interface)
-                        .and_then(|exported| {
+                    None if !local_interfaces.contains(interface.as_str()) => {
+                        selectors.get(interface).and_then(|exported| {
                             aliases
                                 .get(interface)
                                 .map(|target| format!("#{}.{exported}", target.0))
                         })
-                        .or_else(|| Some(format!("#{}.{interface}", module.id.0))),
+                    }
                     None => Some(format!("#{}.{interface}", module.id.0)),
                 };
                 if let Some(resolved) = resolved {
@@ -814,10 +814,39 @@ pub(crate) fn module_imports(
         .collect()
 }
 
+fn imported_interface_methods(
+    interface: &str,
+    module: ModuleId,
+    exported_name: &str,
+    imported_types: &HashMap<(ModuleId, String), ImportedTypeInfo>,
+    span: Span,
+) -> Result<Vec<(String, Type)>, Diagnostic> {
+    let info = imported_types
+        .get(&(module, exported_name.to_owned()))
+        .ok_or_else(|| name_not_found(interface, "the declared interfaces", span))?;
+    if info.kind != DeclarationKind::Interface {
+        return Err(type_mismatch(
+            "INTERFACE",
+            format!("'{interface}' is not an INTERFACE"),
+            "interface implementation",
+            span,
+        ));
+    }
+    let mut methods = info
+        .members
+        .iter()
+        .filter(|(_, member)| matches!(member.ty, Type::Function { .. }))
+        .map(|(name, member)| (name.clone(), member.ty.clone()))
+        .collect::<Vec<_>>();
+    methods.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(methods)
+}
+
 pub(crate) fn validate_implemented_interfaces(
     program: &Program,
     imported_types: &HashMap<(ModuleId, String), ImportedTypeInfo>,
     module_imports: &HashMap<String, ModuleId>,
+    export_selectors: &HashMap<String, String>,
     class_members: &HashMap<String, HashMap<String, Member>>,
 ) -> Result<(), Diagnostic> {
     let interfaces = program
@@ -866,29 +895,27 @@ pub(crate) fn validate_implemented_interfaces(
                         _ => None,
                     })
                     .collect::<Vec<_>>()
-            } else if let Some((alias, name)) = interface.split_once('.') {
+            } else if let Some((alias, exported_name)) = interface.split_once('.') {
                 let module = module_imports
                     .get(alias)
                     .ok_or_else(|| name_not_found(alias, "the imports of this module", *span))?;
-                let info = imported_types
-                    .get(&(*module, name.into()))
-                    .ok_or_else(|| name_not_found(interface, "the declared interfaces", *span))?;
-                if info.kind != DeclarationKind::Interface {
-                    return Err(type_mismatch(
-                        "INTERFACE",
-                        format!("'{interface}' is not an INTERFACE"),
-                        "interface implementation",
-                        *span,
-                    ));
-                }
-                let mut methods = info
-                    .members
-                    .iter()
-                    .filter(|(_, member)| matches!(member.ty, Type::Function { .. }))
-                    .map(|(name, member)| (name.clone(), member.ty.clone()))
-                    .collect::<Vec<_>>();
-                methods.sort_by(|left, right| left.0.cmp(&right.0));
-                methods
+                imported_interface_methods(
+                    interface,
+                    *module,
+                    exported_name,
+                    imported_types,
+                    *span,
+                )?
+            } else if let Some(exported_name) = export_selectors.get(interface)
+                && let Some(module) = module_imports.get(interface)
+            {
+                imported_interface_methods(
+                    interface,
+                    *module,
+                    exported_name,
+                    imported_types,
+                    *span,
+                )?
             } else {
                 return Err(name_not_found(interface, "the declared interfaces", *span));
             };

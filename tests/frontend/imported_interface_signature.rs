@@ -14,6 +14,10 @@ use std::time::Duration;
 use super::support::{TestDir, bnc, bni, run};
 
 const LIB_MODULE: &str = r"
+EXPORT INTERFACE Named
+    FUNCTION Label() AS STRING
+END INTERFACE
+
 EXPORT STRUCT Pair
     First AS INTEGER
     Second AS INTEGER
@@ -229,5 +233,117 @@ fn imported_interface_signature_rejects_mismatched_imported_types() {
             summaries[0], summaries[1],
             "{case}: bni vs bnc diagnostic parity"
         );
+    }
+}
+
+const QUALIFIED_ALIAS_OK: &str = r#"
+IMPORT Lib AS L
+IMPORT Lib.Named AS NamedAlias
+
+CLASS Tagged IMPLEMENTS NamedAlias
+    PUBLIC tag AS STRING
+
+    PUBLIC FUNCTION CONSTRUCTOR(t AS STRING)
+        SELF.tag = t
+    END FUNCTION
+
+    PUBLIC FUNCTION Label() AS STRING
+        RETURN "tagged:" + SELF.tag
+    END FUNCTION
+END CLASS
+
+FUNCTION Show(n AS L.Named) AS STRING
+    RETURN n.Label()
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET a AS NamedAlias = NEW Tagged("one")
+    LET b AS L.Named = NEW Tagged("two")
+    PRINT a.Label(), Show(a), Show(b)
+END FUNCTION
+"#;
+
+#[test]
+fn imported_interface_signature_accepts_qualified_interface_alias() {
+    let (dir, main) = write_module_case("imported-iface-alias-ok", QUALIFIED_ALIAS_OK);
+    let expected = "tagged:one tagged:one tagged:two\n";
+    let limit = Duration::from_secs(60);
+
+    let interpreted = run(bni().arg("run").arg(&main), None, limit).expect("run bni");
+    assert!(
+        interpreted.status.success(),
+        "bni failed:\n{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert!(
+        interpreted.stderr.is_empty(),
+        "expected no UNUSED_IMPORT or other warnings, got:\n{}",
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&interpreted.stdout).replace("\r\n", "\n"),
+        expected
+    );
+
+    let exe = dir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+    let built = run(bnc().arg(&main).arg("-o").arg(&exe), None, limit).expect("run bnc");
+    assert!(
+        built.status.success(),
+        "bnc failed:\n{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let compiled = run(&mut Command::new(&exe), None, limit).expect("run compiled");
+    assert!(compiled.status.success(), "compiled failed");
+    assert_eq!(
+        String::from_utf8_lossy(&compiled.stdout).replace("\r\n", "\n"),
+        expected
+    );
+
+    for (case, source, expected_code, expected_blamed) in [
+        (
+            "alias-method-mismatch",
+            r"IMPORT Lib.Named AS NamedAlias
+CLASS Bad IMPLEMENTS NamedAlias
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Label() AS INTEGER
+        RETURN 1
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+END FUNCTION
+",
+            "TYPE_MISMATCH",
+            "NamedAlias",
+        ),
+        (
+            "alias-not-interface",
+            r"IMPORT Lib.Item AS ItemAlias
+CLASS Bad IMPLEMENTS ItemAlias
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+END FUNCTION
+",
+            "TYPE_MISMATCH",
+            "ItemAlias",
+        ),
+    ] {
+        let (rdir, rmain) = write_module_case(&format!("imported-iface-{case}"), source);
+        let rexe = rdir.join(format!("prog{}", std::env::consts::EXE_SUFFIX));
+        let mut checked = run(bni().arg("check").arg(&rmain), None, limit).expect("bni check");
+        checked.accept_expected_status();
+        let mut rbuilt = run(bnc().arg(&rmain).arg("-o").arg(&rexe), None, limit).expect("bnc");
+        rbuilt.accept_expected_status();
+        let check_err = String::from_utf8_lossy(&checked.stderr).replace("\r\n", "\n");
+        let build_err = String::from_utf8_lossy(&rbuilt.stderr).replace("\r\n", "\n");
+        assert!(
+            !checked.status.success()
+                && check_err.contains(expected_code)
+                && check_err.contains(expected_blamed),
+            "{case}: expected {expected_code} blaming {expected_blamed}, got:\n{check_err}"
+        );
+        assert_eq!(build_err, check_err, "{case}: bni vs bnc parity");
     }
 }
