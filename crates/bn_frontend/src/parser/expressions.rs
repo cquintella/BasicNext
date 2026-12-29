@@ -24,6 +24,7 @@ impl<'a> ExpressionParser<'a> {
 
     fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
         let mut left = self.unary()?;
+        let mut last_was_is = false;
         loop {
             if self.at_end() {
                 break;
@@ -34,6 +35,9 @@ impl<'a> ExpressionParser<'a> {
             if precedence < minimum {
                 break;
             }
+            if self.keyword("IS") && last_was_is {
+                return Err(self.error(bn_catalog::text("frontend", "msg.is_non_associative")));
+            }
             let operator = text(self.take());
             // `x IS NOT T` is `NOT (x IS T)` (0.7.md, "`IS NOT`"), so every rule
             // of the test and of its negation holds for it.
@@ -41,11 +45,12 @@ impl<'a> ExpressionParser<'a> {
             if negated {
                 self.take();
             }
-            let right = if operator == "IS" && self.type_test_start() {
-                self.type_test()?
+            let right = if operator == "IS" {
+                self.is_test(negated)?
             } else {
                 self.expression(precedence + u8::from(!right_associative))?
             };
+            last_was_is = operator == "IS";
             let span = Span::new(left.span.start(), right.span.end());
             left = Expression {
                 id: ExprId::fresh(),
@@ -94,14 +99,22 @@ impl<'a> ExpressionParser<'a> {
     /// without explicit parentheses (`0.7.ebnf`, BDFL decision 2026-12-29).
     fn postfix(&mut self) -> Result<Expression, Diagnostic> {
         if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
-            // increment-expression (prefix): `++target`. The operand is parsed
-            // as a postfix expression only (no binary operators), so `++a * 2`
-            // is `(++a) * 2`; a postfix `++` on the operand is rejected as
-            // chaining, and no suffix attaches without parentheses (`(++a) AS T`).
+            // increment-expression (prefix): `++target`. The operand must be a
+            // direct assignment target (no parentheses, no binary operators),
+            // so `++a * 2` is `(++a) * 2` and `++(a)` is rejected; a postfix
+            // `++` on the operand is rejected as chaining, and no suffix
+            // attaches without parentheses (`(++a) AS T`).
             let token = self.take();
+            if self.symbol(Symbol::LeftParen) {
+                return Err(syntax_error(
+                    bn_catalog::text("frontend", "msg.increment_target"),
+                    token.span,
+                ));
+            }
             let operand = self.postfix()?;
             return Self::increment(operand, token, true);
         }
+        let parenthesized_primary = self.symbol(Symbol::LeftParen);
         let mut left = self.prefix()?;
         loop {
             if self.at_end() {
@@ -109,6 +122,12 @@ impl<'a> ExpressionParser<'a> {
             }
             if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
                 let token = self.take();
+                if parenthesized_primary {
+                    return Err(syntax_error(
+                        bn_catalog::text("frontend", "msg.increment_target"),
+                        token.span,
+                    ));
+                }
                 return Self::increment(left, token, false);
             }
             if self.symbol(Symbol::LeftParen) {
@@ -149,7 +168,7 @@ impl<'a> ExpressionParser<'a> {
                 | ExpressionKind::Index { .. }
         ) {
             return Err(syntax_error(
-                "++ and -- require an assignment target (an identifier, member, or index)",
+                bn_catalog::text("frontend", "msg.increment_target"),
                 token.span,
             ));
         }
@@ -465,6 +484,115 @@ impl<'a> ExpressionParser<'a> {
             },
         })
     }
+    /// Parses the right-hand side of `IS` / `IS NOT`: a valid `is-type-test`
+    /// (with optional `AS name` only when positive) or a literal test (`NULL`,
+    /// `NA`, `EOF`, `NAN`, `INF`, `-INF`) (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn is_test(&mut self, negated: bool) -> Result<Expression, Diagnostic> {
+        if self.is_grouped_function_type_start() {
+            return self.grouped_function_type_test(negated);
+        }
+        if self.type_test_start() {
+            return self.type_test(negated);
+        }
+        if self.keyword("NULL")
+            || self.keyword("NA")
+            || self.keyword("EOF")
+            || matches!(self.peek_kind(), TokenKind::Special("NAN" | "INF"))
+        {
+            let token = self.take();
+            if self.keyword("AS") {
+                return Err(self.error(bn_catalog::text("frontend", "msg.is_literal_binding")));
+            }
+            return Ok(Expression {
+                id: ExprId::fresh(),
+                kind: expression_atom(token),
+                span: token.span,
+            });
+        }
+        if self.symbol(Symbol::Minus)
+            && matches!(
+                self.tokens.get(self.index + 1).map(|token| &token.kind),
+                Some(TokenKind::Special("INF"))
+            )
+        {
+            let minus = self.take();
+            let inf = self.take();
+            if self.keyword("AS") {
+                return Err(self.error(bn_catalog::text("frontend", "msg.is_literal_binding")));
+            }
+            return Ok(Expression {
+                id: ExprId::fresh(),
+                kind: ExpressionKind::Unary {
+                    operator: text(minus),
+                    operand: Box::new(Expression {
+                        id: ExprId::fresh(),
+                        kind: expression_atom(inf),
+                        span: inf.span,
+                    }),
+                },
+                span: Span::new(minus.span.start(), inf.span.end()),
+            });
+        }
+        Err(self.error(bn_catalog::text("frontend", "msg.is_test_expected")))
+    }
+
+    fn is_grouped_function_type_start(&self) -> bool {
+        self.symbol(Symbol::LeftParen)
+            && matches!(
+                self.tokens.get(self.index + 1).map(|token| &token.kind),
+                Some(TokenKind::Keyword("FUNCTION"))
+            )
+    }
+
+    fn grouped_function_type_test(&mut self, negated: bool) -> Result<Expression, Diagnostic> {
+        let open_index = self.index;
+        let open_span = self.peek().span;
+        let mut depth = 0_usize;
+        let mut close_index = None;
+        for (offset, token) in self.tokens[open_index..].iter().enumerate() {
+            match token.kind {
+                TokenKind::Symbol(Symbol::LeftParen) => depth += 1,
+                TokenKind::Symbol(Symbol::RightParen) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close_index = Some(open_index + offset);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(close_index) = close_index else {
+            return Err(self.error(bn_catalog::text(
+                "frontend",
+                "msg.is_function_type_unclosed",
+            )));
+        };
+        let inner = &self.tokens[open_index + 1..close_index];
+        let close_span = self.tokens[close_index].span;
+        self.index = close_index + 1;
+        let span = Span::new(open_span.start(), close_span.end());
+        let name = self.tested_name_if_allowed(negated)?;
+        let end = name.as_ref().map_or(span.end(), |tested| tested.span.end());
+        let atom = crate::ast::TypeAtom {
+            name: text(&inner[0]),
+            parts: inner.iter().skip(1).map(text).collect(),
+            dimensions: Vec::new(),
+            span,
+        };
+        Ok(Expression {
+            id: ExprId::fresh(),
+            kind: ExpressionKind::TypeTest {
+                type_ref: crate::ast::TypeReference {
+                    alternatives: vec![atom],
+                    span,
+                },
+                name,
+            },
+            span: Span::new(span.start(), end),
+        })
+    }
+
     fn type_test_start(&self) -> bool {
         matches!(*self.peek_kind(), TokenKind::Identifier(_))
             || matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word,
@@ -472,7 +600,7 @@ impl<'a> ExpressionParser<'a> {
                 | "UINT32" | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT"
                 | "TIMESTAMP" | "STRING" | "DATE" | "TIME" | "TIMEZONE" | "POINTER"))
     }
-    fn type_test(&mut self) -> Result<Expression, Diagnostic> {
+    fn type_test(&mut self, negated: bool) -> Result<Expression, Diagnostic> {
         let first = self.take();
         let mut tokens = vec![first];
         if matches!(&first.kind, TokenKind::Keyword(word) if *word == "POINTER") {
@@ -538,7 +666,7 @@ impl<'a> ExpressionParser<'a> {
             first.span.start(),
             tokens.last().expect("type test token").span.end(),
         );
-        let name = self.tested_name();
+        let name = self.tested_name_if_allowed(negated)?;
         let end = name.as_ref().map_or(span.end(), |name| name.span.end());
         let atom = crate::ast::TypeAtom {
             name: text(first),
@@ -558,21 +686,31 @@ impl<'a> ExpressionParser<'a> {
             span: Span::new(span.start(), end),
         })
     }
-    /// `AS name` after a type test. A type after `AS` converts the result of
-    /// the test and is left to `cast`.
-    fn tested_name(&mut self) -> Option<crate::ast::TestedName> {
-        let [as_word, name] = self.tokens.get(self.index..self.index + 2)? else {
-            return None;
+
+    /// `AS name` after a positive type test; forbidden after `IS NOT`
+    /// (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn tested_name_if_allowed(
+        &mut self,
+        negated: bool,
+    ) -> Result<Option<crate::ast::TestedName>, Diagnostic> {
+        let Some([as_word, name]) = self.tokens.get(self.index..self.index + 2) else {
+            return Ok(None);
         };
         let (TokenKind::Keyword("AS"), TokenKind::Identifier(word)) = (&as_word.kind, &name.kind)
         else {
-            return None;
+            return Ok(None);
         };
+        if negated {
+            return Err(syntax_error(
+                bn_catalog::text("frontend", "msg.is_not_binding"),
+                as_word.span,
+            ));
+        }
         self.index += 2;
-        Some(crate::ast::TestedName {
+        Ok(Some(crate::ast::TestedName {
             name: word.clone(),
             span: name.span,
-        })
+        }))
     }
     fn binary(&self) -> Option<(u8, bool)> {
         let value = match self.peek_kind() {

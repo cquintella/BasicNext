@@ -107,7 +107,7 @@ pub(super) fn is_value(
     classes: &ClassModel,
     pointer_len: Option<u64>,
 ) -> bool {
-    is_value_in_module(value, test, classes, &HashMap::new(), pointer_len)
+    is_value_in_module(value, test, classes, &HashMap::new(), &[], pointer_len)
 }
 
 /// `value IS test`, also resolving library module prefixes so a `LibraryHandle`
@@ -117,6 +117,7 @@ pub(super) fn is_value_in_module(
     test: &str,
     classes: &ClassModel,
     library_modules: &HashMap<ModuleId, String>,
+    functions: &[bn_ir::Function],
     pointer_len: Option<u64>,
 ) -> bool {
     if let Some(ty) = bn_types::scalar_test_type(test) {
@@ -167,10 +168,10 @@ pub(super) fn is_value_in_module(
             matches!(value, Value::Vector(items)
             if test[open + 1..close].parse::<usize>() == Ok(items.len())
                 && items.iter().all(|item| {
-                    is_value_in_module(item, &element, classes, library_modules, None)
+                    is_value_in_module(item, &element, classes, library_modules, functions, None)
                 }))
         }
-        _ => is_opaque_or_object_value(value, test, classes, library_modules),
+        _ => is_opaque_or_object_value(value, test, classes, library_modules, functions),
     }
 }
 
@@ -179,6 +180,7 @@ fn is_opaque_or_object_value(
     test: &str,
     classes: &ClassModel,
     library_modules: &HashMap<ModuleId, String>,
+    functions: &[bn_ir::Function],
 ) -> bool {
     match value {
         Value::File(_) => is_host_file_type(test),
@@ -202,6 +204,17 @@ fn is_opaque_or_object_value(
                 classes.is_upcast(&identity, test)
             }),
         Value::Object { class, .. } => classes.is_upcast(class, test),
+        Value::Function(name) => functions
+            .iter()
+            .find(|function| function.name == name.as_ref())
+            .is_some_and(|function| {
+                let parameters: Vec<Type> = function
+                    .parameters
+                    .iter()
+                    .map(|parameter| parameter.ty.clone())
+                    .collect();
+                bn_types::function_type_test_name(&parameters, &function.return_type) == test
+            }),
         Value::Record { record } => record.type_name().as_ref() == test,
         _ => false,
     }

@@ -593,7 +593,6 @@ crates/bn_frontend/src/parser/declarations.rs	prose	module constants require a l
 crates/bn_frontend/src/parser/declarations.rs	prose	unexpected token after declaration name
 crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
-crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- require an assignment target (an identifier, member, or index)
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	NEW requires a numeric type or CLASS name

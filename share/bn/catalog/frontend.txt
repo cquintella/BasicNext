@@ -137,6 +137,10 @@ msg.native_handle_no_fields = native handle class '{class}' cannot declare insta
 msg.native_handle_no_static_var = native handle class '{class}' cannot declare STATIC variable '{field}'
 msg.native_handle_no_destructor = native handle class '{class}' cannot declare a BN DESTRUCTOR
 msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle class '{base}'
+msg.is_non_associative = IS is non-associative; parenthesize the left test
+msg.is_not_binding = IS NOT cannot bind a tested name with AS
+msg.is_test_expected = expected a type or NULL, NA, EOF, NAN, INF, -INF after IS
+msg.is_function_type_unclosed = expected ')' to close function type test
 
 # Language version directive (//use_version=X.Y.Z, 0.7.0).
 msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {toolchain})
@@ -171,3 +175,5 @@ msg.function_value_not_method = value or module FUNCTION (not an instance method
 msg.instance_method_found = instance method '{name}'
 msg.member_access = member access
 msg.super_method_required = SUPER.{name} must name an ancestor instance method
+msg.increment_target = ++ and -- require an assignment target (an identifier, member, or index)
+msg.is_literal_binding = expected a type test before AS; NULL, NA, EOF, NAN and INF cannot bind a name

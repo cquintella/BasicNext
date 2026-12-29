@@ -258,10 +258,14 @@ or-expression        = xor-expression { "OR" xor-expression } ;
 xor-expression       = and-expression { "XOR" and-expression } ;
 and-expression       = equality-expression { "AND" equality-expression } ;
 equality-expression  = is-expression { ( "=" | "<>" ) is-expression } ;
-is-expression        = comparison-expression [ "IS" [ "NOT" ] is-test ] ;
-is-test              = data-type [ "AS" identifier ] | "NULL" | "NA" | "EOF" | "NAN" | "INF"
-                       | "-" "INF" ;
-                       (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`". *)
+is-expression        = comparison-expression [ "IS" ( "NOT" is-negated-test | is-test ) ] ;
+is-test              = is-type-test [ "AS" identifier ] | is-literal-test ;
+is-negated-test      = is-type-test | is-literal-test ;
+is-type-test         = scalar-type | vector-type | pointer-type | grouped-function-type | named-type ;
+is-literal-test      = "NULL" | "NA" | "EOF" | "NAN" | "INF" | "-" "INF" ;
+                       (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`".
+                          0.7.8: IS is non-associative, IS NOT does not take AS identifier,
+                          and WEAK is not an is-test (BDFL decision, 2026-12-29). *)
                        (* 0.7.7: "AS" identifier names the tested value where
                           the test narrows; see 0.7.md, "Naming the tested
                           value". Parenthesize the test to apply a cast-suffix,
@@ -279,10 +283,10 @@ bare-new-first-suffix = member-suffix | cast-suffix ;
 postfix-suffix       = call-suffix | member-suffix | index-suffix | cast-suffix ;
 increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new value *)
                      | assignment-target ( "++" | "--" ) ;      (* postfix: old value *)
-                       (* 0.6.0 (S1'): the operand is an assignment-target (a
-                          binding, member or element), never a literal, call
-                          result or cast; parentheses are transparent; not
-                          chainable (i++++, ++i++ and ++++i are syntax errors). *)
+                       (* 0.6.0 (S1'): the operand is a direct assignment-target
+                          (a binding, member or element), never a literal, parenthesized
+                          expression, call result or cast; not chainable (i++++, ++i++
+                          and ++++i are syntax errors; BDFL decision, 2026-12-29). *)
 call-expression      = primary { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix }
                      | bare-new-expression bare-new-first-suffix

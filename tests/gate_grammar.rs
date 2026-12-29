@@ -151,6 +151,8 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "TRUE = x IS INTEGER"),
         ("expression", "x IS INTEGER <> FALSE"),
         ("expression", "(x IS INTEGER) AS STRING"),
+        ("expression", "f IS (FUNCTION(INTEGER) AS INTEGER)"),
+        ("expression", "f IS (FUNCTION(INTEGER) AS INTEGER) AS cb"),
         ("statement", "LET x AS INTEGER = 1\n"),
         ("statement", "LET r AS VOID OR Error = F()\n"),
         ("statement", "MakeBox().p = p\n"),
@@ -177,6 +179,11 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "ASYNC f(1)"),
         ("expression", "ASYNC f(1) + ASYNC g(2) h(3)"),
         ("expression", "x IS INTEGER AS STRING"),
+        ("expression", "x IS INTEGER IS BOOLEAN"),
+        ("expression", "x IS NOT INTEGER AS n"),
+        ("expression", "x IS WEAK Box"),
+        ("expression", "(x)++"),
+        ("expression", "++(x)"),
         ("expression", "x++.y"),
     ] {
         let rejected = check_snippet(&cfg, rule, snippet).expect("check snippet");

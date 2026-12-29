@@ -767,6 +767,14 @@ impl Builder<'_> {
                     {
                         resolved.type_name.clone()
                     }
+                    Some(resolved)
+                        if let Type::Function {
+                            parameters,
+                            return_type,
+                        } = &resolved.ty =>
+                    {
+                        bn_types::function_type_test_name(parameters, return_type)
+                    }
                     // An imported type is tested by identity, whatever the import
                     // alias: `#<module>.<Name>`, which its objects, its handles
                     // and the class model carry. A type of the program may have

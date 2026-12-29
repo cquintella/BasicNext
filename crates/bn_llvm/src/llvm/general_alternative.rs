@@ -39,6 +39,16 @@ pub(crate) fn tag(member: &Type) -> LlvmOperand {
     ))
 }
 
+fn function_signature_operand(member: &Type) -> LlvmOperand {
+    match member {
+        Type::Function {
+            parameters,
+            return_type,
+        } => LlvmOperand::int(bn_types::function_signature_id(parameters, return_type)),
+        _ => LlvmOperand::int(0),
+    }
+}
+
 /// The member a value of type `from` is stored as: itself, or the member a
 /// numeric literal takes (0.7.md, "Numeric literals in alternative types").
 pub(crate) fn stored_member<'a>(from: &'a Type, members: &'a [Type]) -> &'a Type {
@@ -69,6 +79,7 @@ pub(crate) fn wrap(
     let source = llvm_type(from);
     let (pointer, payload) = match member {
         Type::String => (operand, LlvmOperand::int(0)),
+        Type::Function { .. } => (operand, function_signature_operand(member)),
         _ if pointer_payload_member(member) => (operand, LlvmOperand::int(0)),
         _ if vector_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
@@ -285,7 +296,7 @@ fn widen_dedicated(
                 layout(),
                 LlvmOperand::reg(reg("withptr")),
                 I64,
-                LlvmOperand::int(0),
+                function_signature_operand(held),
                 2,
             ),
         );
@@ -678,9 +689,46 @@ pub(crate) fn emit_is(
         );
         return;
     }
-    let tested = tested_member(members, test_name, test_ty).map_or(LlvmOperand::int(-1), tag);
+    let Some(member) = tested_member(members, test_name, test_ty) else {
+        text.assign(
+            format!("v{id}"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                I32,
+                LlvmOperand::reg(reg("tag")),
+                LlvmOperand::int(-1),
+            ),
+        );
+        return;
+    };
+    if matches!(member, Type::Function { .. }) {
+        text.assign(
+            reg("tagmatch"),
+            LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+        );
+        text.assign(reg("sig"), LlvmInst::extract(layout(), value_reg(left), 2));
+        text.assign(
+            reg("sigmatch"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                I64,
+                LlvmOperand::reg(reg("sig")),
+                function_signature_operand(member),
+            ),
+        );
+        text.assign(
+            format!("v{id}"),
+            LlvmInst::binary(
+                crate::ir::BinaryOp::And,
+                I1,
+                LlvmOperand::reg(reg("tagmatch")),
+                LlvmOperand::reg(reg("sigmatch")),
+            ),
+        );
+        return;
+    }
     text.assign(
         format!("v{id}"),
-        LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tested),
+        LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
     );
 }

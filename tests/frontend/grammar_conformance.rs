@@ -20,6 +20,78 @@ use crate::support::{TestDir, assert_all_print, bnc, bni, run};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
+const PARITY_PROGRAM: &str = r"
+STRUCT Cell
+    n AS INTEGER = 0
+END STRUCT
+
+CLASS Holder
+    PUBLIC c AS Cell
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeHolder() AS Holder
+    RETURN NEW Holder()
+END FUNCTION
+
+FUNCTION Done() AS VOID OR Error
+    RETURN
+END FUNCTION
+
+FUNCTION PARALLEL(v AS INTEGER) AS INTEGER
+    RETURN v * 2
+END FUNCTION
+
+CLASS SYSTEM
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+END CLASS
+
+FUNCTION Inc(v AS INTEGER) AS INTEGER
+    RETURN v + 1
+END FUNCTION
+
+FUNCTION Flag(b AS BOOLEAN) AS INTEGER
+    IF b THEN
+        RETURN 1
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET x AS INTEGER OR NULL = 42
+    PRINT x IS INTEGER = TRUE
+    PRINT TRUE = x IS INTEGER
+    PRINT x IS NULL <> TRUE
+    PRINT (x IS INTEGER) AS STRING
+    LET For AS INTEGER = 7
+    PRINT For
+    LET sys AS SYSTEM = NEW SYSTEM(PARALLEL(5))
+    PRINT sys.id
+    LET fnOpt AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = Inc
+    IF fnOpt IS (FUNCTION(INTEGER) AS INTEGER) AS cb THEN
+        PRINT cb(41)
+    END IF
+    LET fnNull AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = NULL
+    PRINT fnNull IS (FUNCTION(INTEGER) AS INTEGER), fnNull IS NOT (FUNCTION(INTEGER) AS INTEGER)
+    LET fnMulti AS (FUNCTION(INTEGER) AS INTEGER) OR (FUNCTION(BOOLEAN) AS INTEGER) OR NULL = Inc
+    PRINT fnMulti IS (FUNCTION(INTEGER) AS INTEGER), fnMulti IS (FUNCTION(BOOLEAN) AS INTEGER)
+    fnMulti = Flag
+    PRINT fnMulti IS (FUNCTION(INTEGER) AS INTEGER)
+    IF fnMulti IS (FUNCTION(BOOLEAN) AS INTEGER) AS f2 THEN
+        PRINT f2(TRUE)
+    END IF
+    LET c AS Cell
+    c.n = 9
+    MakeHolder().c = c
+    LET d AS VOID OR Error = Done()
+    PRINT d IS Error = FALSE
+END FUNCTION
+";
+
 fn parse_expr(source: &str) -> Result<Expression, String> {
     let file = SourceFile::new("<grammar-conformance>", source);
     let tokens = lex(&file).map_err(|d| d.message.into_string())?;
@@ -81,58 +153,12 @@ fn grammar_conformance_precedence_and_parity() {
         "cast suffix after x++ must be rejected"
     );
     assert_unary_and_increment_postfix_conformance();
+    assert_is_and_increment_strict_conformance();
 
-    let program = r"
-STRUCT Cell
-    n AS INTEGER = 0
-END STRUCT
-
-CLASS Holder
-    PUBLIC c AS Cell
-    PUBLIC FUNCTION CONSTRUCTOR()
-    END FUNCTION
-END CLASS
-
-FUNCTION MakeHolder() AS Holder
-    RETURN NEW Holder()
-END FUNCTION
-
-FUNCTION Done() AS VOID OR Error
-    RETURN
-END FUNCTION
-
-FUNCTION PARALLEL(v AS INTEGER) AS INTEGER
-    RETURN v * 2
-END FUNCTION
-
-CLASS SYSTEM
-    PUBLIC id AS INTEGER = 0
-    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
-        SELF.id = id
-    END FUNCTION
-END CLASS
-
-FUNCTION Start() AS VOID
-    LET x AS INTEGER OR NULL = 42
-    PRINT x IS INTEGER = TRUE
-    PRINT TRUE = x IS INTEGER
-    PRINT x IS NULL <> TRUE
-    PRINT (x IS INTEGER) AS STRING
-    LET For AS INTEGER = 7
-    PRINT For
-    LET sys AS SYSTEM = NEW SYSTEM(PARALLEL(5))
-    PRINT sys.id
-    LET c AS Cell
-    c.n = 9
-    MakeHolder().c = c
-    LET d AS VOID OR Error = Done()
-    PRINT d IS Error = FALSE
-END FUNCTION
-";
     assert_all_print(
         "grammar-conformance-ok",
-        program,
-        "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\nTRUE\n",
+        PARITY_PROGRAM,
+        "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\n42\nFALSE TRUE\nTRUE FALSE\nFALSE\n1\nTRUE\n",
     );
     assert_rejected_conformance_parity();
 }
@@ -205,6 +231,69 @@ fn assert_unary_and_increment_postfix_conformance() {
     );
 }
 
+fn assert_is_and_increment_strict_conformance() {
+    assert!(
+        parse_expr("x IS INTEGER IS BOOLEAN").is_err(),
+        "chained IS must be rejected"
+    );
+    assert!(
+        parse_expr("x IS NOT INTEGER IS BOOLEAN").is_err(),
+        "chained IS after IS NOT must be rejected"
+    );
+    assert!(
+        parse_expr("(x IS INTEGER) IS BOOLEAN").is_ok(),
+        "parenthesized (x IS INTEGER) IS BOOLEAN must parse"
+    );
+    assert!(
+        parse_expr("x IS INTEGER = y IS INTEGER").is_ok(),
+        "x IS INTEGER = y IS INTEGER must parse"
+    );
+    assert!(
+        parse_expr("x IS 1 + 2").is_err(),
+        "arbitrary expression after IS must be rejected"
+    );
+    assert!(
+        parse_expr("x IS \"abc\"").is_err(),
+        "string literal after IS must be rejected"
+    );
+    assert!(
+        parse_expr("x IS NOT NOT NULL").is_err(),
+        "double NOT after IS must be rejected"
+    );
+    assert!(
+        parse_expr("x IS NOT INTEGER AS n").is_err(),
+        "IS NOT T AS name must be rejected"
+    );
+    assert!(
+        parse_expr("x IS WEAK Box").is_err(),
+        "WEAK in is-test must be rejected"
+    );
+    assert!(
+        parse_expr("f IS (FUNCTION(INTEGER) AS INTEGER)").is_ok(),
+        "grouped function type in is-test must parse"
+    );
+    assert!(
+        parse_expr("f IS (FUNCTION(INTEGER) AS INTEGER) AS cb").is_ok(),
+        "grouped function type with AS name must parse"
+    );
+    assert!(
+        parse_expr("f IS NOT (FUNCTION(INTEGER) AS INTEGER)").is_ok(),
+        "negated grouped function type must parse"
+    );
+    assert!(
+        parse_expr("f IS NOT (FUNCTION(INTEGER) AS INTEGER) AS cb").is_err(),
+        "negated grouped function type with AS name must be rejected"
+    );
+    assert!(
+        parse_expr("(x)++").is_err(),
+        "parenthesized (x)++ must be rejected"
+    );
+    assert!(
+        parse_expr("++(x)").is_err(),
+        "parenthesized ++(x) must be rejected"
+    );
+}
+
 fn assert_rejected_conformance_parity() {
     let cases = [
         (
@@ -220,6 +309,31 @@ fn assert_rejected_conformance_parity() {
         (
             "postfix-after-increment",
             "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT x++ AS STRING\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "chained-is",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER IS BOOLEAN\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "is-arbitrary-expr",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS 1 + 2\nEND FUNCTION\n",
+            "E0100",
+        ),
+        (
+            "is-not-as-name",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    IF x IS NOT INTEGER AS n THEN PRINT 1\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "parenthesized-postfix-inc",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT (x)++\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "parenthesized-prefix-inc",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT ++(x)\nEND FUNCTION\n",
             "E0101",
         ),
     ];
