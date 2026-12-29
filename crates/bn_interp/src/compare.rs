@@ -208,15 +208,71 @@ fn is_opaque_or_object_value(
             .iter()
             .find(|function| function.name == name.as_ref())
             .is_some_and(|function| {
+                let owner_module = function_owner_module(&function.name);
                 let parameters: Vec<Type> = function
                     .parameters
                     .iter()
-                    .map(|parameter| parameter.ty.clone())
+                    .map(|parameter| qualify_function_sig_type(&parameter.ty, owner_module))
                     .collect();
-                bn_types::function_type_test_name(&parameters, &function.return_type) == test
+                let return_type = qualify_function_sig_type(&function.return_type, owner_module);
+                bn_types::function_type_test_name(&parameters, &return_type) == test
             }),
         Value::Record { record } => record.type_name().as_ref() == test,
         _ => false,
+    }
+}
+
+fn function_owner_module(name: &str) -> Option<bn_types::ModuleId> {
+    let rest = name.strip_prefix(bn_ir::names::MODULE_PREFIX)?;
+    let (digits, _) = rest.split_once('.')?;
+    digits.parse::<u32>().ok().map(bn_types::ModuleId)
+}
+
+fn qualify_function_sig_type(ty: &Type, owner_module: Option<bn_types::ModuleId>) -> Type {
+    let Some(module) = owner_module else {
+        return ty.clone();
+    };
+    match ty {
+        Type::Named(name)
+            if !name.contains(['.', '#'])
+                && !matches!(
+                    name.as_str(),
+                    "DATE" | "TIME" | "TIMEZONE" | "Error" | "Task" | "VOID"
+                ) =>
+        {
+            Type::ImportedNamed {
+                module,
+                name: name.clone(),
+            }
+        }
+        Type::Alternative(members) => Type::Alternative(
+            members
+                .iter()
+                .map(|member| qualify_function_sig_type(member, owner_module))
+                .collect(),
+        ),
+        Type::Function {
+            parameters,
+            return_type,
+        } => Type::Function {
+            parameters: parameters
+                .iter()
+                .map(|parameter| qualify_function_sig_type(parameter, owner_module))
+                .collect(),
+            return_type: Box::new(qualify_function_sig_type(return_type, owner_module)),
+        },
+        Type::Vector {
+            element,
+            dimensions,
+        } => Type::Vector {
+            element: Box::new(qualify_function_sig_type(element, owner_module)),
+            dimensions: dimensions.clone(),
+        },
+        Type::Pointer { element, length } => Type::Pointer {
+            element: Box::new(qualify_function_sig_type(element, owner_module)),
+            length: *length,
+        },
+        _ => ty.clone(),
     }
 }
 

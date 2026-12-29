@@ -61,6 +61,10 @@ FUNCTION Flag(b AS BOOLEAN) AS INTEGER
     RETURN 0
 END FUNCTION
 
+FUNCTION MakeAlt() AS INTEGER OR STRING
+    RETURN 7
+END FUNCTION
+
 FUNCTION Start() AS VOID
     LET x AS INTEGER OR NULL = 42
     PRINT x IS INTEGER = TRUE
@@ -84,6 +88,8 @@ FUNCTION Start() AS VOID
     IF fnMulti IS (FUNCTION(BOOLEAN) AS INTEGER) AS f2 THEN
         PRINT f2(TRUE)
     END IF
+    LET fnAlt AS (FUNCTION() AS STRING OR INTEGER) OR NULL = MakeAlt
+    PRINT fnAlt IS (FUNCTION() AS INTEGER OR STRING), fnAlt IS (FUNCTION() AS STRING OR INTEGER)
     LET c AS Cell
     c.n = 9
     MakeHolder().c = c
@@ -158,7 +164,7 @@ fn grammar_conformance_precedence_and_parity() {
     assert_all_print(
         "grammar-conformance-ok",
         PARITY_PROGRAM,
-        "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\n42\nFALSE TRUE\nTRUE FALSE\nFALSE\n1\nTRUE\n",
+        "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\n42\nFALSE TRUE\nTRUE FALSE\nFALSE\n1\nTRUE TRUE\nTRUE\n",
     );
     assert_all_print("grammar-conformance-multiline", MULTILINE_PROGRAM, "12\n");
     assert_all_print(
@@ -169,9 +175,11 @@ fn grammar_conformance_precedence_and_parity() {
     assert_all_print(
         "grammar-conformance-module-const-expr",
         MODULE_CONST_EXPR_PROGRAM,
-        "65536 65536 131073 -15\nTRUE 0.03 bn-15 2147483648\n",
+        "65536 65536 131073 -15\nTRUE 0.03 bn-15 2147483648\nTRUE TRUE TRUE 2147483647 2147483647\n",
     );
     assert_cross_module_const_expr_parity();
+    assert_cross_module_function_is_parity();
+    assert_audit_security_limits();
     assert_rejected_conformance_parity();
 }
 
@@ -321,6 +329,22 @@ fn assert_is_and_increment_strict_conformance() {
         parse_expr("SUPER.Speak(1)").is_ok(),
         "SUPER.Speak(1) call must parse"
     );
+    for (expr, reason) in [
+        ("x IS INTEGER + 1", "binary arithmetic after IS"),
+        ("x IS INTEGER < 5", "ordering comparison after IS"),
+        ("a = b IS INTEGER + 1", "arithmetic after RHS IS"),
+        ("x IS (FUNCTION)", "malformed grouped function type in IS"),
+        (
+            "x IS (FUNCTION() GARBAGE)",
+            "garbage token inside grouped function type in IS",
+        ),
+        (
+            "x IS (FUNCTION(INTEGER,) AS INTEGER)",
+            "trailing comma inside grouped function type in IS",
+        ),
+    ] {
+        assert!(parse_expr(expr).is_err(), "{reason} must be rejected");
+    }
 }
 
 const MULTILINE_PROGRAM: &str = r"
@@ -384,10 +408,18 @@ CONST FLAG AS BOOLEAN = NOT FALSE AND (BASE = 65536)
 CONST SCALE AS FLOAT = 1.5e-2 * 2.0
 CONST GREET AS STRING = "bn" + "-" + ((10 + 5) AS STRING)
 CONST BOUND AS INT64 = MAX_INT32 + 1
+CONST POS_INF AS FLOAT = INF
+CONST NEG_INF AS FLOAT = -INF
+CONST COPY_INF AS FLOAT = POS_INF
+CONST LOGICAL_SHR AS INTEGER = (-1) SHR 1
+CONST THIRD_F32 AS FLOAT32 = 1.0 / 3.0
 
 FUNCTION Start() AS VOID
+    LET rtNeg AS INTEGER = -1
+    LET rtF32 AS FLOAT32 = (1.0 / 3.0) AS FLOAT32
     PRINT BASE, MASK, DOUBLE, NEG
     PRINT FLAG, SCALE, GREET, BOUND
+    PRINT POS_INF = INF, NEG_INF = -INF, COPY_INF = INF AND THIRD_F32 = rtF32, LOGICAL_SHR, rtNeg SHR 1
 END FUNCTION
 "#;
 
@@ -527,51 +559,244 @@ const REJECTED_CASES: &[(&str, &str, &str)] = &[
         "FUNCTION F() AS INTEGER\n    RETURN 1\nEND FUNCTION\nCONST BAD AS INTEGER = F()\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
         "TYPE_MISMATCH",
     ),
+    (
+        "module-const-int-to-float",
+        "CONST BAD AS FLOAT = 1 + 2\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float-to-int-ref",
+        "CONST A AS FLOAT = 1.0 + 2.0\nCONST B AS INTEGER = A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-int64-to-int8-ref",
+        "CONST A AS INT64 = 5\nCONST B AS INT8 = A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float32-to-float64-ref",
+        "CONST A AS FLOAT32 = 1.0 / 3.0\nCONST B AS FLOAT64 = A\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float-literal-overflow",
+        "CONST BAD AS BOOLEAN = 1e400 = INF\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-float-mul-overflow",
+        "CONST BAD AS FLOAT = 1e308 * 10.0\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-shl-bit-loss",
+        "CONST BAD AS INTEGER = ((1 SHL 15) SHL 15) SHL 2\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "is-plus-precedence-leak",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER + 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "is-less-than-precedence-leak",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER < 5\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "is-rhs-plus-precedence-leak",
+        "FUNCTION Start() AS VOID\n    LET a AS BOOLEAN = FALSE\n    LET b AS INTEGER OR NULL = 1\n    PRINT a = b IS INTEGER + 1\nEND FUNCTION\n",
+        "E0101",
+    ),
+    (
+        "is-grouped-fn-malformed",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS (FUNCTION)\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "is-grouped-fn-garbage",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS (FUNCTION() GARBAGE)\nEND FUNCTION\n",
+        "E0100",
+    ),
+    (
+        "is-grouped-fn-trailing-comma",
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS (FUNCTION(INTEGER,) AS INTEGER)\nEND FUNCTION\n",
+        "E0100",
+    ),
 ];
 
-fn assert_cross_module_const_expr_parity() {
-    let dir = TestDir::new("gram-conform-cross-const").expect("dir");
-    fs::write(
-        dir.join("ConstLib.bn"),
-        "EXPORT CONST UNIT AS INTEGER = 1_024\nEXPORT CONST PAGE AS INTEGER = UNIT * 4\n",
-    )
-    .expect("write ConstLib.bn");
-    let main = dir.join("main.bn");
-    fs::write(
-        &main,
-        "IMPORT ConstLib AS Lib\nCONST TOTAL AS INTEGER = Lib.PAGE * 2 + Lib.UNIT\nFUNCTION Start() AS VOID\n    PRINT Lib.PAGE, TOTAL\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    let expected = "4096 9216\n";
-    let out = run(bni().arg("run").arg(&main), None, TIMEOUT).expect("bni run");
+fn assert_dir_prints_all_modes(dir: &TestDir, main: &std::path::Path, tag: &str, expected: &str) {
+    let out = run(bni().arg("run").arg(main), None, TIMEOUT).expect("bni run");
     assert!(
         out.status.success(),
-        "bni: {}",
+        "{tag} bni: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
         expected,
-        "bni output for cross-module const expression"
+        "{tag} bni output"
     );
     for (idx, opts) in [&[][..], &["--dynamic-libraries"]].iter().enumerate() {
-        let bin = dir.join(format!("const_cross_{idx}{}", std::env::consts::EXE_SUFFIX));
+        let bin = dir.join(format!("{tag}_{idx}{}", std::env::consts::EXE_SUFFIX));
         let mut cmd = bnc();
-        cmd.args(*opts).arg(&main).arg("-o").arg(&bin);
+        cmd.args(*opts).arg(main).arg("-o").arg(&bin);
         let compile_out = run(&mut cmd, None, TIMEOUT).expect("bnc");
         assert!(
             compile_out.status.success(),
-            "bnc {opts:?}: {}",
+            "{tag} bnc {opts:?}: {}",
             String::from_utf8_lossy(&compile_out.stderr)
         );
         let ran = run(&mut std::process::Command::new(&bin), None, TIMEOUT).expect("run bin");
-        assert!(ran.status.success(), "bnc {opts:?} binary exited non-zero");
+        assert!(ran.status.success(), "{tag} bnc {opts:?} exited non-zero");
         assert_eq!(
             String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
             expected,
-            "bnc {opts:?} output for cross-module const expression"
+            "{tag} bnc {opts:?} output"
         );
     }
+}
+
+fn assert_dir_rejected_all_tools(dir: &TestDir, main: &std::path::Path, label: &str, code: &str) {
+    let check = run(bni().arg("check").arg(main), None, TIMEOUT).expect("bni check");
+    assert!(
+        !check.status.success(),
+        "case {label}: bni check accepted invalid program"
+    );
+    let check_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    )
+    .replace("\r\n", "\n");
+    assert!(
+        check_out.contains(code),
+        "case {label}: expected {code}, got:\n{check_out}"
+    );
+    let run_out = run(bni().arg("run").arg(main), None, TIMEOUT).expect("bni run");
+    assert!(
+        !run_out.status.success(),
+        "case {label}: bni run accepted invalid program"
+    );
+    let run_err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&run_out.stdout),
+        String::from_utf8_lossy(&run_out.stderr)
+    )
+    .replace("\r\n", "\n");
+    assert_eq!(run_err, check_out, "case {label}: bni run vs bni check");
+
+    let bin = dir.join(format!("out_{label}{}", std::env::consts::EXE_SUFFIX));
+    let compile = run(bnc().arg(main).arg("-o").arg(&bin), None, TIMEOUT).expect("bnc");
+    assert!(
+        !compile.status.success(),
+        "case {label}: bnc accepted invalid program"
+    );
+    let compile_err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    )
+    .replace("\r\n", "\n");
+    assert_eq!(compile_err, check_out, "case {label}: bnc vs bni check");
+}
+
+fn assert_cross_module_const_expr_parity() {
+    let dir = TestDir::new("gram-conform-cross-const").expect("dir");
+    fs::write(
+        dir.join("ConstLib.bn"),
+        "CONST SECRET AS INTEGER = 42\nEXPORT CONST UNIT AS INTEGER = 1_024\nEXPORT CONST PAGE AS INTEGER = UNIT * 4\nEXPORT CONST PUB_FROM_PRIVATE AS INTEGER = SECRET * 2\nEXPORT CONST THREE AS FLOAT = 1.0 + 2.0\n",
+    )
+    .expect("write ConstLib.bn");
+    let main = dir.join("main.bn");
+    fs::write(
+        &main,
+        "IMPORT ConstLib AS Lib\nCONST TOTAL AS INTEGER = Lib.PAGE * 2 + Lib.UNIT\nFUNCTION Start() AS VOID\n    PRINT Lib.PAGE, TOTAL, Lib.PUB_FROM_PRIVATE, Lib.THREE\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_dir_prints_all_modes(&dir, &main, "const_cross", "4096 9216 84 3.0\n");
+
+    let bad_private = dir.join("bad_private.bn");
+    fs::write(
+        &bad_private,
+        "IMPORT ConstLib AS Lib\nCONST STOLEN AS INTEGER = Lib.SECRET\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+    )
+    .expect("write bad_private.bn");
+    assert_dir_rejected_all_tools(&dir, &bad_private, "cross-const-private", "TYPE_MISMATCH");
+
+    let bad_type = dir.join("bad_type.bn");
+    fs::write(
+        &bad_type,
+        "IMPORT ConstLib AS Lib\nCONST WRONG AS INTEGER = Lib.THREE\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+    )
+    .expect("write bad_type.bn");
+    assert_dir_rejected_all_tools(&dir, &bad_type, "cross-const-float-to-int", "TYPE_MISMATCH");
+}
+
+fn assert_cross_module_function_is_parity() {
+    let dir = TestDir::new("gram-conform-cross-fn-is").expect("dir");
+    fs::write(
+        dir.join("FuncLib.bn"),
+        "EXPORT CLASS Foo\n    PUBLIC tag AS INTEGER = 77\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\nEXPORT FUNCTION MakeFoo() AS Foo\n    RETURN NEW Foo()\nEND FUNCTION\n",
+    )
+    .expect("write FuncLib.bn");
+    let main = dir.join("main.bn");
+    fs::write(
+        &main,
+        "IMPORT FuncLib AS Lib\nFUNCTION Start() AS VOID\n    LET cb AS (FUNCTION() AS Lib.Foo) OR NULL = Lib.MakeFoo\n    PRINT cb IS (FUNCTION() AS Lib.Foo)\n    IF cb IS (FUNCTION() AS Lib.Foo) AS f THEN\n        PRINT f().tag\n    END IF\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    assert_dir_prints_all_modes(&dir, &main, "fn_is_cross", "TRUE\n77\n");
+}
+
+fn assert_audit_security_limits() {
+    use std::fmt::Write as _;
+
+    // 1. Deeply nested FUNCTION type exceeds NESTING_DEPTH without stack overflow.
+    let mut nested_decl = String::from("FUNCTION Start() AS VOID\n    LET f AS ");
+    for _ in 0..300 {
+        nested_decl.push_str("FUNCTION() AS ");
+    }
+    nested_decl.push_str("INTEGER\nEND FUNCTION\n");
+    let dir = TestDir::new("gram-conform-audit-limits").expect("dir");
+    let nested_decl_path = dir.join("nested_decl.bn");
+    fs::write(&nested_decl_path, &nested_decl).expect("write nested_decl");
+    assert_dir_rejected_all_tools(
+        &dir,
+        &nested_decl_path,
+        "nested-fn-type-decl",
+        "NESTING_TOO_DEEP",
+    );
+
+    let mut nested_is = String::from(
+        "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS (",
+    );
+    for _ in 0..300 {
+        nested_is.push_str("FUNCTION() AS ");
+    }
+    nested_is.push_str("INTEGER)\nEND FUNCTION\n");
+    let nested_is_path = dir.join("nested_is.bn");
+    fs::write(&nested_is_path, &nested_is).expect("write nested_is");
+    assert_dir_rejected_all_tools(
+        &dir,
+        &nested_is_path,
+        "nested-fn-type-is",
+        "NESTING_TOO_DEEP",
+    );
+
+    // 2. Cumulative module string-constant memory bomb exceeds 4 MiB total budget.
+    let mut bomb = String::from("CONST S0 AS STRING = \"a\"\n");
+    for i in 1..=19 {
+        let _ = writeln!(bomb, "CONST S{i} AS STRING = S{} + S{}", i - 1, i - 1);
+    }
+    for j in 0..10 {
+        let _ = writeln!(bomb, "CONST B{j} AS STRING = S19 + S19");
+    }
+    bomb.push_str("FUNCTION Start() AS VOID\nEND FUNCTION\n");
+    let bomb_path = dir.join("const_string_bomb.bn");
+    fs::write(&bomb_path, &bomb).expect("write bomb");
+    assert_dir_rejected_all_tools(&dir, &bomb_path, "const-string-bomb", "TYPE_MISMATCH");
 }
 
 fn assert_rejected_conformance_parity() {

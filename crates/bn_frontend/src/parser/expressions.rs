@@ -35,7 +35,7 @@ impl<'a> ExpressionParser<'a> {
             if precedence < minimum {
                 break;
             }
-            if self.keyword("IS") && last_was_is {
+            if last_was_is && precedence >= 5 {
                 return Err(self.error(bn_catalog::text("frontend", "msg.is_non_associative")));
             }
             let operator = text(self.take());
@@ -593,18 +593,13 @@ impl<'a> ExpressionParser<'a> {
                 "msg.is_function_type_unclosed",
             )));
         };
-        let inner = &self.tokens[open_index + 1..close_index];
-        let close_span = self.tokens[close_index].span;
+        let slice = &self.tokens[open_index..=close_index];
+        let atom =
+            type_references::parse_grouped_function_type_slice(slice, self.depth, open_span)?;
+        let span = atom.span;
         self.index = close_index + 1;
-        let span = Span::new(open_span.start(), close_span.end());
         let name = self.tested_name_if_allowed(negated)?;
         let end = name.as_ref().map_or(span.end(), |tested| tested.span.end());
-        let atom = crate::ast::TypeAtom {
-            name: text(&inner[0]),
-            parts: inner.iter().skip(1).map(text).collect(),
-            dimensions: Vec::new(),
-            span,
-        };
         Ok(Expression {
             id: ExprId::fresh(),
             kind: ExpressionKind::TypeTest {

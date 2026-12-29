@@ -136,24 +136,36 @@ impl IntegerType {
     }
 }
 
+/// Depth ceiling for canonical type formatting to prevent stack overflow on pathological nesting.
+const MAX_TYPE_FORMAT_DEPTH: usize = 512;
+
 /// The canonical `IS` test name of a `Type::Function` (`FUNCTION(INT32) AS INT32`).
 /// Both the frontend lowering and the backends use this single representation.
 #[must_use]
 pub fn function_type_test_name(parameters: &[Type], return_type: &Type) -> String {
-    let mut rendered = String::from("FUNCTION");
-    rendered.push('(');
+    let mut rendered = String::new();
+    write_function_type(&mut rendered, parameters, return_type, 0);
+    rendered
+}
+
+fn write_function_type(out: &mut String, parameters: &[Type], return_type: &Type, depth: usize) {
+    if depth >= MAX_TYPE_FORMAT_DEPTH {
+        out.push_str("UNKNOWN");
+        return;
+    }
+    out.push_str("FUNCTION");
+    out.push('(');
     for (index, parameter) in parameters.iter().enumerate() {
         if index > 0 {
-            rendered.push_str(", ");
+            out.push_str(", ");
         }
-        write_canonical_type(&mut rendered, parameter);
+        write_canonical_type(out, parameter, depth + 1);
     }
-    rendered.push(')');
-    rendered.push(' ');
-    rendered.push_str("AS");
-    rendered.push(' ');
-    write_canonical_type(&mut rendered, return_type);
-    rendered
+    out.push(')');
+    out.push(' ');
+    out.push_str("AS");
+    out.push(' ');
+    write_canonical_type(out, return_type, depth + 1);
 }
 
 /// Deterministic 64-bit signature identity for a `Type::Function`, stored in the
@@ -177,7 +189,11 @@ fn write_host_type(out: &mut String, capability: &str) {
     out.push_str(capability);
 }
 
-fn write_canonical_type(out: &mut String, ty: &Type) {
+fn write_canonical_type(out: &mut String, ty: &Type, depth: usize) {
+    if depth >= MAX_TYPE_FORMAT_DEPTH {
+        out.push_str("UNKNOWN");
+        return;
+    }
     match ty {
         Type::Named(name) | Type::TypeName(name) => out.push_str(name),
         Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
@@ -212,31 +228,42 @@ fn write_canonical_type(out: &mut String, ty: &Type) {
             out.push_str(&id.0.to_string());
         }
         Type::Alternative(alternatives) => {
-            for (index, member) in alternatives.iter().enumerate() {
+            // Alternative membership is order-independent (0.7.md), so sort
+            // canonical member spellings before joining.
+            let mut members: Vec<String> = alternatives
+                .iter()
+                .map(|member| {
+                    let mut rendered = String::new();
+                    let grouped = matches!(member, Type::Function { .. });
+                    if grouped {
+                        rendered.push('(');
+                    }
+                    write_canonical_type(&mut rendered, member, depth + 1);
+                    if grouped {
+                        rendered.push(')');
+                    }
+                    rendered
+                })
+                .collect();
+            members.sort();
+            for (index, member) in members.iter().enumerate() {
                 if index > 0 {
                     out.push(' ');
                     out.push_str("OR");
                     out.push(' ');
                 }
-                let grouped = matches!(member, Type::Function { .. });
-                if grouped {
-                    out.push('(');
-                }
-                write_canonical_type(out, member);
-                if grouped {
-                    out.push(')');
-                }
+                out.push_str(member);
             }
         }
         Type::Function {
             parameters,
             return_type,
-        } => out.push_str(&function_type_test_name(parameters, return_type)),
+        } => write_function_type(out, parameters, return_type, depth + 1),
         Type::Vector {
             element,
             dimensions,
         } => {
-            write_canonical_type(out, element);
+            write_canonical_type(out, element, depth + 1);
             for dimension in dimensions {
                 if *dimension == u64::MAX {
                     out.push_str("[]");
@@ -252,7 +279,7 @@ fn write_canonical_type(out: &mut String, ty: &Type) {
             out.push(' ');
             out.push_str("TO");
             out.push(' ');
-            write_canonical_type(out, element);
+            write_canonical_type(out, element, depth + 1);
             match length {
                 PointerLength::One => {}
                 PointerLength::Fixed(length) => {

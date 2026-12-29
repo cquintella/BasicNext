@@ -294,6 +294,7 @@ pub(crate) fn exported_declarations(
 
 pub(crate) fn exported_constants(
     graph: &ModuleGraph,
+    exports: &HashMap<ModuleId, HashMap<String, Type>>,
 ) -> HashMap<(ModuleId, String), ConstantValue> {
     let mut constants = HashMap::new();
     for module in &graph.modules {
@@ -302,6 +303,7 @@ pub(crate) fn exported_constants(
             &module.program,
             &imports,
             &constants,
+            exports,
         );
         for (name, value) in evaluated {
             constants.insert((module.id, name), value);
@@ -338,6 +340,7 @@ fn resolve_and_merge_constants(
         program,
         &analyzer.module_imports,
         &module_constants,
+        &analyzer.module_exports,
         &|type_ref| analyzer.resolve_reference(type_ref),
         &|declared, actual| analyzer.compatible(declared, actual),
     )?;

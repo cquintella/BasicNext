@@ -33,9 +33,11 @@ impl Parser<'_> {
         let end = top_level_assign_index(tokens).unwrap_or(tokens.len());
         let slice = &tokens[..end];
         let mut cursor = TypeParser {
-            parser: self,
+            parser: Some(self),
             tokens: slice,
             index: 0,
+            depth: self.depth,
+            fallback_span: self.peek().span,
             allow_expression_dimensions: context == TypeContext::Local,
         };
         let result = cursor.parse_root(context)?;
@@ -44,6 +46,29 @@ impl Parser<'_> {
         }
         Ok(result)
     }
+}
+
+/// Validates and parses a parenthesized `(FUNCTION(...) AS ...)` type slice
+/// inside an `IS` test (`0.7.ebnf` `grouped-function-type`), enforcing both
+/// the full `function-type` grammar and `bn_limits::source::NESTING_DEPTH`.
+pub(crate) fn parse_grouped_function_type_slice(
+    tokens: &[Token],
+    initial_depth: usize,
+    fallback_span: Span,
+) -> Result<crate::ast::TypeAtom, Diagnostic> {
+    let mut cursor = TypeParser {
+        parser: None,
+        tokens,
+        index: 0,
+        depth: initial_depth,
+        fallback_span,
+        allow_expression_dimensions: false,
+    };
+    let atom = cursor.parse_grouped_function_type()?;
+    if cursor.index < cursor.tokens.len() {
+        return Err(cursor.error_at_current("msg.unexpected_token_in_type"));
+    }
+    Ok(atom)
 }
 
 /// Finds the top-level `=` starting a binding/field initializer, ignoring `=`
@@ -64,9 +89,11 @@ fn top_level_assign_index(tokens: &[Token]) -> Option<usize> {
 }
 
 struct TypeParser<'a> {
-    parser: &'a Parser<'a>,
+    parser: Option<&'a Parser<'a>>,
     tokens: &'a [Token],
     index: usize,
+    depth: usize,
+    fallback_span: Span,
     allow_expression_dimensions: bool,
 }
 
@@ -111,8 +138,20 @@ impl<'a> TypeParser<'a> {
         let span = self
             .peek()
             .or_else(|| self.tokens.last())
-            .map_or(self.parser.peek().span, |token| token.span);
+            .map_or(self.fallback_span, |token| token.span);
         syntax_error_at(bn_catalog::text("frontend", key), span)
+    }
+
+    fn enter_nesting(&mut self) -> Result<(), Diagnostic> {
+        self.depth += 1;
+        if self.depth > bn_limits::source::NESTING_DEPTH {
+            let span = self
+                .peek()
+                .or_else(|| self.tokens.last())
+                .map_or(self.fallback_span, |token| token.span);
+            return Err(super::nesting_too_deep(span));
+        }
+        Ok(())
     }
 
     fn parse_root(
@@ -178,7 +217,11 @@ impl<'a> TypeParser<'a> {
         context: TypeContext,
         stop: Stop,
     ) -> Result<Vec<crate::ast::TypeAtom>, Diagnostic> {
-        crate::stack::guarded(|| self.parse_type_alternatives_unguarded(context, stop))
+        self.enter_nesting()?;
+        let result =
+            crate::stack::guarded(|| self.parse_type_alternatives_unguarded(context, stop));
+        self.depth = self.depth.saturating_sub(1);
+        result
     }
 
     fn parse_type_alternatives_unguarded(
@@ -476,9 +519,13 @@ impl<'a> TypeParser<'a> {
                 value: value.clone(),
                 span,
             })),
-            _ if self.allow_expression_dimensions => Ok(Some(
-                crate::ast::VectorDimension::Expression(self.parser.expression_in(content)?),
-            )),
+            _ if self.allow_expression_dimensions
+                && let Some(parser) = self.parser =>
+            {
+                Ok(Some(crate::ast::VectorDimension::Expression(
+                    parser.expression_in(content)?,
+                )))
+            }
             _ => Err(syntax_error_at(
                 "vector dimensions in signatures and fields require an integer literal",
                 span,

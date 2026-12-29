@@ -257,6 +257,7 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                     }
                 )
         )
+        || function_types_compatible(actual, expected)
         || matches!(
             (actual, expected),
             (
@@ -269,6 +270,29 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                 && is_numeric_type(actual_element)
                 && is_numeric_type(expected_element)
         )
+}
+
+fn function_types_compatible(actual: &Type, expected: &Type) -> bool {
+    let (
+        Type::Function {
+            parameters: actual_parameters,
+            return_type: actual_return,
+        },
+        Type::Function {
+            parameters: expected_parameters,
+            return_type: expected_return,
+        },
+    ) = (actual, expected)
+    else {
+        return false;
+    };
+    actual_parameters.len() == expected_parameters.len()
+        && actual_parameters
+            .iter()
+            .zip(expected_parameters)
+            .all(|(a, b)| types_compatible(a, b) && types_compatible(b, a))
+        && types_compatible(actual_return, expected_return)
+        && types_compatible(expected_return, actual_return)
 }
 
 fn is_named_value_type(ty: &Type) -> bool {
