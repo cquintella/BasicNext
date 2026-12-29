@@ -583,6 +583,10 @@ impl Builder<'_> {
                     }
                 } else if matches!(ty, Type::Function { .. })
                     && let Some(function) = namespace_function(&object_type, name, &self.prefix)
+                    && !(user_class_name(&object_type).is_some()
+                        && self
+                            .methods
+                            .is_static_field(&self.static_class(expression, &object_type), name))
                 {
                     let function = if user_class_name(&object_type).is_some() {
                         let class = self.static_class(expression, &object_type);

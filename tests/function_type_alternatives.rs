@@ -138,3 +138,267 @@ fn an_or_or_a_comma_without_a_type_is_a_syntax_error() {
         accepted.join("\n")
     );
 }
+
+const FN_FIELD_LIB: &str = r"EXPORT FUNCTION Quad(x AS INTEGER) AS INTEGER
+    RETURN x * 4
+END FUNCTION
+
+EXPORT CLASS RemoteWorker
+    PUBLIC work AS FUNCTION(INTEGER) AS INTEGER = Quad
+    PUBLIC STATIC hook AS FUNCTION(INTEGER) AS INTEGER = Quad
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+";
+
+const FN_FIELD_PROGRAM: &str = r#"IMPORT FnFieldLib AS Lib
+
+FUNCTION Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+END FUNCTION
+
+FUNCTION Thrice(x AS INTEGER) AS INTEGER
+    RETURN x * 3
+END FUNCTION
+
+FUNCTION Say(prefix AS STRING, n AS INTEGER OR NULL) AS VOID
+    IF n IS INTEGER THEN
+        PRINT prefix, n
+    ELSE
+        PRINT prefix, "null"
+    END IF
+END FUNCTION
+
+FUNCTION Apply(f AS FUNCTION(INTEGER) AS INTEGER, v AS INTEGER) AS INTEGER
+    RETURN f(v)
+END FUNCTION
+
+STRUCT Ops
+    work AS FUNCTION(INTEGER) AS INTEGER = Twice
+END STRUCT
+
+STRUCT Outer
+    ops AS Ops
+END STRUCT
+
+CLASS Base
+    PUBLIC work AS FUNCTION(INTEGER) AS INTEGER = Twice
+    PUBLIC notify AS FUNCTION(STRING, INTEGER OR NULL) AS VOID = Say
+    PUBLIC STATIC hook AS FUNCTION(INTEGER) AS INTEGER = Twice
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION MethodDoubled(x AS INTEGER) AS INTEGER
+        RETURN SELF.work(x) + 1
+    END FUNCTION
+END CLASS
+
+CLASS Sub EXTENDS Base
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+END CLASS
+
+CLASS LocalRemoteSub EXTENDS Lib.RemoteWorker
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET b AS Base = NEW Base()
+    LET f AS FUNCTION(INTEGER) AS INTEGER = b.work
+    PRINT f(4), b.work(4), Apply(b.work, 5), b.MethodDoubled(3)
+    b.notify("msg", 7)
+    b.notify("msg", NULL)
+    b.work = Thrice
+    PRINT b.work(4)
+
+    LET sub AS Sub = NEW Sub()
+    LET sf AS FUNCTION(INTEGER) AS INTEGER = sub.work
+    PRINT sf(6), sub.work(6)
+    sub.work = Thrice
+    PRINT sub.work(6)
+
+    LET ops AS Ops
+    LET ofn AS FUNCTION(INTEGER) AS INTEGER = ops.work
+    PRINT ofn(5), ops.work(5)
+    ops.work = Thrice
+    PRINT ops.work(5)
+
+    LET outer AS Outer
+    PRINT outer.ops.work(8)
+    outer.ops.work = Thrice
+    PRINT outer.ops.work(8)
+
+    LET sh AS FUNCTION(INTEGER) AS INTEGER = Base.hook
+    PRINT sh(3), Base.hook(3), Sub.hook(3)
+    Base.hook = Thrice
+    PRINT Base.hook(3), Sub.hook(3)
+
+    LET rw AS Lib.RemoteWorker = NEW Lib.RemoteWorker()
+    LET lr AS LocalRemoteSub = NEW LocalRemoteSub()
+    PRINT rw.work(2), lr.work(2), Lib.RemoteWorker.hook(2), LocalRemoteSub.hook(2)
+END FUNCTION
+"#;
+
+const FN_FIELD_EXPECTED: &str = "\
+8 8 10 7
+msg 7
+msg null
+12
+12 12
+18
+10 10
+15
+16
+24
+6 6 6
+9 9
+8 8 8 8
+";
+
+const FN_FIELD_REJECT_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        "wrong-arg-type",
+        r#"
+FUNCTION Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+END FUNCTION
+CLASS All
+    PUBLIC work AS FUNCTION(INTEGER) AS INTEGER = Twice
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET all AS All = NEW All()
+    PRINT all.work("bad")
+END FUNCTION
+"#,
+        "TYPE_MISMATCH",
+        "STRING",
+    ),
+    (
+        "wrong-arity-struct-field",
+        r"
+FUNCTION Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+END FUNCTION
+STRUCT Ops
+    work AS FUNCTION(INTEGER) AS INTEGER = Twice
+END STRUCT
+FUNCTION Start() AS VOID
+    LET ops AS Ops
+    PRINT ops.work(1, 2)
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "argument",
+    ),
+    (
+        "incompatible-reassignment",
+        r"
+FUNCTION Twice(x AS INTEGER) AS INTEGER
+    RETURN x * 2
+END FUNCTION
+FUNCTION Bad(s AS STRING) AS INTEGER
+    RETURN LEN(s)
+END FUNCTION
+CLASS All
+    PUBLIC work AS FUNCTION(INTEGER) AS INTEGER = Twice
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Start() AS VOID
+    LET all AS All = NEW All()
+    all.work = Bad
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "FUNCTION",
+    ),
+    (
+        "missing-initializer-struct",
+        r"
+STRUCT Ops
+    work AS FUNCTION(INTEGER) AS INTEGER
+END STRUCT
+FUNCTION Start() AS VOID
+    LET ops AS Ops
+    PRINT ops.work(1)
+END FUNCTION
+",
+        "TYPE_MISMATCH",
+        "initializer",
+    ),
+];
+
+#[test]
+fn function_typed_field_runs_identically_in_three_modes() {
+    let directory = TestDir::new("function-typed-field-ok").expect("a directory");
+    fs::write(directory.join("FnFieldLib.bn"), FN_FIELD_LIB).expect("write FnFieldLib.bn");
+    let source = directory.join("main.bn");
+    fs::write(&source, FN_FIELD_PROGRAM).expect("write main.bn");
+    let same = |how: &str, command: &mut Command| {
+        let output = run(command, None, TOOL_TIMEOUT).expect("run");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{how}: {stderr}");
+        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
+        assert_eq!(stdout, FN_FIELD_EXPECTED, "{how}");
+    };
+    same("bni", bni().arg("run").arg(&source));
+    for (index, options) in [&[][..], &["--dynamic-libraries"]].iter().enumerate() {
+        let program = directory.join(format!("main_{index}{}", std::env::consts::EXE_SUFFIX));
+        let mut build = bnc();
+        build.args(*options).arg(&source).arg("-o").arg(&program);
+        let output = run(&mut build, None, TOOL_TIMEOUT).expect("bnc");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "bnc {options:?}: {stderr}");
+        same(&format!("bnc {options:?}"), &mut Command::new(&program));
+    }
+}
+
+#[test]
+fn function_typed_field_rejects_bad_calls_and_missing_initializers() {
+    for (label, source, expected_code, expected_blamed) in FN_FIELD_REJECT_CASES {
+        let directory = TestDir::new(&format!("fn-field-reject-{label}")).expect("a directory");
+        let main = directory.join("main.bn");
+        fs::write(&main, source).expect("write main.bn");
+
+        let check = run(bni().arg("check").arg(&main), None, TOOL_TIMEOUT).expect("bni check");
+        assert!(
+            !check.status.success(),
+            "case {label}: bni check unexpectedly accepted invalid program"
+        );
+        let check_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert!(
+            check_err.contains(expected_code) && check_err.contains(expected_blamed),
+            "case {label}: bni check expected {expected_code} blaming {expected_blamed}, got:\n{check_err}"
+        );
+
+        let binary = directory.join(format!("reject_{label}{}", std::env::consts::EXE_SUFFIX));
+        let compile =
+            run(bnc().arg(&main).arg("-o").arg(&binary), None, TOOL_TIMEOUT).expect("bnc");
+        assert!(
+            !compile.status.success(),
+            "case {label}: bnc unexpectedly accepted invalid program"
+        );
+        let compile_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert_eq!(
+            compile_err, check_err,
+            "case {label}: bnc and bni check diagnostics must match"
+        );
+    }
+}

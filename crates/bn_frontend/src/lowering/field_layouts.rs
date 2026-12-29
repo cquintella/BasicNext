@@ -44,15 +44,8 @@ pub(super) fn resolve_member_fields(module: &mut Module) -> Result<(), Diagnosti
         for block in &mut function.blocks {
             for instruction in &mut block.instructions {
                 match instruction {
-                    Instruction::Member {
-                        member, ty, span, ..
-                    } if !matches!(ty, Type::Function { .. }) => {
-                        let resolved =
-                            resolve_member_field(&references, &member.owner, &member.name, *span)?;
-                        member.owner.clone_from(&resolved.owner);
-                        member.field = Some(resolved);
-                    }
-                    Instruction::SetMember { member, span, .. }
+                    Instruction::Member { member, span, .. }
+                    | Instruction::SetMember { member, span, .. }
                     | Instruction::TakeMember { member, span, .. }
                     | Instruction::SetMemberIndex { member, span, .. } => {
                         let resolved =

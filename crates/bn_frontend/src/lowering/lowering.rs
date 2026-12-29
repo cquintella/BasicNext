@@ -30,14 +30,22 @@ pub(crate) fn collect_methods(program: &Program, prefix: &str) -> HashSet<String
                 if let Statement::Binding {
                     name: field,
                     type_ref,
+                    is_static,
                     ..
                 } = statement
-                    && type_ref
+                {
+                    if *is_static {
+                        names.insert(format!("{prefix}{name}.{field}.$static_field"));
+                    } else {
+                        names.insert(format!("{prefix}{name}.{field}.$field"));
+                    }
+                    if type_ref
                         .alternatives
                         .first()
                         .is_some_and(|atom| atom.name == "WEAK")
-                {
-                    names.insert(format!("{prefix}{name}.{field}.$weak"));
+                    {
+                        names.insert(format!("{prefix}{name}.{field}.$weak"));
+                    }
                 }
             }
         }

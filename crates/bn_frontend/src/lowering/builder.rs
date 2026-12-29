@@ -445,7 +445,11 @@ impl<'a> Builder<'a> {
             }
             let object_type = expression_type(self.model, object)?;
             let member_type = expression_type(self.model, callee)?;
-            if matches!(member_type, Type::Function { .. }) && !is_namespace_type(&object_type) {
+            let field_owner = self.resolved_member_owner(callee);
+            if matches!(member_type, Type::Function { .. })
+                && !is_namespace_type(&object_type)
+                && !self.methods.is_field(&field_owner, name)
+            {
                 let receiver = self.operand(object, &[], true)?;
                 let owner = self
                     .model

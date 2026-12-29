@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/function_type_alternatives::function_typed_field_rejects_bad_calls_and_missing_initializers",
+    "bn::test/function_type_alternatives::function_typed_field_runs_identically_in_three_modes",
     "bn::test/construction_dispatch::destructor_early_return_runs_base_chain_on_both_backends",
     "bn::test/static_initialization::imported_inherited_static_rejects_private_protected_and_wrong_access",
     "bn::test/static_initialization::imported_inherited_static_runs_identically_on_bni_and_bnc",

@@ -57,4 +57,15 @@ impl MethodIndex {
     pub(crate) fn owns(&self, owner: &str) -> bool {
         self.owners.contains(owner)
     }
+
+    /// Whether `owner.field` is a declared instance data field.
+    pub(crate) fn is_field(&self, owner: &str, field: &str) -> bool {
+        self.names.contains(&format!("{owner}.{field}.$field"))
+    }
+
+    /// Whether `owner.field` is a declared `STATIC` data field.
+    pub(crate) fn is_static_field(&self, owner: &str, field: &str) -> bool {
+        self.names
+            .contains(&format!("{owner}.{field}.$static_field"))
+    }
 }

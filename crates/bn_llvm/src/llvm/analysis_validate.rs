@@ -376,7 +376,8 @@ pub(crate) fn validate_instruction(
                     && values.get(object).and_then(llvm_type)
                         == Some(crate::layout::handle_result_ty())
                     && llvm_type(ty).is_some())
-                || (values.get(object).and_then(llvm_type) == Some(LlvmType::Ptr)
+                || (member.field.is_some()
+                    && values.get(object).and_then(llvm_type) == Some(LlvmType::Ptr)
                     && llvm_type(ty).is_some())
         }
         Instruction::SetMember {
