@@ -166,6 +166,12 @@ fn grammar_conformance_precedence_and_parity() {
         LEX_ERGONOMICS_PROGRAM,
         "1000000 65536 175 29\n3.1415 0.015 2000.0 10\n7 10 9 13\n",
     );
+    assert_all_print(
+        "grammar-conformance-module-const-expr",
+        MODULE_CONST_EXPR_PROGRAM,
+        "65536 65536 131073 -15\nTRUE 0.03 bn-15 2147483648\n",
+    );
+    assert_cross_module_const_expr_parity();
     assert_rejected_conformance_parity();
 }
 
@@ -369,6 +375,22 @@ FUNCTION Start() AS VOID
 END FUNCTION
 "#;
 
+const MODULE_CONST_EXPR_PROGRAM: &str = r#"
+CONST BASE AS INTEGER = 64 * 1024
+CONST MASK AS UINT32 = 1 SHL 16
+CONST DOUBLE AS INTEGER = BASE * 2 + 1
+CONST NEG AS INTEGER = -(10 + 5)
+CONST FLAG AS BOOLEAN = NOT FALSE AND (BASE = 65536)
+CONST SCALE AS FLOAT = 1.5e-2 * 2.0
+CONST GREET AS STRING = "bn" + "-" + ((10 + 5) AS STRING)
+CONST BOUND AS INT64 = MAX_INT32 + 1
+
+FUNCTION Start() AS VOID
+    PRINT BASE, MASK, DOUBLE, NEG
+    PRINT FLAG, SCALE, GREET, BOUND
+END FUNCTION
+"#;
+
 const REJECTED_CASES: &[(&str, &str, &str)] = &[
     (
         "unparenthesized-is-cast",
@@ -475,7 +497,82 @@ const REJECTED_CASES: &[(&str, &str, &str)] = &[
         "FUNCTION Start() AS VOID\n    LET v AS INTEGER[2] = [\n        1,\n        2\n    PRINT v[0]\nEND FUNCTION\n",
         "E0100",
     ),
+    (
+        "module-const-cycle",
+        "CONST A AS INTEGER = B + 1\nCONST B AS INTEGER = A + 1\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-self-cycle",
+        "CONST A AS INTEGER = A + 1\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-overflow",
+        "CONST SMALL AS INT8 = 100 + 100\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-div-zero",
+        "CONST BAD AS INTEGER = 10 DIV 0\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-shift-out-of-range",
+        "CONST BAD AS INTEGER = 1 SHL 64\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
+    (
+        "module-const-runtime-call",
+        "FUNCTION F() AS INTEGER\n    RETURN 1\nEND FUNCTION\nCONST BAD AS INTEGER = F()\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+        "TYPE_MISMATCH",
+    ),
 ];
+
+fn assert_cross_module_const_expr_parity() {
+    let dir = TestDir::new("gram-conform-cross-const").expect("dir");
+    fs::write(
+        dir.join("ConstLib.bn"),
+        "EXPORT CONST UNIT AS INTEGER = 1_024\nEXPORT CONST PAGE AS INTEGER = UNIT * 4\n",
+    )
+    .expect("write ConstLib.bn");
+    let main = dir.join("main.bn");
+    fs::write(
+        &main,
+        "IMPORT ConstLib AS Lib\nCONST TOTAL AS INTEGER = Lib.PAGE * 2 + Lib.UNIT\nFUNCTION Start() AS VOID\n    PRINT Lib.PAGE, TOTAL\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let expected = "4096 9216\n";
+    let out = run(bni().arg("run").arg(&main), None, TIMEOUT).expect("bni run");
+    assert!(
+        out.status.success(),
+        "bni: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        expected,
+        "bni output for cross-module const expression"
+    );
+    for (idx, opts) in [&[][..], &["--dynamic-libraries"]].iter().enumerate() {
+        let bin = dir.join(format!("const_cross_{idx}{}", std::env::consts::EXE_SUFFIX));
+        let mut cmd = bnc();
+        cmd.args(*opts).arg(&main).arg("-o").arg(&bin);
+        let compile_out = run(&mut cmd, None, TIMEOUT).expect("bnc");
+        assert!(
+            compile_out.status.success(),
+            "bnc {opts:?}: {}",
+            String::from_utf8_lossy(&compile_out.stderr)
+        );
+        let ran = run(&mut std::process::Command::new(&bin), None, TIMEOUT).expect("run bin");
+        assert!(ran.status.success(), "bnc {opts:?} binary exited non-zero");
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n"),
+            expected,
+            "bnc {opts:?} output for cross-module const expression"
+        );
+    }
+}
 
 fn assert_rejected_conformance_parity() {
     for &(label, src, code) in REJECTED_CASES {

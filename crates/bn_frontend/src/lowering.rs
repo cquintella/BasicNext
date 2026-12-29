@@ -645,7 +645,7 @@ use method_index::{collect_methods, collect_weak_statics};
 use program_lowering::{lower_program, lower_standard_module_data, module_prefix};
 
 #[path = "lowering/helpers.rs"]
-mod helpers;
+pub(crate) mod helpers;
 pub(crate) use helpers::module_constant;
 use helpers::{
     capability_constant, class_ir_name, console_import_span, destructor_name, display_type,

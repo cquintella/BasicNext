@@ -115,9 +115,6 @@ impl Parser<'_> {
         };
         self.index += line_len;
         let end = self.newline()?;
-        if !matches!(initializer.kind, ExpressionKind::Literal(_)) {
-            return Err(self.error("module constants require a literal initializer"));
-        }
         Ok(Item::Constant {
             exported,
             name,

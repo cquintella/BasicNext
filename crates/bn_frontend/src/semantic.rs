@@ -20,6 +20,8 @@ use crate::{
 
 pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
+#[path = "semantic/const_eval.rs"]
+mod const_eval;
 #[path = "semantic/diagnostics.rs"]
 mod diagnostics;
 #[path = "semantic/entry_point.rs"]

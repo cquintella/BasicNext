@@ -589,7 +589,6 @@ crates/bn_frontend/src/parser/declarations.rs	prose	expected ',' between interfa
 crates/bn_frontend/src/parser/declarations.rs	prose	expected IMPORT or a top-level declaration
 crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after '.'
 crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after IMPLEMENTS
-crates/bn_frontend/src/parser/declarations.rs	prose	module constants require a literal initializer
 crates/bn_frontend/src/parser/declarations.rs	prose	unexpected token after declaration name
 crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
@@ -722,7 +721,6 @@ crates/bn_frontend/src/semantic/globals.rs	prose	Basic Next 0.6 (withdrawn in 0.
 crates/bn_frontend/src/semantic/globals.rs	prose	CLASS '{name}' repeats interface '{interface}'
 crates/bn_frontend/src/semantic/globals.rs	prose	CONSTRUCTOR must be an instance function
 crates/bn_frontend/src/semantic/globals.rs	prose	module alias '{alias}' has no resolved ModuleId
-crates/bn_frontend/src/semantic/globals.rs	prose	module constant initializer
 crates/bn_frontend/src/semantic/globals.rs	prose	typed ASYNC FUNCTION must return T OR Error
 crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but '{class}' does not EXTEND a class
 crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but no ancestor declares an overridable method '{name}'

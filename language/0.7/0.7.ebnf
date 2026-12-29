@@ -89,10 +89,15 @@ module-import-path   = identifier { "." identifier } ;
                           nested-module resolution is the fallback. *)
 declaration          = [ "EXPORT" ] ( function-declaration | class-declaration
                        | struct-declaration | interface-declaration ) ;
-module-constant-declaration = [ "EXPORT" ] "CONST" identifier [ "AS" variable-type ] "=" constant-literal NEWLINE ;
+module-constant-declaration = [ "EXPORT" ] "CONST" identifier
+                              ( "AS" variable-type "=" expression
+                              | "=" constant-literal ) NEWLINE ;
                        (* Omitting AS infers the type from a scalar literal;
-                          see 0.7.md, constant inference. 0.6.5: without
-                          EXPORT the constant is private to the module. *)
+                          with an explicit AS type, compile-time constant
+                          expressions are evaluated and checked for cycles,
+                          overflow, and type compatibility (BDFL decision,
+                          2026-12-29). Without EXPORT the constant is private
+                          to the module. *)
 constant-literal     = "-" ( integer-literal | floating-literal ) | literal ;
                        (* A minus sign applied to one numeric literal is a
                           negative literal, not an expression. *)

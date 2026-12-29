@@ -131,6 +131,8 @@ pub(crate) fn analyze_with_modules_mode(
     };
     analyzer.declare_imported_hierarchy(imported_class_model, current_module);
     analyzer.declare_globals(program)?;
+    let module_constants =
+        resolve_and_merge_constants(program, current_module, &analyzer, module_constants)?;
     validate_implemented_interfaces(
         program,
         &analyzer.imported_types,
@@ -153,19 +155,10 @@ pub(crate) fn analyze_with_modules_mode(
         standard_modules: analyzer.standard_modules,
         module_constants,
         record_members: collect_record_members(&analyzer.members),
-        struct_fields: {
-            let mut fields = analyzer.struct_fields;
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "each imported STRUCT inserts its own key: the order changes nothing"
-            )]
-            for ((module, name), info) in analyzer.imported_types.iter() {
-                if info.kind == DeclarationKind::Struct {
-                    fields.insert(format!("#{}.{}", module.0, name), info.field_order.clone());
-                }
-            }
-            fields
-        },
+        struct_fields: merge_imported_struct_fields(
+            analyzer.struct_fields,
+            &analyzer.imported_types,
+        ),
         host_aliases: analyzer.host_aliases,
         destructured_fields: analyzer.destructured_fields,
         tested_names: analyzer
@@ -304,32 +297,59 @@ pub(crate) fn exported_constants(
 ) -> HashMap<(ModuleId, String), ConstantValue> {
     let mut constants = HashMap::new();
     for module in &graph.modules {
-        for item in &module.program.items {
-            let Item::Constant {
-                name, initializer, ..
-            } = item
-            else {
-                continue;
-            };
-            let ExpressionKind::Literal(literal) = &initializer.kind else {
-                continue;
-            };
-            let value = match literal {
-                Literal::Integer(value) => ConstantValue::Integer(value.clone()),
-                Literal::Float(value) | Literal::Special(value) => {
-                    ConstantValue::Float(value.clone())
-                }
-                Literal::String(value) => ConstantValue::String(value.clone()),
-                Literal::Boolean(value) => ConstantValue::Boolean(*value),
-                Literal::Null => ConstantValue::Null,
-                Literal::NotAvailable => ConstantValue::NotAvailable,
-                Literal::EndOfFile => ConstantValue::EndOfFile,
-                Literal::TypeName(_) => continue,
-            };
-            constants.insert((module.id, name.clone()), value);
+        let imports = module_imports(module);
+        let evaluated = const_eval::evaluate_module_constants_best_effort(
+            &module.program,
+            &imports,
+            &constants,
+        );
+        for (name, value) in evaluated {
+            constants.insert((module.id, name), value);
         }
     }
     constants
+}
+
+type ModuleConstants = Arc<HashMap<(ModuleId, String), ConstantValue>>;
+
+fn merge_imported_struct_fields(
+    mut fields: HashMap<String, Vec<RecordMember>>,
+    imported_types: &HashMap<(ModuleId, String), ImportedTypeInfo>,
+) -> HashMap<String, Vec<RecordMember>> {
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each imported STRUCT inserts its own key: the order changes nothing"
+    )]
+    for ((module, name), info) in imported_types {
+        if info.kind == DeclarationKind::Struct {
+            fields.insert(format!("#{}.{}", module.0, name), info.field_order.clone());
+        }
+    }
+    fields
+}
+
+fn resolve_and_merge_constants(
+    program: &Program,
+    current_module: Option<ModuleId>,
+    analyzer: &Analyzer,
+    module_constants: ModuleConstants,
+) -> Result<ModuleConstants, Diagnostic> {
+    let local_constants = const_eval::resolve_program_constants(
+        program,
+        &analyzer.module_imports,
+        &module_constants,
+        &|type_ref| analyzer.resolve_reference(type_ref),
+        &|declared, actual| analyzer.compatible(declared, actual),
+    )?;
+    if local_constants.is_empty() {
+        return Ok(module_constants);
+    }
+    let mut merged = (*module_constants).clone();
+    let owner = current_module.unwrap_or(ModuleId(0));
+    for (name, value) in local_constants {
+        merged.insert((owner, name), value);
+    }
+    Ok(Arc::new(merged))
 }
 
 fn native_handle_aliases(program: &Program) -> HashSet<&str> {
