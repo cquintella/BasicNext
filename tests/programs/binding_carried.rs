@@ -47,8 +47,11 @@ const NATIVE_MODULE: &str = "\
 IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT CLASS Response EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
     PUBLIC FUNCTION Status() AS INTEGER
+    END FUNCTION
     PUBLIC FUNCTION SetStatus(status AS INTEGER) AS VOID OR Error
+    END FUNCTION
 END CLASS
 ";
 
@@ -344,8 +347,11 @@ IMPORT HOST.NativeHandle AS NativeHandle
 IMPORT HOST.Net AS Net
 EXPORT CLASS Response EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
     PUBLIC FUNCTION Status() AS INTEGER
+    END FUNCTION
     PUBLIC FUNCTION SetStatus(status AS INTEGER) AS Net.Endpoint OR Error
+    END FUNCTION
 END CLASS
 ";
     let endpoint_program = "\

@@ -76,8 +76,10 @@ impl<'a> Parser<'a> {
                 TokenKind::Identifier(name) => name.clone(),
                 _ => unreachable!(),
             };
-            let type_ref = self.type_reference(&line[field_start + 2..], false)?;
-            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if *word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
+            let type_ref = self.type_reference(
+                &line[field_start + 2..],
+                type_references::TypeContext::Value,
+            )?;
             let initializer = line
                 .iter()
                 .position(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)))
@@ -184,8 +186,12 @@ impl<'a> Parser<'a> {
             if self.keyword("CONST") && !additional_names.is_empty() {
                 return Err(self.error("CONST accepts one binding name"));
             }
-            let type_ref = self.type_reference(&line[as_index + 1..], true)?;
-            if line.windows(2).any(|pair| matches!((&pair[0].kind, &pair[1].kind), (TokenKind::Keyword(word), TokenKind::Symbol(Symbol::LeftBracket)) if *word == "VOID")) { return Err(self.error("VOID cannot be used as a vector element type")); }
+            let type_context = if self.keyword("CONST") {
+                type_references::TypeContext::Value
+            } else {
+                type_references::TypeContext::Local
+            };
+            let type_ref = self.type_reference(&line[as_index + 1..], type_context)?;
             let has_initializer = line
                 .iter()
                 .any(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Assign)));
@@ -463,7 +469,7 @@ impl<'a> Parser<'a> {
             if tokens.len() == 2 {
                 return Err(self.error(bn_catalog::text("frontend", "msg.expected_type")));
             }
-            Some(self.type_reference(&tokens[2..], true)?)
+            Some(self.type_reference(&tokens[2..], type_references::TypeContext::Local)?)
         } else if tokens.len() == 1 {
             None
         } else {

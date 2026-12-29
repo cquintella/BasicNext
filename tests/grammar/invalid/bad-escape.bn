@@ -4,5 +4,5 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 FUNCTION Start() AS VOID
-    LET message AS STRING = "bad\n"
+    LET message AS STRING = "bad\q"
 END FUNCTION

@@ -204,6 +204,10 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
                 .collect::<Result<Vec<_>, _>>();
             tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
         }),
+        Type::Function {
+            parameters,
+            return_type,
+        } => bn_types::function_type_test_name(parameters, return_type) == test,
         _ => bn_types::scalar_test_type(test).as_ref() == Some(value_ty),
     }
 }

@@ -58,6 +58,7 @@ fn string_literals_with_double_slashes_are_not_split_as_comments() {
     let source = "\
 EXPORT CONST URL AS STRING = \"http://example.com//path\"
 EXPORT FUNCTION Ping(label AS STRING) AS STRING
+END FUNCTION
 ";
     let module = ModuleSource::parse(source).expect("parse");
     assert_eq!(

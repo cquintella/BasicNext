@@ -93,6 +93,7 @@ fn binary(
             test,
             &module.class_model,
             &module.library_modules,
+            &module.functions,
             pointer_len,
         )));
     }

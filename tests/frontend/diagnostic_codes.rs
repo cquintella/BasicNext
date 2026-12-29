@@ -104,13 +104,23 @@ END FUNCTION
 
     #[test]
     fn invalid_super() {
-        let source = "\
+        let bare = "\
 FUNCTION Start() AS VOID
     LET x AS INTEGER = SUPER
 END FUNCTION
 ";
+        let file = SourceFile::new("invalid_super_bare.bn", bare);
+        let tokens = lex(&file).expect("lex source");
+        let bare_diag = parse(&tokens).expect_err("bare SUPER rejected at parse");
+        assert_diagnostic(&bare_diag, DiagId::INVALID_SUPER, (2, 24), "INVALID_SUPER");
+
+        let source = "\
+FUNCTION Start() AS VOID
+    SUPER()
+END FUNCTION
+";
         let diagnostic = analyze_err("invalid_super.bn", source);
-        assert_diagnostic(&diagnostic, DiagId::INVALID_SUPER, (2, 24), "INVALID_SUPER");
+        assert_diagnostic(&diagnostic, DiagId::INVALID_SUPER, (2, 5), "INVALID_SUPER");
     }
 
     #[test]

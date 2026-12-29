@@ -372,12 +372,7 @@ fn function_values_are_equal_and_sizeof_rejects_unsized_kinds() {
 #[test]
 fn system_is_not_a_type() {
     let diagnostic = diagnostic_of(&program("LET x AS SYSTEM"));
-    assert_eq!(diagnostic.code, "NAME_NOT_FOUND");
-    assert!(
-        diagnostic.message.contains("HOST.Args"),
-        "{}",
-        diagnostic.message
-    );
+    assert_eq!(diagnostic.code, "UNKNOWN_TYPE");
 }
 
 #[test]

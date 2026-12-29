@@ -20,6 +20,8 @@ use crate::{
 
 pub use crate::types::{FloatType, IntegerType, PointerLength, Type};
 
+#[path = "semantic/const_eval.rs"]
+mod const_eval;
 #[path = "semantic/diagnostics.rs"]
 mod diagnostics;
 #[path = "semantic/entry_point.rs"]
@@ -555,11 +557,12 @@ impl AnalysisContext {
         }
         let imported_class_model = imported_class_model(graph);
         let imported_types = imported_type_catalog(graph, &imported_class_model);
+        let module_constants = exported_constants(graph, &exports);
         Self {
             exports: Arc::new(exports),
             imported_types: Arc::new(imported_types),
             imported_class_model: Arc::new(imported_class_model),
-            module_constants: Arc::new(exported_constants(graph)),
+            module_constants: Arc::new(module_constants),
             capabilities: library_capabilities(graph),
             typed: Arc::new(typed_members(graph)),
             native: Arc::new(native_members(graph)),

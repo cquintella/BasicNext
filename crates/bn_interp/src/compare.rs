@@ -107,7 +107,7 @@ pub(super) fn is_value(
     classes: &ClassModel,
     pointer_len: Option<u64>,
 ) -> bool {
-    is_value_in_module(value, test, classes, &HashMap::new(), pointer_len)
+    is_value_in_module(value, test, classes, &HashMap::new(), &[], pointer_len)
 }
 
 /// `value IS test`, also resolving library module prefixes so a `LibraryHandle`
@@ -117,6 +117,7 @@ pub(super) fn is_value_in_module(
     test: &str,
     classes: &ClassModel,
     library_modules: &HashMap<ModuleId, String>,
+    functions: &[bn_ir::Function],
     pointer_len: Option<u64>,
 ) -> bool {
     if let Some(ty) = bn_types::scalar_test_type(test) {
@@ -167,10 +168,10 @@ pub(super) fn is_value_in_module(
             matches!(value, Value::Vector(items)
             if test[open + 1..close].parse::<usize>() == Ok(items.len())
                 && items.iter().all(|item| {
-                    is_value_in_module(item, &element, classes, library_modules, None)
+                    is_value_in_module(item, &element, classes, library_modules, functions, None)
                 }))
         }
-        _ => is_opaque_or_object_value(value, test, classes, library_modules),
+        _ => is_opaque_or_object_value(value, test, classes, library_modules, functions),
     }
 }
 
@@ -179,6 +180,7 @@ fn is_opaque_or_object_value(
     test: &str,
     classes: &ClassModel,
     library_modules: &HashMap<ModuleId, String>,
+    functions: &[bn_ir::Function],
 ) -> bool {
     match value {
         Value::File(_) => is_host_file_type(test),
@@ -202,8 +204,75 @@ fn is_opaque_or_object_value(
                 classes.is_upcast(&identity, test)
             }),
         Value::Object { class, .. } => classes.is_upcast(class, test),
+        Value::Function(name) => functions
+            .iter()
+            .find(|function| function.name == name.as_ref())
+            .is_some_and(|function| {
+                let owner_module = function_owner_module(&function.name);
+                let parameters: Vec<Type> = function
+                    .parameters
+                    .iter()
+                    .map(|parameter| qualify_function_sig_type(&parameter.ty, owner_module))
+                    .collect();
+                let return_type = qualify_function_sig_type(&function.return_type, owner_module);
+                bn_types::function_type_test_name(&parameters, &return_type) == test
+            }),
         Value::Record { record } => record.type_name().as_ref() == test,
         _ => false,
+    }
+}
+
+fn function_owner_module(name: &str) -> Option<bn_types::ModuleId> {
+    let rest = name.strip_prefix(bn_ir::names::MODULE_PREFIX)?;
+    let (digits, _) = rest.split_once('.')?;
+    digits.parse::<u32>().ok().map(bn_types::ModuleId)
+}
+
+fn qualify_function_sig_type(ty: &Type, owner_module: Option<bn_types::ModuleId>) -> Type {
+    let Some(module) = owner_module else {
+        return ty.clone();
+    };
+    match ty {
+        Type::Named(name)
+            if !name.contains(['.', '#'])
+                && !matches!(
+                    name.as_str(),
+                    "DATE" | "TIME" | "TIMEZONE" | "Error" | "Task" | "VOID"
+                ) =>
+        {
+            Type::ImportedNamed {
+                module,
+                name: name.clone(),
+            }
+        }
+        Type::Alternative(members) => Type::Alternative(
+            members
+                .iter()
+                .map(|member| qualify_function_sig_type(member, owner_module))
+                .collect(),
+        ),
+        Type::Function {
+            parameters,
+            return_type,
+        } => Type::Function {
+            parameters: parameters
+                .iter()
+                .map(|parameter| qualify_function_sig_type(parameter, owner_module))
+                .collect(),
+            return_type: Box::new(qualify_function_sig_type(return_type, owner_module)),
+        },
+        Type::Vector {
+            element,
+            dimensions,
+        } => Type::Vector {
+            element: Box::new(qualify_function_sig_type(element, owner_module)),
+            dimensions: dimensions.clone(),
+        },
+        Type::Pointer { element, length } => Type::Pointer {
+            element: Box::new(qualify_function_sig_type(element, owner_module)),
+            length: *length,
+        },
+        _ => ty.clone(),
     }
 }
 

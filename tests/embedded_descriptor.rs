@@ -62,7 +62,7 @@ fn run_program(directory: &TestDir) -> ProcessOutput {
 fn a_descriptor_that_is_not_the_providers_is_refused_before_start() {
     // `Aardvark` comes first in the descriptor and moves every other member.
     let directory = program(
-        "\nEXPORT CLASS Aardvark\n    PUBLIC STATIC FUNCTION Half(x AS FLOAT) AS FLOAT\nEND CLASS\n",
+        "\nEXPORT CLASS Aardvark\n    PUBLIC STATIC FUNCTION Half(x AS FLOAT) AS FLOAT\n    END FUNCTION\nEND CLASS\n",
         "symbol\tAardvark.Half\tbn_abi_shapes_half\n",
     );
     let output = run_program(&directory);

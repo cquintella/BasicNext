@@ -174,19 +174,12 @@ fn lexer_classifies_every_generated_entry() {
 fn non_reserved_names_remain_identifiers() {
     for name in [
         "ASC", "CHAR", "CLS", "BEEP", "PRINTAT", "OPEN", "CLOSE", "READ", "WRITE", "MATCH", "OK",
-        "ERR", "Error",
+        "ERR", "Error", "PARALLEL", "SYSTEM",
     ] {
         let kinds = lex_kinds(&format!("{name}\n"));
         assert!(
             matches!(kinds.first(), Some(TokenKind::Identifier(text)) if text == name),
             "{name} must remain an identifier"
-        );
-    }
-    for word in ["PARALLEL", "SYSTEM"] {
-        let kinds = lex_kinds(&format!("{word}\n"));
-        assert!(
-            matches!(kinds.first(), Some(TokenKind::Keyword(text)) if *text == word),
-            "{word} must stay reserved"
         );
     }
     for literal in ["NAN", "INF"] {

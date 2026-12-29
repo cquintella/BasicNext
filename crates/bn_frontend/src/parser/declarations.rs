@@ -106,7 +106,8 @@ impl Parser<'_> {
             if assign == 1 {
                 return Err(self.error("CONST requires a type and initializer"));
             }
-            let type_ref = self.type_reference(&line[1..assign], false)?;
+            let type_ref =
+                self.type_reference(&line[1..assign], type_references::TypeContext::Value)?;
             initializer = float_literal_initializer(&type_ref, initializer);
             type_ref
         } else {
@@ -114,9 +115,6 @@ impl Parser<'_> {
         };
         self.index += line_len;
         let end = self.newline()?;
-        if !matches!(initializer.kind, ExpressionKind::Literal(_)) {
-            return Err(self.error("module constants require a literal initializer"));
-        }
         Ok(Item::Constant {
             exported,
             name,
@@ -183,13 +181,8 @@ impl Parser<'_> {
             return Err(self.error("unexpected token after declaration name"));
         }
         self.consume_to_newline()?;
-        let (bodyless, end, statements) =
-            if kind == DeclarationKind::Function && self.is_bodyless_top_level_function() {
-                (true, self.previous().span.end(), Vec::new())
-            } else {
-                let (end, statements) = self.block(kind.end_word())?;
-                (false, end, statements)
-            };
+        let (end, statements) = self.block(kind.end_word())?;
+        let bodyless = kind == DeclarationKind::Function && statements.is_empty();
         Ok(Item::Declaration {
             exported,
             asynchronous,
@@ -202,74 +195,6 @@ impl Parser<'_> {
             statements,
             span: Span::new(start, end),
         })
-    }
-
-    fn is_bodyless_top_level_function(&self) -> bool {
-        let mut cursor = self.index;
-        while matches!(
-            self.tokens.get(cursor).map(|token| &token.kind),
-            Some(TokenKind::Newline)
-        ) {
-            cursor += 1;
-        }
-        let Some(first) = self.tokens.get(cursor) else {
-            return true;
-        };
-        match &first.kind {
-            TokenKind::Eof => true,
-            TokenKind::Keyword(word) if *word == "END" => !matches!(
-                self.tokens.get(cursor + 1).map(|token| &token.kind),
-                Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
-            ),
-            TokenKind::Keyword(word)
-                if matches!(
-                    *word,
-                    "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
-                ) =>
-            {
-                true
-            }
-            TokenKind::Keyword(word)
-                if *word == "ASYNC"
-                    && matches!(
-                        self.tokens.get(cursor + 1).map(|token| &token.kind),
-                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
-                    ) =>
-            {
-                true
-            }
-            TokenKind::Keyword(word) if *word == "CONST" => {
-                !self.has_matching_end_function_at_top_level(cursor)
-            }
-            _ => false,
-        }
-    }
-
-    fn has_matching_end_function_at_top_level(&self, mut cursor: usize) -> bool {
-        while let Some(token) = self.tokens.get(cursor) {
-            match &token.kind {
-                TokenKind::Eof => return false,
-                TokenKind::Keyword(word) if *word == "END" => {
-                    if matches!(
-                        self.tokens.get(cursor + 1).map(|next| &next.kind),
-                        Some(TokenKind::Keyword(next)) if *next == "FUNCTION"
-                    ) {
-                        return true;
-                    }
-                }
-                TokenKind::Keyword(word)
-                    if matches!(
-                        *word,
-                        "EXPORT" | "CLASS" | "STRUCT" | "INTERFACE" | "FUNCTION"
-                    ) =>
-                {
-                    return false;
-                }
-                _ => {}
-            }
-            cursor += 1;
-        }
-        false
     }
 
     pub(crate) fn base_class(&self) -> Result<Option<crate::ast::TypeReference>, Diagnostic> {
@@ -288,7 +213,10 @@ impl Parser<'_> {
         if extends + 1 == end {
             return Err(self.error("EXTENDS requires a class name"));
         }
-        Ok(Some(self.type_reference(&line[extends + 1..end], false)?))
+        Ok(Some(self.type_reference(
+            &line[extends + 1..end],
+            type_references::TypeContext::BaseClass,
+        )?))
     }
 
     pub(crate) fn implemented_interfaces(&self) -> Result<Vec<String>, Diagnostic> {

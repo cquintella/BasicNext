@@ -95,7 +95,7 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/is-binding-null-test.bn` | Reject (syntax) | `IS NULL` takes no name: only the test of a type does. |
 | `invalid/is-binding-out-of-scope.bn` | Reject (semantic) | The name ends with the branch the test narrows. |
 | `invalid/is-binding-repeated-name.bn` | Reject (semantic) | The name repeats a local in scope. |
-| `valid/is-not.bn` | Accept and run | `x IS NOT T` tests and narrows as `NOT (x IS T)`, also with `AS name`. |
+| `valid/is-not.bn` | Accept and run | `x IS NOT T` tests and narrows as `NOT (x IS T)`; naming uses `NOT (x IS T AS name)`. |
 | `invalid/not-is.bn` | Reject (syntax) | `x NOT IS T`: the two words are `IS NOT`. |
 | `valid/field-first-value.bn` | Accept and run | The `CONSTRUCTOR` gives a field without a default its first value on every path. |
 | `invalid/field-first-value-missing.bn` | Reject (semantic) | `FIELD_NOT_INITIALIZED`: a path leaves the field without a value. |
@@ -145,7 +145,7 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/caret-exponentiation.bn` | Reject (lexical) | `^` is not an exponentiation operator in 0.1. |
 | `invalid/malformed-binary.bn` | Reject (lexical) | A binary literal cannot contain a digit other than `0` or `1`. |
 | `invalid/malformed-hexadecimal.bn` | Reject (lexical) | A hexadecimal literal requires hexadecimal digits. |
-| `invalid/bad-escape.bn` | Reject (lexical) | Only `\"` and `\\` string escapes exist. |
+| `invalid/bad-escape.bn` | Reject (lexical) | Only `\"`, `\\`, `\n`, `\t`, and `\r` string escapes exist. |
 | `invalid/unterminated-string.bn` | Reject (lexical) | String opening delimiter span. |
 | `invalid/unterminated-comment.bn` | Reject (lexical) | Block-comment opening span. |
 | `invalid/nested-comment.bn` | Reject (syntax) | Block comments do not nest. |

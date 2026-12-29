@@ -126,7 +126,7 @@ fn collect_class_methods(
     names.insert(format!("{prefix}{name}.$release"));
     if has_base
         && !statements.iter().any(|statement| {
-            matches!(statement, Statement::MemberFunction { name, body: None, .. } if name == "CONSTRUCTOR")
+            matches!(statement, Statement::MemberFunction { name, .. } if name == "CONSTRUCTOR")
         })
     {
         names.insert(format!("{prefix}{name}.CONSTRUCTOR"));

@@ -589,11 +589,9 @@ crates/bn_frontend/src/parser/declarations.rs	prose	expected ',' between interfa
 crates/bn_frontend/src/parser/declarations.rs	prose	expected IMPORT or a top-level declaration
 crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after '.'
 crates/bn_frontend/src/parser/declarations.rs	prose	expected interface name after IMPLEMENTS
-crates/bn_frontend/src/parser/declarations.rs	prose	module constants require a literal initializer
 crates/bn_frontend/src/parser/declarations.rs	prose	unexpected token after declaration name
 crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
-crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- require an assignment target (an identifier, member, or index)
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	NEW requires a numeric type or CLASS name
@@ -629,8 +627,6 @@ crates/bn_frontend/src/parser/statements.rs	prose	INPUT requires a target or pro
 crates/bn_frontend/src/parser/statements.rs	prose	INPUT target must be assignable
 crates/bn_frontend/src/parser/statements.rs	prose	RELEASE requires an expression
 crates/bn_frontend/src/parser/statements.rs	prose	STOP requires an exit-code expression
-crates/bn_frontend/src/parser/statements.rs	prose	VOID cannot be used as a vector element type
-crates/bn_frontend/src/parser/statements.rs	prose	VOID cannot be used as a vector element type
 crates/bn_frontend/src/parser/statements.rs	prose	a binding declaration requires AS TYPE
 crates/bn_frontend/src/parser/statements.rs	prose	an assignment target must be an identifier, member, or index
 crates/bn_frontend/src/parser/statements.rs	prose	assignment requires a target and expression
@@ -725,7 +721,6 @@ crates/bn_frontend/src/semantic/globals.rs	prose	Basic Next 0.6 (withdrawn in 0.
 crates/bn_frontend/src/semantic/globals.rs	prose	CLASS '{name}' repeats interface '{interface}'
 crates/bn_frontend/src/semantic/globals.rs	prose	CONSTRUCTOR must be an instance function
 crates/bn_frontend/src/semantic/globals.rs	prose	module alias '{alias}' has no resolved ModuleId
-crates/bn_frontend/src/semantic/globals.rs	prose	module constant initializer
 crates/bn_frontend/src/semantic/globals.rs	prose	typed ASYNC FUNCTION must return T OR Error
 crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but '{class}' does not EXTEND a class
 crates/bn_frontend/src/semantic/hierarchy.rs	prose	'{class}.{name}' is marked OVERRIDE but no ancestor declares an overridable method '{name}'
@@ -839,7 +834,6 @@ crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[{length}]
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
-crates/bn_frontend/src/semantic/type_references.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)
 crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
 crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
 crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported

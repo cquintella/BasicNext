@@ -27,32 +27,36 @@ fn reject_open_vector(atom: &crate::ast::TypeAtom, allow_open: bool) -> Result<(
 }
 
 fn reject_function_open(parts: &[String], span: Span) -> Result<(), Diagnostic> {
-    let Some(close) = matching_right_paren(parts) else {
-        return Ok(());
-    };
-    let parameters = &parts[1..close];
-    for parameter in type_parts(parameters, "Comma").map(|range| &parameters[range]) {
-        reject_type_tokens(type_tokens(parameter), true, span)?;
-    }
-    if parts.get(close + 1).map(String::as_str) == Some("AS") {
-        reject_type_tokens(&parts[close + 2..], false, span)?;
-    }
-    Ok(())
+    crate::stack::guarded(|| {
+        let Some(close) = matching_right_paren(parts) else {
+            return Ok(());
+        };
+        let parameters = &parts[1..close];
+        for parameter in type_parts(parameters, "Comma").map(|range| &parameters[range]) {
+            reject_type_tokens(type_tokens(parameter), true, span)?;
+        }
+        if parts.get(close + 1).map(String::as_str) == Some("AS") {
+            reject_type_tokens(&parts[close + 2..], false, span)?;
+        }
+        Ok(())
+    })
 }
 
 fn reject_type_tokens(tokens: &[String], allow_open: bool, span: Span) -> Result<(), Diagnostic> {
-    for alternative in type_parts(tokens, "OR").map(|range| &tokens[range]) {
-        let alternative = grouped_function(alternative).unwrap_or(alternative);
-        let Some(name) = alternative.first() else {
-            continue;
-        };
-        match name.as_str() {
-            "POINTER" => {}
-            "FUNCTION" => reject_function_open(&alternative[1..], span)?,
-            _ => reject_bracket_open(&alternative[1..], allow_open, span)?,
+    crate::stack::guarded(|| {
+        for alternative in type_parts(tokens, "OR").map(|range| &tokens[range]) {
+            let alternative = grouped_function(alternative).unwrap_or(alternative);
+            let Some(name) = alternative.first() else {
+                continue;
+            };
+            match name.as_str() {
+                "POINTER" => {}
+                "FUNCTION" => reject_function_open(&alternative[1..], span)?,
+                _ => reject_bracket_open(&alternative[1..], allow_open, span)?,
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 fn type_tokens(tokens: &[String]) -> &[String] {
@@ -269,45 +273,49 @@ fn bracket_dimensions(parts: &[String]) -> BracketDimensions {
 }
 
 pub(crate) fn function_type_from_parts(parts: &[String]) -> Type {
-    let Some(close) = matching_right_paren(parts) else {
-        return Type::Unknown;
-    };
-    let parameter_tokens = &parts[1..close];
-    let parameters = type_parts(parameter_tokens, "Comma")
-        .filter(|range| !range.is_empty())
-        .map(|range| type_from_tokens(&parameter_tokens[range]))
-        .collect();
-    let return_type = parts
-        .get(close + 1)
-        .filter(|part| part.as_str() == "AS")
-        .map_or(Type::Unknown, |_| type_from_tokens(&parts[close + 2..]));
-    Type::Function {
-        parameters,
-        return_type: Box::new(return_type),
-    }
+    crate::stack::guarded(|| {
+        let Some(close) = matching_right_paren(parts) else {
+            return Type::Unknown;
+        };
+        let parameter_tokens = &parts[1..close];
+        let parameters = type_parts(parameter_tokens, "Comma")
+            .filter(|range| !range.is_empty())
+            .map(|range| type_from_tokens(&parameter_tokens[range]))
+            .collect();
+        let return_type = parts
+            .get(close + 1)
+            .filter(|part| part.as_str() == "AS")
+            .map_or(Type::Unknown, |_| type_from_tokens(&parts[close + 2..]));
+        Type::Function {
+            parameters,
+            return_type: Box::new(return_type),
+        }
+    })
 }
 
 pub(crate) fn type_from_tokens(tokens: &[String]) -> Type {
-    if tokens.len() >= 3 && tokens[1] == "AS" {
-        return type_from_tokens(&tokens[2..]);
-    }
-    let alternatives = type_parts(tokens, "OR")
-        .filter(|range| !range.is_empty())
-        .map(|range| {
-            let member = &tokens[range];
-            let member = grouped_function(member).unwrap_or(member);
-            type_from_atom(&crate::ast::TypeAtom {
-                name: member[0].clone(),
-                parts: member[1..].to_vec(),
-                dimensions: Vec::new(),
-                span: Span::unknown(),
+    crate::stack::guarded(|| {
+        if tokens.len() >= 3 && tokens[1] == "AS" {
+            return type_from_tokens(&tokens[2..]);
+        }
+        let alternatives = type_parts(tokens, "OR")
+            .filter(|range| !range.is_empty())
+            .map(|range| {
+                let member = &tokens[range];
+                let member = grouped_function(member).unwrap_or(member);
+                type_from_atom(&crate::ast::TypeAtom {
+                    name: member[0].clone(),
+                    parts: member[1..].to_vec(),
+                    dimensions: Vec::new(),
+                    span: Span::unknown(),
+                })
             })
-        })
-        .collect::<Vec<_>>();
-    match alternatives.as_slice() {
-        [ty] => ty.clone(),
-        _ => Type::Alternative(alternatives),
-    }
+            .collect::<Vec<_>>();
+        match alternatives.as_slice() {
+            [ty] => ty.clone(),
+            _ => Type::Alternative(alternatives),
+        }
+    })
 }
 
 pub(crate) fn is_test_type(expression: &Expression) -> Option<Type> {
@@ -332,13 +340,6 @@ pub(crate) fn validate_type_reference(reference: &TypeReference) -> Result<(), D
             return Err(error(
                 DiagId::INVALID_POINTER_TYPE,
                 "POINTER must name a numeric or declared element type, optionally followed by [literal] or []",
-                alternative.span,
-            ));
-        }
-        if alternative.name == "SYSTEM" {
-            return Err(name_not_found(
-                "SYSTEM",
-                "Basic Next 0.6 (withdrawn in 0.2; use HOST.Args)",
                 alternative.span,
             ));
         }

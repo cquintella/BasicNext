@@ -1,7 +1,7 @@
 # frontend texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
-lexer.escape.unsupported = unsupported string escape; use \\" or \\\\
+lexer.escape.unsupported = unsupported string escape; use \\", \\\\, \\n, \\t, or \\r
 
 # Messages moved out of Rust source (text-literal gate).
 msg.float64_value_does_not_fit_float32 = FLOAT64 value does not fit FLOAT32
@@ -130,15 +130,17 @@ msg.core_task_failure_cause = worker error {code}: {message}
 msg.core_task_stopped = task stopped with STOP {code}
 
 # Native declarations and HOST.NativeHandle (0.7.0).
-msg.native_bodyless_outside_native = bodyless declaration '{name}' is valid only in a class extending HOST.NativeHandle or a module with a native archive
-msg.native_bodyless_async = ASYNC FUNCTION '{name}' cannot be bodyless
-msg.native_bodyless_destructor = DESTRUCTOR in '{class}' cannot be bodyless
+msg.native_bodyless_async = ASYNC FUNCTION '{name}' cannot be a native declaration
 msg.start_parameters = FUNCTION Start cannot declare parameters
 msg.start_return_type = FUNCTION Start must return VOID, INTEGER or VOID OR Error
 msg.native_handle_no_fields = native handle class '{class}' cannot declare instance field '{field}'
 msg.native_handle_no_static_var = native handle class '{class}' cannot declare STATIC variable '{field}'
 msg.native_handle_no_destructor = native handle class '{class}' cannot declare a BN DESTRUCTOR
 msg.native_handle_no_subclass = class '{class}' cannot EXTEND native handle class '{base}'
+msg.is_non_associative = IS is non-associative; parenthesize the left test
+msg.is_not_binding = IS NOT cannot bind a tested name with AS
+msg.is_test_expected = expected a type or NULL, NA, EOF, NAN, INF, -INF after IS
+msg.is_function_type_unclosed = expected ')' to close function type test
 
 # Language version directive (//use_version=X.Y.Z, 0.7.0).
 msg.use_version_other_line = recommends Basic Next {requested} (toolchain is {toolchain})
@@ -173,3 +175,30 @@ msg.function_value_not_method = value or module FUNCTION (not an instance method
 msg.instance_method_found = instance method '{name}'
 msg.member_access = member access
 msg.super_method_required = SUPER.{name} must name an ancestor instance method
+msg.increment_target = ++ and -- require an assignment target (an identifier, member, or index)
+msg.is_literal_binding = expected a type test before AS; NULL, NA, EOF, NAN and INF cannot bind a name
+msg.super_call_only = SUPER is only valid as SUPER(...) or SUPER.Name(...)
+msg.type_expected = expected a type
+msg.void_not_allowed_here = VOID is only valid as a return type, VOID OR Error in a return, parameter, or local, or POINTER TO VOID
+msg.void_in_alternative_tail = VOID cannot appear on the right side of OR
+msg.weak_requires_named_type = expected a class type name after WEAK
+msg.pointer_requires_to = expected TO after POINTER
+msg.pointer_element_expected = expected a type name after POINTER TO
+msg.pointer_dimension_literal = POINTER length must be an integer literal or empty []
+msg.pointer_single_dimension = POINTER accepts at most one length bracket
+msg.function_type_open_paren = expected '(' after FUNCTION in function type
+msg.function_type_close_paren = expected ')' to close FUNCTION type parameters
+msg.function_type_as = expected AS and return type in FUNCTION type
+msg.qualified_type_member = expected identifier after '.' in type name
+msg.unexpected_token_in_type = unexpected token in type reference
+msg.void_vector_element = VOID cannot be used as a vector element type
+msg.pointer_close_bracket = expected ']' in pointer type
+msg.module_const_context = module constant expression
+msg.module_const_not_constant = compile-time constant expression
+msg.module_const_cycle = acyclic module constant definition
+msg.module_const_overflow = value within numeric range
+msg.module_const_div_zero = non-zero divisor in module constant
+msg.module_const_shift_range = shift count in 0..63 in module constant
+msg.module_const_string_limit = string constant within 1 MiB limit
+msg.module_const_cast = valid constant cast target
+msg.module_const_expected_value = constant value

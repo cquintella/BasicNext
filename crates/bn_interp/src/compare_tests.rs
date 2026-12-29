@@ -211,7 +211,7 @@ fn host_resources_match_their_canonical_type_names() {
     assert!(!is(&Value::File(1), "#1.File"));
     let library = Value::library_handle(shared_string("BNJson"), shared_string("Document"), 1);
     let modules = HashMap::from([(ModuleId(2), "BNJson".to_owned())]);
-    let holds = |test| is_value_in_module(&library, test, &ClassModel::new(), &modules, None);
+    let holds = |test| is_value_in_module(&library, test, &ClassModel::new(), &modules, &[], None);
     assert!(holds("#2.Document"));
     // Types of the program and of another module with the name of the class.
     assert!(!holds("Document"));

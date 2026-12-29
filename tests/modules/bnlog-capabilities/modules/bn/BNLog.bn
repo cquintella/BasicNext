@@ -46,17 +46,31 @@ END STRUCT
 
 EXPORT CLASS Logger EXTENDS NativeHandle
     PUBLIC STATIC FUNCTION New(label AS STRING, format AS STRING, destination AS STRING) AS Logger OR Error
+    END FUNCTION
     PUBLIC FUNCTION Error(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Warn(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Info(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Http(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Verbose(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Debug(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Silly(message AS STRING, event AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Access(request AS Apache) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION SetLevel(minimum AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION SetDefaults(defaults AS Event) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION SetAccessDefaults(defaults AS Apache) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Flush(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Close(timeoutMs AS INTEGER) AS VOID OR Error
+    END FUNCTION
 END CLASS

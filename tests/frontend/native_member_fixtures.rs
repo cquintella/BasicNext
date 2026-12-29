@@ -45,12 +45,16 @@ IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT CLASS Counter EXTENDS NativeHandle
     CONST DEFAULT_STEP AS INTEGER = 1
     PUBLIC FUNCTION CONSTRUCTOR(start AS INT64)
+    END FUNCTION
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
     PUBLIC STATIC FUNCTION Live() AS INT64
+    END FUNCTION
     PUBLIC FUNCTION Doubled() AS INT64
         RETURN SELF.Value() * 2
     END FUNCTION
     PUBLIC FUNCTION NoOp() AS VOID
+        RETURN
     END FUNCTION
 END CLASS
 
@@ -73,7 +77,9 @@ IMPORT HOST.NativeHandle AS NH
 
 EXPORT CLASS Handle EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(id AS INT64)
+    END FUNCTION
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
 END CLASS
 
 FUNCTION Start() AS VOID
@@ -97,9 +103,11 @@ fn bodyless_free_function_and_class_member_in_native_module_analyzes() {
         modules.join("NativeMod.bn"),
         "\
 EXPORT FUNCTION FreeAdd(a AS INTEGER, b AS INTEGER) AS INTEGER
+END FUNCTION
 
 EXPORT CLASS Ops
     PUBLIC STATIC FUNCTION Touch() AS VOID
+    END FUNCTION
 END CLASS
 ",
     )
@@ -157,7 +165,7 @@ END FUNCTION
 fn bodyless_member_outside_native_type_or_module_is_rejected() {
     for (label, source) in [
         (
-            "bodyless non-void method in ordinary class",
+            "missing END FUNCTION on non-void method in ordinary class",
             "\
 CLASS Plain
     PUBLIC FUNCTION Value() AS INT64
@@ -167,7 +175,7 @@ END FUNCTION
 ",
         ),
         (
-            "bodyless void method in ordinary class",
+            "missing END FUNCTION on void method in ordinary class",
             "\
 CLASS Plain
     PUBLIC FUNCTION Touch() AS VOID
@@ -177,7 +185,7 @@ END FUNCTION
 ",
         ),
         (
-            "bodyless constructor in ordinary class",
+            "missing END FUNCTION on constructor in ordinary class",
             "\
 CLASS Plain
     PUBLIC FUNCTION CONSTRUCTOR()
@@ -187,7 +195,7 @@ END FUNCTION
 ",
         ),
         (
-            "bodyless free function outside native module",
+            "missing END FUNCTION on free function",
             "\
 EXPORT FUNCTION NativeAdd(a AS INTEGER, b AS INTEGER) AS INTEGER
 FUNCTION Start() AS VOID
@@ -197,7 +205,7 @@ END FUNCTION
     ] {
         let (code, message) = analyze_single(source).expect_err(label);
         assert_eq!(
-            code, INVALID_NATIVE_DECLARATION,
+            code, "E0100",
             "{label}: unexpected diagnostic {code}: {message}"
         );
     }
@@ -213,6 +221,7 @@ IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT CLASS Bad EXTENDS NativeHandle
     PUBLIC x AS INTEGER = 0
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
 END CLASS
 FUNCTION Start() AS VOID
 END FUNCTION
@@ -225,6 +234,7 @@ IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT CLASS Bad EXTENDS NativeHandle
     PUBLIC STATIC count AS INTEGER = 0
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
 END CLASS
 FUNCTION Start() AS VOID
 END FUNCTION
@@ -249,17 +259,10 @@ END FUNCTION
 IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT CLASS BaseHandle EXTENDS NativeHandle
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
 END CLASS
 CLASS Derived EXTENDS BaseHandle
 END CLASS
-FUNCTION Start() AS VOID
-END FUNCTION
-",
-        ),
-        (
-            "bodyless async function",
-            "\
-EXPORT ASYNC FUNCTION Work() AS INTEGER OR Error
 FUNCTION Start() AS VOID
 END FUNCTION
 ",
@@ -271,6 +274,36 @@ END FUNCTION
             "{label}: unexpected diagnostic {code}: {message}"
         );
     }
+    // Empty-body ASYNC FUNCTION in a native module is INVALID_NATIVE_DECLARATION.
+    let dir = TestDir::new("native_member_fixtures_async").expect("create test dir");
+    let modules = dir.path().join("modules");
+    fs::create_dir_all(&modules).expect("create modules dir");
+    fs::write(
+        modules.join("BadAsync.bn"),
+        "EXPORT ASYNC FUNCTION Work() AS INTEGER OR Error\nEND FUNCTION\n",
+    )
+    .expect("write BadAsync.bn");
+    fs::write(
+        modules.join("BadAsync.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_bad_async\n",
+    )
+    .expect("write BadAsync.binding");
+    let entry = dir.path().join("main.bn");
+    fs::write(
+        &entry,
+        "IMPORT BadAsync AS B\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let mut session = FrontendSession::default();
+    let overlays = BTreeMap::new();
+    let roots = [ModuleRoot {
+        path: modules,
+        provenance: RootProvenance::CliFlag,
+    }];
+    let err = analyze_entry(&entry, &mut session, &overlays, &roots)
+        .expect_err("empty-body async in native module must fail");
+    let diag = err.diagnostic();
+    assert_eq!(diag.code, INVALID_NATIVE_DECLARATION, "{}", diag.message);
 }
 
 #[test]
@@ -278,6 +311,7 @@ fn host_native_handle_without_import_is_accepted() {
     let source = "\
 EXPORT CLASS Counter EXTENDS HOST.NativeHandle
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
 END CLASS
 FUNCTION Start() AS VOID
 END FUNCTION

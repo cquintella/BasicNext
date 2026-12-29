@@ -190,13 +190,13 @@ fn a_named_value_has_the_places_of_the_negated_test() {
 END FUNCTION
 
 FUNCTION Value(at AS INTEGER) AS INTEGER
-    IF Read(at) IS NOT INTEGER AS value THEN RETURN -1
+    IF NOT (Read(at) IS INTEGER AS value) THEN RETURN -1
     RETURN value + 1
 END FUNCTION
 
 FUNCTION Start() AS VOID
     PRINT Value(0), Value(5)
-    IF Read(7) IS NOT INTEGER AS value OR value < 0 THEN
+    IF NOT (Read(7) IS INTEGER AS value) OR value < 0 THEN
         PRINT "none"
     ELSE
         PRINT value
@@ -218,14 +218,14 @@ fn what_is_not_the_two_words_is_refused() {
         ("    PRINT x NOT IS INTEGER", "Syntax error"),
         ("    PRINT NOT x IS INTEGER", "TYPE_MISMATCH"),
         ("    PRINT x IS NOT STRING", "INVALID_ALTERNATIVE_USE"),
-        ("    PRINT x IS NOT NOT NULL", "INVALID_ALTERNATIVE_USE"),
+        ("    PRINT x IS NOT NOT NULL", "Syntax error"),
         (
             "    IF x IS NOT INTEGER AS value THEN\n        PRINT value\n    ELSE\n        PRINT 1\n    END IF",
-            "NAME_NOT_FOUND",
+            "Syntax error",
         ),
         (
             "    IF x IS NOT INTEGER AS value THEN PRINT 1",
-            "INVALID_ALTERNATIVE_USE",
+            "Syntax error",
         ),
     ] {
         refused(body, code);

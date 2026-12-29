@@ -235,7 +235,7 @@ fn library_provider_seam_routes_calls_and_reenters_the_core() {
     fs::create_dir_all(&modules).expect("create modules/bn");
     fs::write(
         modules.join("TestSeam.bn"),
-        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEXPORT FUNCTION SQRT(x AS FLOAT) AS FLOAT\n",
+        "EXPORT FUNCTION ABS(x AS INTEGER) AS INTEGER\nEND FUNCTION\nEXPORT FUNCTION SQRT(x AS FLOAT) AS FLOAT\nEND FUNCTION\n",
     )
     .expect("write TestSeam.bn");
     fs::write(

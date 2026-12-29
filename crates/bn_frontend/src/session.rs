@@ -550,13 +550,30 @@ fn scan_classified_tokens(source: &str) -> Vec<ClassifiedToken> {
                     .map_or(remaining.len(), |end| end + "/*".len() + "*/".len()),
             ),
             '"' => (Kind::String, string_highlight_length(remaining)),
-            '0'..='9' => (
-                Kind::Number,
-                remaining
-                    .bytes()
-                    .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'.')
-                    .count(),
-            ),
+            '0'..='9' => {
+                let prefixed = remaining.starts_with("0x")
+                    || remaining.starts_with("0X")
+                    || remaining.starts_with("0b")
+                    || remaining.starts_with("0B");
+                let bytes = remaining.as_bytes();
+                let mut len = 0;
+                while len < bytes.len() {
+                    let b = bytes[len];
+                    if b.is_ascii_alphanumeric()
+                        || b == b'_'
+                        || b == b'.'
+                        || (!prefixed
+                            && matches!(b, b'+' | b'-')
+                            && len > 0
+                            && matches!(bytes[len - 1], b'e' | b'E'))
+                    {
+                        len += 1;
+                    } else {
+                        break;
+                    }
+                }
+                (Kind::Number, len)
+            }
             value if value.is_ascii_alphabetic() || value == '_' => {
                 let length = remaining
                     .bytes()

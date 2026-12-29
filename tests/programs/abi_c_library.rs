@@ -20,6 +20,7 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const MODULE: &str = "\
 EXPORT CLASS Probe\n\
     PUBLIC STATIC FUNCTION Write() AS VOID OR Error\n\
+    END FUNCTION\n\
 END CLASS\n";
 
 const PROGRAM: &str = "\
@@ -2108,7 +2109,7 @@ fn assert_binding_2_descriptor_refusals() {
     assert_descriptor_case(
         "binding-v1-refused",
         "BNLegacy",
-        "EXPORT FUNCTION Ping() AS INT64\n",
+        "EXPORT FUNCTION Ping() AS INT64\nEND FUNCTION\n",
         "binding\t1\nabi\t0\narchive\tbn_legacy\nnative\tPing\tbn_legacy_ping\tstatic\t-\ti64\n",
         "IMPORT BNLegacy AS L\nFUNCTION Start() AS VOID\n    PRINT L.Ping()\nEND FUNCTION\n",
         &["BNLegacy.binding", "line 1", "2"],
@@ -2119,7 +2120,7 @@ fn assert_binding_2_descriptor_refusals() {
     assert_descriptor_case(
         "binding-v2-handle-refused",
         "BNHandleRec",
-        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS Item EXTENDS NativeHandle\n    PUBLIC FUNCTION Value() AS INT64\nEND CLASS\n",
+        "IMPORT HOST.NativeHandle AS NativeHandle\nEXPORT CLASS Item EXTENDS NativeHandle\n    PUBLIC FUNCTION Value() AS INT64\n    END FUNCTION\nEND CLASS\n",
         "binding\t2\nabi\t0\narchive\tbn_handle_rec\nhandle\tItem\tbn_handle_rec_item_destroy\n",
         "IMPORT BNHandleRec AS H\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
         &["BNHandleRec.binding", "handle"],
@@ -2130,7 +2131,7 @@ fn assert_binding_2_descriptor_refusals() {
     assert_descriptor_case(
         "binding-v2-extra-member",
         "BNExtra",
-        "EXPORT FUNCTION RealFn(x AS INT64) AS INT64\n",
+        "EXPORT FUNCTION RealFn(x AS INT64) AS INT64\nEND FUNCTION\n",
         "binding\t2\nabi\t0\narchive\tbn_extra\nsymbol\tGhostFn\tbn_extra_ghost\n",
         "IMPORT BNExtra AS E\nFUNCTION Start() AS VOID\n    PRINT E.RealFn(1)\nEND FUNCTION\n",
         &["BNExtra.binding", "GhostFn"],
@@ -2141,7 +2142,7 @@ fn assert_binding_2_descriptor_refusals() {
     assert_descriptor_case(
         "binding-v2-shape-mismatch",
         "BNShapeBad",
-        "EXPORT FUNCTION AddOne(x AS INT64) AS INT64\n",
+        "EXPORT FUNCTION AddOne(x AS INT64) AS INT64\nEND FUNCTION\n",
         "binding\t2\nabi\t0\narchive\tbn_shape_bad\nnative\tAddOne\tbn_shape_bad_add_one\tstatic\tstring\ti64\n",
         "IMPORT BNShapeBad AS S\nFUNCTION Start() AS VOID\n    PRINT S.AddOne(1)\nEND FUNCTION\n",
         &["BNShapeBad.binding", "AddOne"],
@@ -2159,9 +2160,12 @@ fn assert_archive_symbol_and_hash_refusals(header: &Path) {
         "\
 IMPORT HOST.NativeHandle AS NativeHandle
 EXPORT FUNCTION DoubleVal(x AS INT64) AS INT64
+END FUNCTION
 EXPORT CLASS Box EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(v AS INT64)
+    END FUNCTION
     PUBLIC FUNCTION Get() AS INT64
+    END FUNCTION
 END CLASS
 ",
     )
@@ -2203,7 +2207,7 @@ const bn_library_info bn_miss_library_info = { 0, {0} };
     fs::create_dir_all(&hash_mod).expect("modules dir");
     fs::write(
         hash_mod.join("BNHash.bn"),
-        "EXPORT FUNCTION Ping(x AS INT64) AS INT64\n",
+        "EXPORT FUNCTION Ping(x AS INT64) AS INT64\nEND FUNCTION\n",
     )
     .expect("write BNHash.bn");
     fs::write(
@@ -2496,17 +2500,24 @@ IMPORT HOST.NativeHandle AS NativeHandle
 
 EXPORT CLASS BoxHandle EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(initial AS INT64)
+    END FUNCTION
     PUBLIC FUNCTION Value() AS INT64
+    END FUNCTION
     PUBLIC FUNCTION Bump(delta AS INT64) AS INT64
+    END FUNCTION
     PUBLIC FUNCTION Doubled() AS INT64
         RETURN SELF.Value() * 2
     END FUNCTION
 END CLASS
 
 EXPORT FUNCTION WriteLine(text AS STRING) AS VOID OR Error
+END FUNCTION
 EXPORT FUNCTION Echo(text AS STRING) AS STRING OR Error
+END FUNCTION
 EXPORT FUNCTION DestroyCount() AS INT64
+END FUNCTION
 EXPORT FUNCTION ReadFile(path AS STRING) AS STRING OR Error
+END FUNCTION
 ";
 
 const DYN_PROBE_BINDING: &str = "\
@@ -3709,6 +3720,7 @@ const OWNER_OUTPUT: &str = "owner ok\nother err 32\nowner again ok\nclose ok\n";
 const FOREIGN_MODULE: &str = "\
 EXPORT CLASS Foreign\n\
     PUBLIC STATIC FUNCTION HandleWrite(file AS INT64, text AS STRING) AS VOID OR Error\n\
+    END FUNCTION\n\
 END CLASS\n";
 
 const FOREIGN_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_abi_foreign\n\
@@ -3959,6 +3971,7 @@ EXPORT STRUCT Label
 END STRUCT
 
 EXPORT FUNCTION Describe(label AS Label, scale AS INTEGER) AS INT64
+END FUNCTION
 ";
 
 const DYN_STRUCT_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_dyn_struct\n";

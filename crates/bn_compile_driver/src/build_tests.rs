@@ -298,8 +298,7 @@ fn an_unwritable_product_directory_is_a_link_failure() {
 }
 
 /// A library module whose `.binding` names an archive no search path holds.
-const ABSENT_MODULE: &str =
-    "EXPORT CLASS Probe\n    PUBLIC STATIC FUNCTION Write() AS VOID OR Error\nEND CLASS\n";
+const ABSENT_MODULE: &str = "EXPORT CLASS Probe\n    PUBLIC STATIC FUNCTION Write() AS VOID OR Error\n    END FUNCTION\nEND CLASS\n";
 const ABSENT_BINDING: &str = "binding\t2\nabi\t0\narchive\tbn_absent_probe\n";
 const ABSENT_PROGRAM: &str = "IMPORT BNAbsent AS Abi\nFUNCTION Start() AS VOID\n    LET wrote AS VOID OR Error = Abi.Probe.Write()\n    IF wrote IS Error THEN\n        RETURN\n    END IF\nEND FUNCTION\n";
 

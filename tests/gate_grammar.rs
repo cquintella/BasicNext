@@ -151,6 +151,8 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "TRUE = x IS INTEGER"),
         ("expression", "x IS INTEGER <> FALSE"),
         ("expression", "(x IS INTEGER) AS STRING"),
+        ("expression", "f IS (FUNCTION(INTEGER) AS INTEGER)"),
+        ("expression", "f IS (FUNCTION(INTEGER) AS INTEGER) AS cb"),
         ("statement", "LET x AS INTEGER = 1\n"),
         ("statement", "LET r AS VOID OR Error = F()\n"),
         ("statement", "MakeBox().p = p\n"),
@@ -161,6 +163,22 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         (
             "statement",
             "LET f AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = NULL\n",
+        ),
+        (
+            "source-file",
+            "FUNCTION Check(r AS VOID OR Error) AS VOID OR Error\n    RETURN r\nEND FUNCTION\n",
+        ),
+        (
+            "source-file",
+            "CLASS Child EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n        SUPER()\n    END FUNCTION\n    PUBLIC FUNCTION DESTRUCTOR()\n    END FUNCTION\n    PUBLIC OVERRIDE FUNCTION Speak() AS STRING\n        RETURN SUPER.Speak()\n    END FUNCTION\nEND CLASS\n",
+        ),
+        (
+            "source-file",
+            "FUNCTION Combine(\n    a AS INTEGER,\n    // comment\n    b AS INTEGER\n) AS INTEGER\n    LET m AS INTEGER[2][2] = [\n        [1, 2],\n        /* row 2 */\n        [3, 4]\n    ]\n    RETURN (\n        a + b\n        + m[0][1]\n    )\nEND FUNCTION\n",
+        ),
+        (
+            "source-file",
+            "EXPORT CONST LIMIT AS INTEGER = 64 * 1024\nCONST DOUBLE AS INTEGER = LIMIT * 2\nFUNCTION Start() AS VOID\n    PRINT DOUBLE\nEND FUNCTION\n",
         ),
     ] {
         let count = check_snippet(&cfg, rule, snippet).expect("check snippet");
@@ -177,7 +195,21 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "ASYNC f(1)"),
         ("expression", "ASYNC f(1) + ASYNC g(2) h(3)"),
         ("expression", "x IS INTEGER AS STRING"),
+        ("expression", "x IS INTEGER IS BOOLEAN"),
+        ("expression", "x IS NOT INTEGER AS n"),
+        ("expression", "x IS WEAK Box"),
+        ("expression", "(x)++"),
+        ("expression", "++(x)"),
         ("expression", "x++.y"),
+        ("expression", "SUPER"),
+        ("expression", "SUPER + 1"),
+        ("expression", "SUPER.Speak"),
+        ("statement", "LET x AS INTEGER OR VOID = 1\n"),
+        ("statement", "LET x AS VOID OR VOID = 1\n"),
+        (
+            "source-file",
+            "CLASS Bad\n    PUBLIC r AS VOID OR Error\nEND CLASS\n",
+        ),
     ] {
         let rejected = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert!(

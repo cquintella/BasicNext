@@ -2305,42 +2305,44 @@ END FUNCTION
 
 /// An owned temporary tested with `IS Error` (including a library handle from an
 /// indirectly imported standard module) is released on every return path.
-#[test]
-fn owned_temporary_tested_with_is_error_is_released_on_return() {
-    let directory = TestDir::new("owned-temporary-is-error").expect("create directory");
-    let modules_dir = directory.join("modules/bn");
-    fs::create_dir_all(&modules_dir).expect("create modules/bn");
-    fs::write(
-        modules_dir.join("BNData.bn"),
-        r"IMPORT HOST.NativeHandle AS NativeHandle
+const SYNTHETIC_BNDATA_MODULE: &str = "\
+IMPORT HOST.NativeHandle AS NativeHandle
 
 EXPORT CLASS DataFrame EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+        RETURN
     END FUNCTION
 END CLASS
-",
-    )
-    .expect("write synthetic BNData.bn");
-    fs::write(
-        modules_dir.join("BNData.binding"),
-        "binding\t2\nabi\t0\narchive\tbn_data\ndestroy\tDataFrame\tbn_rt_dataframe_destroy\n",
-    )
-    .expect("write synthetic BNData.binding");
-    fs::write(
-        modules_dir.join("BNSqlite.bn"),
-        r"IMPORT HOST.NativeHandle AS NativeHandle
+";
+
+const SYNTHETIC_BNSQLITE_MODULE: &str = "\
+IMPORT HOST.NativeHandle AS NativeHandle
 IMPORT BNData AS Data
 
 EXPORT CLASS Connection EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+        RETURN
     END FUNCTION
     PUBLIC FUNCTION Query(sql AS STRING) AS Data.DataFrame OR Error
         RETURN NEW Data.DataFrame()
     END FUNCTION
 END CLASS
-",
+";
+
+#[test]
+fn owned_temporary_tested_with_is_error_is_released_on_return() {
+    let directory = TestDir::new("owned-temporary-is-error").expect("create directory");
+    let modules_dir = directory.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("BNData.bn"), SYNTHETIC_BNDATA_MODULE)
+        .expect("write synthetic BNData.bn");
+    fs::write(
+        modules_dir.join("BNData.binding"),
+        "binding\t2\nabi\t0\narchive\tbn_data\ndestroy\tDataFrame\tbn_rt_dataframe_destroy\n",
     )
-    .expect("write synthetic BNSqlite.bn");
+    .expect("write synthetic BNData.binding");
+    fs::write(modules_dir.join("BNSqlite.bn"), SYNTHETIC_BNSQLITE_MODULE)
+        .expect("write synthetic BNSqlite.bn");
     fs::write(
         modules_dir.join("BNSqlite.binding"),
         "binding\t2\nabi\t0\narchive\tbn_sqlite\ndestroy\tConnection\tbn_rt_sqlite_destroy\n",

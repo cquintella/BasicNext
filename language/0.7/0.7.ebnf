@@ -55,7 +55,11 @@
   - Disambiguation and conformance decisions (BDFL decision, 2026-12-29):
     functional `ASYNC(Fn[, args...])` (core pool) and `queue.Async(Fn[, args...])`
     for queues; functional `AWAIT(handle, timeout)` expression and statement;
-    `is-expression` tighter than `equality-expression`; factored numeric `NEW`;
+    `is-expression` tighter than `equality-expression`, non-associative, without
+    `IS NOT T AS name` or `WEAK`, supporting `(FUNCTION(...) AS T)`; factored
+    numeric `NEW`; mandatory `END FUNCTION` on module and class `FUNCTION` /
+    `CONSTRUCTOR` (empty body = native binding in native contexts); removal of
+    `SYSTEM` and `PARALLEL` from reserved words; `(x)++`/`++(x)` rejected;
     `VOID OR Error`, call-prefix assignment targets, `HOST.Keyboard`/`HOST.NumProcs`,
     and removal of the revoked case-insensitivity lexical note.
 
@@ -75,19 +79,25 @@ import-declaration   = [ "EXPORT" ] "IMPORT" import-path "AS" identifier NEWLINE
                        (* 0.6.5 (E3): EXPORT IMPORT re-exports a module import (not a
                           HOST capability) under its alias; see 0.7.md "Modules". *)
 import-path          = host-import-path | module-import-path ;
-host-import-path     = "HOST" "." importable-host-capability-name { "." identifier } ;
-importable-host-capability-name = "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
-host-capability-name = "Args" | "Clock" | "Config" | "Console" | "Env" | "Exec" | "FileSystem" | "Keyboard" | "NativeHandle" | "Net" | "NumProcs" | "Random" ;
+host-import-path     = "HOST" "." identifier { "." identifier } ;
+                       (* The valid HOST capability names are defined normatively
+                          in 0.7.md and host.md, not as grammar terminals
+                          (BDFL decision, 2026-12-29). *)
 module-import-path   = identifier { "." identifier } ;
                        (* 0.5.2 (I1): with two or more segments the last segment
                           names an EXPORT of the preceding module when one exists;
                           nested-module resolution is the fallback. *)
 declaration          = [ "EXPORT" ] ( function-declaration | class-declaration
                        | struct-declaration | interface-declaration ) ;
-module-constant-declaration = [ "EXPORT" ] "CONST" identifier [ "AS" variable-type ] "=" constant-literal NEWLINE ;
+module-constant-declaration = [ "EXPORT" ] "CONST" identifier
+                              ( "AS" variable-type "=" expression
+                              | "=" constant-literal ) NEWLINE ;
                        (* Omitting AS infers the type from a scalar literal;
-                          see 0.7.md, constant inference. 0.6.5: without
-                          EXPORT the constant is private to the module. *)
+                          with an explicit AS type, compile-time constant
+                          expressions are evaluated and checked for cycles,
+                          overflow, and type compatibility (BDFL decision,
+                          2026-12-29). Without EXPORT the constant is private
+                          to the module. *)
 constant-literal     = "-" ( integer-literal | floating-literal ) | literal ;
                        (* A minus sign applied to one numeric literal is a
                           negative literal, not an expression. *)
@@ -101,11 +111,12 @@ interface-member-block = { NEWLINE | interface-function-declaration } ;
 
 (* Module declarations *)
 
-function-declaration = [ "ASYNC" ] "FUNCTION" identifier "(" [ parameters ] ")" "AS"
-                       return-type NEWLINE [ statement-block "END" "FUNCTION" NEWLINE ] ;
+function-declaration = [ "ASYNC" ] "FUNCTION" function-signature-body ;
+function-signature-body = identifier "(" [ parameters ] ")" "AS" return-type NEWLINE
+                       statement-block "END" "FUNCTION" NEWLINE ;
 class-declaration    = "CLASS" identifier [ "EXTENDS" base-class-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
                        member-block "END" "CLASS" NEWLINE ;
-base-class-type      = named-type | "HOST" "." "NativeHandle" ;
+base-class-type      = named-type | host-capability-expression ;
 struct-declaration   = "STRUCT" identifier NEWLINE struct-member-block
                        "END" "STRUCT" NEWLINE ;
 interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
@@ -113,45 +124,52 @@ interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
 interface-list       = named-type { "," named-type } ;
 
 class-member         = [ visibility ] ( static-member | field-declaration
-                       | method-declaration | constructor-declaration
-                       | destructor-declaration ) ;
-method-declaration   = [ "OVERRIDE" ] function-declaration ;
+                       | override-method-declaration | async-method-declaration
+                       | class-function-member ) ;
+override-method-declaration = "OVERRIDE" function-declaration ;
                        (* 0.5.2 (O2): "OVERRIDE" stands immediately before
                           "FUNCTION" (PUBLIC OVERRIDE FUNCTION Name). *)
+async-method-declaration = "ASYNC" "FUNCTION" function-signature-body ;
+class-function-member = "FUNCTION" ( constructor-body | destructor-body
+                       | function-signature-body ) ;
 visibility           = "PUBLIC" | "PRIVATE" | "PROTECTED" ;
                        (* "PROTECTED": 0.5.2 (O3). *)
 static-member        = "STATIC" ( static-field-declaration | function-declaration ) ;
 field-declaration    = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
 static-field-declaration = identifier "AS" variable-type [ "=" expression ] NEWLINE ;
-constructor-declaration = "FUNCTION" "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
-                       [ statement-block "END" "FUNCTION" NEWLINE ] ;
-destructor-declaration = "FUNCTION" "DESTRUCTOR" "(" ")" NEWLINE statement-block
+constructor-body     = "CONSTRUCTOR" "(" [ parameters ] ")" NEWLINE
+                       statement-block "END" "FUNCTION" NEWLINE ;
+destructor-body      = "DESTRUCTOR" "(" ")" NEWLINE statement-block
                        "END" "FUNCTION" NEWLINE ;
 struct-field-declaration = identifier "AS" field-type [ "=" expression ] NEWLINE ;
 interface-function-declaration = "FUNCTION" identifier "(" [ parameters ] ")"
                        "AS" return-type NEWLINE ;
 
-(* VOID is permitted as a function return or an opaque pointer element. *)
+(* VOID is permitted as a function return, VOID OR Error in returns/parameters/locals,
+   or as an opaque pointer element (POINTER TO VOID); never in fields or alternative tails
+   (BDFL decision, 2026-12-29). *)
 
 parameters           = parameter { "," parameter } ;
 parameter            = identifier "AS" parameter-type ;
-return-type          = "VOID" | value-type ;
+return-type          = "VOID" [ "OR" alternative-tail ] | value-type ;
 variable-type        = value-type ;
 field-type           = value-type ;
-parameter-type       = value-type | open-vector-type ;
+parameter-type       = "VOID" "OR" alternative-tail | value-type | open-vector-type ;
 open-vector-type     = vector-element-type "[" "]" { "[" integer-literal "]" } ;
                        (* 0.6.5 (A8): a parameter vector whose first dimension is
                           the argument's; see 0.7.md "Vectors". *)
 (* An unparenthesized function type takes the rest of its return type.
    Parenthesize it to make the function itself a member of an alternative. *)
-value-type           = function-type | "VOID" "OR" alternative-tail
-                     | data-type [ "OR" alternative-tail ] ;
+value-type           = function-type
+                     | data-type [ "OR" alternative-tail ]
+                     | absence-type "OR" alternative-tail ;
 alternative-tail     = function-type
-                     | ( data-type | absence-type | "VOID" ) [ "OR" alternative-tail ] ;
+                     | ( data-type | absence-type ) [ "OR" alternative-tail ] ;
 local-value-type     = function-type | "VOID" "OR" local-alternative-tail
-                     | local-data-type [ "OR" local-alternative-tail ] ;
+                     | local-data-type [ "OR" local-alternative-tail ]
+                     | absence-type "OR" local-alternative-tail ;
 local-alternative-tail = function-type
-                       | ( local-data-type | absence-type | "VOID" ) [ "OR" local-alternative-tail ] ;
+                       | ( local-data-type | absence-type ) [ "OR" local-alternative-tail ] ;
 absence-type         = "NULL" | "NA" | "EOF" ;
 data-type            = scalar-type | vector-type | pointer-type | grouped-function-type
                        | weak-named-type | named-type ;
@@ -169,8 +187,6 @@ numeric-type         = "BYTE" | "INT8" | "INT16" | "INT32" | "INT64"
 integer-type         = "BYTE" | "INT8" | "INT16" | "INT32" | "INT64"
                        | "UINT16" | "UINT32" | "UINT64" | "INTEGER" | "TIMESTAMP" ;
 named-type           = identifier { "." identifier } ;
-(* SYSTEM: withdrawn in 0.2 with HOST.Main; it stays a reserved word and is
-   no type (since 0.6.5). *)
 vector-type          = vector-element-type "[" integer-literal "]"
                        { "[" integer-literal "]" } ;
 local-vector-type    = vector-element-type "[" expression "]"
@@ -256,10 +272,14 @@ or-expression        = xor-expression { "OR" xor-expression } ;
 xor-expression       = and-expression { "XOR" and-expression } ;
 and-expression       = equality-expression { "AND" equality-expression } ;
 equality-expression  = is-expression { ( "=" | "<>" ) is-expression } ;
-is-expression        = comparison-expression [ "IS" [ "NOT" ] is-test ] ;
-is-test              = data-type [ "AS" identifier ] | "NULL" | "NA" | "EOF" | "NAN" | "INF"
-                       | "-" "INF" ;
-                       (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`". *)
+is-expression        = comparison-expression [ "IS" ( "NOT" is-negated-test | is-test ) ] ;
+is-test              = is-type-test [ "AS" identifier ] | is-literal-test ;
+is-negated-test      = is-type-test | is-literal-test ;
+is-type-test         = scalar-type | vector-type | pointer-type | grouped-function-type | named-type ;
+is-literal-test      = "NULL" | "NA" | "EOF" | "NAN" | "INF" | "-" "INF" ;
+                       (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`".
+                          0.7.8: IS is non-associative, IS NOT does not take AS identifier,
+                          and WEAK is not an is-test (BDFL decision, 2026-12-29). *)
                        (* 0.7.7: "AS" identifier names the tested value where
                           the test narrows; see 0.7.md, "Naming the tested
                           value". Parenthesize the test to apply a cast-suffix,
@@ -271,21 +291,26 @@ multiplicative-expression = unary-expression { ( "*" | "/" | "DIV" | "%" ) unary
 unary-expression     = ( "NOT" | "-" ) unary-expression | power-expression ;
 power-expression     = postfix-expression [ "**" unary-expression ] ;
 postfix-expression   = primary { postfix-suffix }
+                     | super-call { postfix-suffix }
                      | bare-new-expression [ bare-new-first-suffix { postfix-suffix } ]
                      | increment-expression ;
 bare-new-first-suffix = member-suffix | cast-suffix ;
 postfix-suffix       = call-suffix | member-suffix | index-suffix | cast-suffix ;
 increment-expression = ( "++" | "--" ) assignment-target        (* prefix: new value *)
                      | assignment-target ( "++" | "--" ) ;      (* postfix: old value *)
-                       (* 0.6.0 (S1'): the operand is an assignment-target (a
-                          binding, member or element), never a literal, call
-                          result or cast; parentheses are transparent; not
-                          chainable (i++++, ++i++ and ++++i are syntax errors). *)
+                       (* 0.6.0 (S1'): the operand is a direct assignment-target
+                          (a binding, member or element), never a literal, parenthesized
+                          expression, call result or cast; not chainable (i++++, ++i++
+                          and ++++i are syntax errors; BDFL decision, 2026-12-29). *)
 call-expression      = primary { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix }
+                     | super-call { postfix-suffix }
                      | bare-new-expression bare-new-first-suffix
                        { member-suffix | index-suffix | cast-suffix }
                        call-suffix { postfix-suffix } ;
+super-call           = "SUPER" ( call-suffix | member-suffix call-suffix ) ;
+                       (* SUPER is only valid as a constructor or parent-method call,
+                          never as a bare value (BDFL decision, 2026-12-29). *)
 call-suffix          = "(" [ expression-list ] ")" ;
 member-suffix        = "." identifier ;
 index-suffix         = "[" expression "]" ;
@@ -296,7 +321,7 @@ cast-suffix          = "AS" ( numeric-type | "BOOLEAN" | "STRING" ) ;
                           of the task, T OR Error, and converts nothing. *)
                        (* Class downcast ("AS" named-type → T OR Error, O1) is
                           deferred past 0.5.2; see 0.7.md. *)
-primary              = literal | identifier | "SELF" | "SUPER" | input-expression | len-expression
+primary              = literal | identifier | "SELF" | input-expression | len-expression
                        | sizeof-expression | host-capability-expression | new-expression
                        | vector-literal | async-submit-expression | await-expression
                        | "(" expression ")" ;
@@ -306,7 +331,7 @@ primary              = literal | identifier | "SELF" | "SUPER" | input-expressio
    AWAIT(handle, timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
 async-submit-expression = "ASYNC" "(" identifier [ "," expression-list ] ")" ;
 await-expression        = "AWAIT" "(" expression "," expression ")" ;
-host-capability-expression = "HOST" "." host-capability-name ;
+host-capability-expression = "HOST" "." identifier ;
 input-expression     = "INPUT" "(" ")" ;
 len-expression       = "LEN" "(" expression ")" ;
 sizeof-expression    = "SIZEOF" "(" expression ")" ;
@@ -327,9 +352,9 @@ reserved-word        = "AND" | "AS" | "ASYNC" | "AWAIT" | "BOOLEAN" | "BYTE" | "
                        | "FLOAT" | "FLOAT32" | "FLOAT64" | "FOR" | "FUNCTION" | "HOST" | "IF"
                        | "IMPLEMENTS" | "IMPORT" | "IN" | "INPUT" | "INT8" | "INT16" | "INT32"
                        | "INT64" | "INTEGER" | "INTERFACE" | "IS" | "LEN" | "LET" | "NA" | "NEW" | "NOT"
-                       | "NULL" | "OR" | "OVERRIDE" | "PARALLEL" | "POINTER" | "PRIVATE" | "PRINT"
+                       | "NULL" | "OR" | "OVERRIDE" | "POINTER" | "PRIVATE" | "PRINT"
                        | "PROTECTED" | "PUBLIC" | "RELEASE" | "REPEAT" | "RETURN" | "SELF" | "SHL" | "SHR" | "SIZEOF" | "STATIC"
-                       | "STEP" | "STOP" | "STRING" | "STRUCT" | "SUPER" | "SYSTEM" | "THEN" | "TO" | "TRUE"
+                       | "STEP" | "STOP" | "STRING" | "STRUCT" | "SUPER" | "THEN" | "TO" | "TRUE"
                        | "TIMESTAMP" | "TIME" | "TIMEZONE" | "UINT16" | "UINT32" | "UINT64"
                        | "UNTIL" | "VOID" | "WEAK" | "WHILE" | "XOR" ;
 identifier           = identifier-start { identifier-continue } ;
@@ -338,15 +363,18 @@ identifier-continue  = identifier-start | ASCII-digit ;
 ASCII-letter         = "A"…"Z" | "a"…"z" ;
 ASCII-digit          = "0"…"9" ;
 integer-literal      = decimal-integer | binary-integer | hexadecimal-integer ;
-decimal-integer      = ASCII-digit { ASCII-digit } ;
-binary-integer       = "0b" binary-digit { binary-digit } ;
-hexadecimal-integer  = "0x" hexadecimal-digit { hexadecimal-digit } ;
+decimal-digits       = ASCII-digit { [ "_" ] ASCII-digit } ;
+decimal-integer      = decimal-digits ;
+binary-integer       = ( "0b" | "0B" ) binary-digit { [ "_" ] binary-digit } ;
+hexadecimal-integer  = ( "0x" | "0X" ) hexadecimal-digit { [ "_" ] hexadecimal-digit } ;
 binary-digit         = "0" | "1" ;
 hexadecimal-digit    = ASCII-digit | "A"…"F" | "a"…"f" ;
-floating-literal     = ASCII-digit { ASCII-digit } "." ASCII-digit { ASCII-digit } ;
+floating-literal     = decimal-digits "." decimal-digits [ exponent ]
+                     | decimal-digits exponent ;
+exponent             = ( "e" | "E" ) [ "+" | "-" ] decimal-digits ;
 special-float-literal = "NAN" | "INF" ;
 string-literal       = '"' { string-character | escape-sequence } '"' ;
-escape-sequence      = '\\' ( '"' | '\\' ) ;
+escape-sequence      = '\\' ( '"' | '\\' | 'n' | 't' | 'r' ) ;
 string-character     = ? Unicode scalar value except U+0000…U+001F, U+007F,
                        line ending, '"', and '\\' ? ;
 
@@ -360,17 +388,26 @@ CRLF                 = ? U+000D U+000A ? ;
 
 (* Lexing rules:
    - Source is valid UTF-8. Invalid UTF-8, an unterminated string/comment,
-     a control character in a string, or an escape other than \" and \\ is a lexical error.
-   - Spaces, tabs, and comments are whitespace. Each physical newline inside a
-     block comment emits NEWLINE; a line comment leaves its trailing NEWLINE intact.
+     a control character in a string, or an escape other than \", \\, \n, \t,
+     and \r is a lexical error (BDFL decision, 2026-12-29).
+   - Spaces, tabs, and comments are whitespace. Outside `(...)` and `[...]`,
+     each physical newline (including inside a block comment) emits NEWLINE and
+     a line comment leaves its trailing NEWLINE intact. While parenthesis or
+     bracket nesting depth is > 0, physical newlines (including after line
+     comments and inside block comments) are suppressed as NEWLINE tokens while
+     still advancing source line/column spans (BDFL decision, 2026-12-29).
    - If the last meaningful token is not NEWLINE, the lexer inserts one NEWLINE
      immediately before EOF. Thus a final newline is optional in source text.
    - Numeric overflow is diagnosed after tokenization. Decimal leading zeros are
-     allowed; no exponent, separator, suffix, .5, or 1. floating syntax exists.
-     A candidate beginning with an ASCII digit and extending over ASCII letters,
-     digits, underscores, or dots must match exactly `integer-literal` or
-     `floating-literal`; otherwise it is a lexical error. A dot immediately
-     followed by an ASCII digit is also a lexical error.
+     allowed. Underscore digit separators (`_`) may appear only between digits
+     (never leading, trailing, consecutive `__`, or adjacent to `.`, `e`/`E`,
+     `+`/`-`, `0x`/`0X`, `0b`/`0B`). Floating-point literals accept decimal
+     scientific exponents (`1e6`, `1.5e-6`, `2E+3`); no suffix, `.5`, or `1.`
+     syntax exists (BDFL decision, 2026-12-29). A candidate beginning with an
+     ASCII digit (including `+`/`-` immediately after `e`/`E` on non-prefixed
+     numbers) must match `integer-literal` or `floating-literal`; otherwise it
+     is a lexical error. A dot immediately followed by an ASCII digit is also
+     a lexical error.
    - The lexer uses maximal munch. Its overlapping symbols, in priority order,
      include **= before ** before *=, <= >= <> before < > =, and += -= *= /= %=.
      // and /* start comments before / is emitted. Braces are not tokens in 0.2.
@@ -380,7 +417,8 @@ CRLF                 = ? U+000D U+000A ? ;
      `-INF` is the unary `-` operator applied to the `INF` literal;
      it is not a separate lexer token.
      EXTENDS and SUPER have grammar productions in 0.2.
-     CLS, BEEP, and PRINTAT are not reserved in 0.2; console operations are
-     methods on HOST.Console. PARALLEL is reserved lexical-only: it has no
-     grammar production in 0.2.
+     CLS, BEEP, and PRINTAT are not reserved; console operations are
+     methods on HOST.Console. PARALLEL and SYSTEM were removed from the
+     reserved-word list in 0.7.8 (BDFL decision, 2026-12-29) and are ordinary
+     identifiers.
 *)

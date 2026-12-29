@@ -67,9 +67,11 @@ IMPORT HOST.Net AS Net
 
 EXPORT CLASS Box EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 END CLASS
 
 EXPORT FUNCTION Pick(row AS INTEGER) AS {result}
+END FUNCTION
 "
     );
     fs::write(library.join("BNProbe.bn"), module).expect("write the library");

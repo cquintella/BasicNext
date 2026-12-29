@@ -14,9 +14,9 @@ use crate::{FloatType, IntegerType, Type};
 /// interpreter and constant folding read literals through it.
 #[must_use]
 pub fn parse_integer(text: &str) -> Option<i128> {
-    if let Some(digits) = text.strip_prefix("0b") {
+    if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
         i128::from_str_radix(digits, 2).ok()
-    } else if let Some(digits) = text.strip_prefix("0x") {
+    } else if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         i128::from_str_radix(digits, 16).ok()
     } else {
         text.parse().ok()

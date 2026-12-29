@@ -23,7 +23,8 @@ impl Parser<'_> {
                 matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS").then_some(index)
             })
             .ok_or_else(|| self.error("expected AS return type in function declaration"))?;
-        let return_type = self.type_reference(&line[as_index + 1..], false)?;
+        let return_type =
+            self.type_reference(&line[as_index + 1..], type_references::TypeContext::Return)?;
         Ok(crate::ast::FunctionSignature {
             parameters,
             span: Span::new(start, return_type.span.end()),
@@ -159,7 +160,7 @@ impl Parser<'_> {
         else {
             return Err(self.error("expected AS in parameter"));
         };
-        let type_ref = self.type_reference(declared, false)?;
+        let type_ref = self.type_reference(declared, type_references::TypeContext::Parameter)?;
         Ok(crate::ast::Parameter {
             name: name.clone(),
             span: Span::new(span.start(), type_ref.span.end()),

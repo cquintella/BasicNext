@@ -136,6 +136,164 @@ impl IntegerType {
     }
 }
 
+/// Depth ceiling for canonical type formatting to prevent stack overflow on pathological nesting.
+const MAX_TYPE_FORMAT_DEPTH: usize = 512;
+
+/// The canonical `IS` test name of a `Type::Function` (`FUNCTION(INT32) AS INT32`).
+/// Both the frontend lowering and the backends use this single representation.
+#[must_use]
+pub fn function_type_test_name(parameters: &[Type], return_type: &Type) -> String {
+    let mut rendered = String::new();
+    write_function_type(&mut rendered, parameters, return_type, 0);
+    rendered
+}
+
+fn write_function_type(out: &mut String, parameters: &[Type], return_type: &Type, depth: usize) {
+    if depth >= MAX_TYPE_FORMAT_DEPTH {
+        out.push_str("UNKNOWN");
+        return;
+    }
+    out.push_str("FUNCTION");
+    out.push('(');
+    for (index, parameter) in parameters.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        write_canonical_type(out, parameter, depth + 1);
+    }
+    out.push(')');
+    out.push(' ');
+    out.push_str("AS");
+    out.push(' ');
+    write_canonical_type(out, return_type, depth + 1);
+}
+
+/// Deterministic 64-bit signature identity for a `Type::Function`, stored in the
+/// spare `i64` payload slot of a general alternative so distinct function-type
+/// members of one alternative remain distinguishable under `IS`.
+#[must_use]
+pub fn function_signature_id(parameters: &[Type], return_type: &Type) -> i64 {
+    let canonical = function_type_test_name(parameters, return_type);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in canonical.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    i64::from_ne_bytes(hash.to_ne_bytes())
+}
+
+fn write_host_type(out: &mut String, capability: &str) {
+    let prefix = HOST_CONFIG.split_once('.').map_or(HOST_CONFIG, |(p, _)| p);
+    out.push_str(prefix);
+    out.push('.');
+    out.push_str(capability);
+}
+
+fn write_canonical_type(out: &mut String, ty: &Type, depth: usize) {
+    if depth >= MAX_TYPE_FORMAT_DEPTH {
+        out.push_str("UNKNOWN");
+        return;
+    }
+    match ty {
+        Type::Named(name) | Type::TypeName(name) => out.push_str(name),
+        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
+            out.push('#');
+            out.push_str(&module.0.to_string());
+            out.push('.');
+            out.push_str(name);
+        }
+        Type::Boolean => out.push_str("BOOLEAN"),
+        Type::Integer(kind) => out.push_str(integer_type_name(*kind)),
+        Type::IntegerLiteral(_) => out.push_str("INT32"),
+        Type::Float(kind) => out.push_str(float_type_name(*kind)),
+        Type::FloatLiteral => out.push_str("FLOAT64"),
+        Type::String => out.push_str("STRING"),
+        Type::Null => out.push_str("NULL"),
+        Type::NotAvailable => out.push_str("NA"),
+        Type::EndOfFile => out.push_str("EOF"),
+        Type::HostClock => write_host_type(out, "Clock"),
+        Type::HostRandom => write_host_type(out, "Random"),
+        Type::HostConsole => write_host_type(out, "Console"),
+        Type::HostKeyboard => write_host_type(out, "Keyboard"),
+        Type::HostFileSystem => write_host_type(out, "FileSystem"),
+        Type::HostNet => write_host_type(out, "Net"),
+        Type::HostExec => write_host_type(out, "Exec"),
+        Type::HostEnv => write_host_type(out, "Env"),
+        Type::HostConfig => out.push_str(HOST_CONFIG),
+        Type::HostNativeHandle => out.push_str(HOST_NATIVE_HANDLE),
+        Type::HostArgs => write_host_type(out, "Args"),
+        Type::Module(id) => {
+            out.push_str("MODULE");
+            out.push(' ');
+            out.push_str(&id.0.to_string());
+        }
+        Type::Alternative(alternatives) => {
+            // Alternative membership is order-independent (0.7.md), so sort
+            // canonical member spellings before joining.
+            let mut members: Vec<String> = alternatives
+                .iter()
+                .map(|member| {
+                    let mut rendered = String::new();
+                    let grouped = matches!(member, Type::Function { .. });
+                    if grouped {
+                        rendered.push('(');
+                    }
+                    write_canonical_type(&mut rendered, member, depth + 1);
+                    if grouped {
+                        rendered.push(')');
+                    }
+                    rendered
+                })
+                .collect();
+            members.sort();
+            for (index, member) in members.iter().enumerate() {
+                if index > 0 {
+                    out.push(' ');
+                    out.push_str("OR");
+                    out.push(' ');
+                }
+                out.push_str(member);
+            }
+        }
+        Type::Function {
+            parameters,
+            return_type,
+        } => write_function_type(out, parameters, return_type, depth + 1),
+        Type::Vector {
+            element,
+            dimensions,
+        } => {
+            write_canonical_type(out, element, depth + 1);
+            for dimension in dimensions {
+                if *dimension == u64::MAX {
+                    out.push_str("[]");
+                } else {
+                    out.push('[');
+                    out.push_str(&dimension.to_string());
+                    out.push(']');
+                }
+            }
+        }
+        Type::Pointer { element, length } => {
+            out.push_str("POINTER");
+            out.push(' ');
+            out.push_str("TO");
+            out.push(' ');
+            write_canonical_type(out, element, depth + 1);
+            match length {
+                PointerLength::One => {}
+                PointerLength::Fixed(length) => {
+                    out.push('[');
+                    out.push_str(&length.to_string());
+                    out.push(']');
+                }
+                PointerLength::Dynamic => out.push_str("[]"),
+            }
+        }
+        Type::Unknown => out.push_str("UNKNOWN"),
+    }
+}
+
 /// The scalar type an `IS` test name denotes (`x IS INTEGER`), for both
 /// backends: `INTEGER` is `INT32` and `TIMESTAMP` is `INT64`.
 #[must_use]

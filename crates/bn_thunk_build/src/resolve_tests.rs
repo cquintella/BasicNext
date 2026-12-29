@@ -10,7 +10,7 @@ use super::*;
 #[test]
 fn constructor_stop_uses_fallible_handle_result() {
     let module = ModuleSource::parse(
-        "EXPORT CLASS Widget EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION CONSTRUCTOR()\nEND CLASS\n",
+        "EXPORT CLASS Widget EXTENDS HOST.NativeHandle\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\nEND CLASS\n",
     )
     .expect("valid native module");
     let raw = BindingTable::parse(
@@ -38,12 +38,17 @@ EXPORT CONST RATIO AS FLOAT = 1.5
 EXPORT CONST ENABLED AS BOOLEAN = TRUE
 
 EXPORT FUNCTION ABS(value AS INTEGER) AS INTEGER
+END FUNCTION
 EXPORT FUNCTION ABS_INT8(value AS INT8) AS INT8
+END FUNCTION
 
 EXPORT CLASS Frame EXTENDS NativeHandle
     PUBLIC FUNCTION CONSTRUCTOR(capacity AS INTEGER)
+    END FUNCTION
     PUBLIC FUNCTION Fill(dest AS POINTER TO FLOAT[]) AS VOID OR Error
+    END FUNCTION
     PUBLIC FUNCTION Sum(values AS FLOAT[]) AS FLOAT
+    END FUNCTION
     PUBLIC FUNCTION Doubled() AS INTEGER
         LET note AS STRING = \"http://ignored//not-a-comment\"
         RETURN 2
