@@ -289,6 +289,8 @@ struct Builder<'a> {
     loops: Vec<LoopTargets>,
     receiver: Option<(SymbolId, Type)>,
     in_destructor: bool,
+    /// Post-body epilogue block of a `DESTRUCTOR` (runs base destructor before returning).
+    destructor_exit: Option<BlockId>,
     derived_fields: Option<String>,
     /// The class whose constructor this is, while a field waits for its first
     /// value there.

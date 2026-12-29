@@ -80,6 +80,7 @@ impl<'a> Builder<'a> {
             loops: Vec::new(),
             receiver: None,
             in_destructor: false,
+            destructor_exit: None,
             derived_fields: None,
             building: None,
             scopes: Vec::new(),
