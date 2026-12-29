@@ -324,10 +324,19 @@ struct Symbol {
     /// A parameter: a constant binding (0.7.md, "Memory model (ARC)").
     parameter: bool,
 }
+/// Distinguishes fields/constants (including `FUNCTION`-typed fields) from
+/// declared methods (`FUNCTION` members and host methods).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberKind {
+    Field,
+    Method,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Member {
     ty: Type,
     is_static: bool,
+    kind: MemberKind,
     visibility: MemberVisibility,
     mutable: bool,
     /// Declared with `OVERRIDE` (0.5.2 O2); only meaningful for local class methods.
@@ -338,9 +347,16 @@ pub(crate) struct Member {
 
 impl From<crate::host_spec::SpecMember> for Member {
     fn from(value: crate::host_spec::SpecMember) -> Self {
+        let ty: Type = value.ty.into();
+        let kind = if matches!(ty, Type::Function { .. }) {
+            MemberKind::Method
+        } else {
+            MemberKind::Field
+        };
         Self {
-            ty: value.ty.into(),
+            ty,
             is_static: value.is_static,
+            kind,
             visibility: if value.private {
                 MemberVisibility::Private
             } else {
@@ -362,9 +378,9 @@ struct Constructor {
 pub(crate) struct ImportedTypeInfo {
     kind: DeclarationKind,
     members: HashMap<String, Member>,
+    /// Declaring `(ModuleId, class)` for inherited members in `members`.
+    member_owners: std::collections::BTreeMap<String, (ModuleId, String)>,
     constructor: Option<Constructor>,
-    /// Implemented interfaces as `#<module>.Name`, aliases resolved.
-    interfaces: Vec<String>,
     /// Data fields in declaration order. Empty when `kind` is not a `STRUCT`.
     field_order: Vec<RecordMember>,
     /// Whether this imported class extends `HOST.NativeHandle`.
@@ -523,6 +539,7 @@ fn analyze_modules_with_warnings_mode(
 struct AnalysisContext {
     exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    imported_class_model: Arc<ClassModel>,
     module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     capabilities: HashMap<String, Vec<String>>,
     typed: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
@@ -536,9 +553,12 @@ impl AnalysisContext {
         for module in &graph.modules {
             exports.insert(module.id, exported_declarations(module, &exports));
         }
+        let imported_class_model = imported_class_model(graph);
+        let imported_types = imported_type_catalog(graph, &imported_class_model);
         Self {
             exports: Arc::new(exports),
-            imported_types: Arc::new(imported_type_catalog(graph)),
+            imported_types: Arc::new(imported_types),
+            imported_class_model: Arc::new(imported_class_model),
             module_constants: Arc::new(exported_constants(graph)),
             capabilities: library_capabilities(graph),
             typed: Arc::new(typed_members(graph)),
@@ -630,10 +650,12 @@ fn analyze_graph(
         } else {
             let analysis = analyze_with_modules_mode(
                 &module.program,
+                Some(module.id),
                 Arc::clone(&context.exports),
                 module_imports(module),
                 module_analysis::export_selectors(module),
                 Arc::clone(&context.imported_types),
+                &context.imported_class_model,
                 Arc::clone(&context.module_constants),
                 context.standard.keys().copied().collect(),
                 context.capabilities.clone(),
@@ -708,6 +730,8 @@ fn attach_standard_library_modules(model: &mut SemanticModel, graph: &ModuleGrap
 
 #[path = "semantic/module_analysis.rs"]
 mod module_analysis;
+#[path = "semantic/unused_warnings.rs"]
+mod unused_warnings;
 pub(crate) use module_analysis::*;
 #[path = "semantic/assignment_targets.rs"]
 mod assignment_targets;

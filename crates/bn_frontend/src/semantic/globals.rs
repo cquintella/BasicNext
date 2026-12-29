@@ -278,6 +278,7 @@ impl Analyzer {
                         Member {
                             ty: self.resolve_reference(type_ref),
                             is_static: *is_static,
+                            kind: MemberKind::Field,
                             visibility: MemberVisibility::of(*kind, *visibility),
                             mutable: !*constant,
                             overrides: false,
@@ -297,6 +298,7 @@ impl Analyzer {
                         Member {
                             ty: self.resolve_type(function_type(signature)),
                             is_static: *is_static,
+                            kind: MemberKind::Method,
                             visibility: MemberVisibility::of(*kind, *visibility),
                             mutable: false,
                             overrides: *is_override,

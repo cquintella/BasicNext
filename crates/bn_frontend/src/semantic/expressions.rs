@@ -530,7 +530,7 @@ impl Analyzer {
                 if !is_core_task_type(&handle_type) {
                     // An alternative holds no ticket yet: the member lookup
                     // refuses it as it does for every other member.
-                    self.member_type(&handle_type, "Wait", handle.span)?;
+                    self.member_type_callable(&handle_type, "Wait", handle.span)?;
                     if !is_dispatch_class(&handle_type, &self.standard_modules, "Ticket") {
                         return Err(type_mismatch(
                             bn_catalog::text("frontend", "msg.await_expected_handle"),
@@ -546,11 +546,11 @@ impl Analyzer {
                 if matches!(object.kind, ExpressionKind::Super) =>
             {
                 let base = self.direct_base(expression.span)?;
-                self.member_type(&Type::Named(base), name, expression.span)
+                self.member_type_value(&Type::Named(base), name, expression.span)
             }
             ExpressionKind::Member { object, name } => {
                 let object_type = self.expression(object, locals)?;
-                self.member_type(&object_type, name, expression.span)
+                self.member_type_value(&object_type, name, expression.span)
             }
             ExpressionKind::Index { object, index } => {
                 let object_type = if matches!(object.kind, ExpressionKind::HostCapability { ref name } if name == "Args")
@@ -673,32 +673,7 @@ impl Analyzer {
         };
         self.record_expression(expression.id, expression.span, &ty, symbol_id);
         if let ExpressionKind::Member { object, name } = &expression.kind {
-            if matches!(object.kind, ExpressionKind::Super)
-                && let Ok(base) = self.direct_base(expression.span)
-                && let Some(resolved) = self.resolved_mut(expression.id)
-            {
-                resolved.member_target = Some(MemberTarget {
-                    module: None,
-                    owner: Some(base),
-                    name: name.clone(),
-                });
-            }
-            let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
-            if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
-                // The model holds the hierarchy of this module only: an imported
-                // owner may have the name of a class here.
-                let resolved_owner = target
-                    .owner
-                    .as_deref()
-                    .filter(|_| target.module.is_none())
-                    .and_then(|owner| self.member_owner(owner, name));
-                if let Some(owner) = resolved_owner {
-                    target.owner = Some(owner);
-                }
-                if let Some(resolved) = self.resolved_mut(expression.id) {
-                    resolved.member_target = Some(target);
-                }
-            }
+            self.record_member_target(expression, object, name);
         }
         if matches!(expression.kind, ExpressionKind::New { .. })
             && let Some(target) = constructor_target(&ty)
@@ -718,5 +693,62 @@ impl Analyzer {
             });
         }
         Ok(ty)
+    }
+
+    pub(crate) fn call_target_expression(
+        &mut self,
+        expression: &Expression,
+        locals: &HashMap<String, Symbol>,
+    ) -> Result<Type, Diagnostic> {
+        let ExpressionKind::Member { object, name } = &expression.kind else {
+            return self.expression(expression, locals);
+        };
+        let ty = if matches!(object.kind, ExpressionKind::Super) {
+            let base = self.direct_base(expression.span)?;
+            self.member_type_super_method(&base, name, expression.span)?
+        } else {
+            let object_type = self.expression(object, locals)?;
+            self.member_type_callable(&object_type, name, expression.span)?
+        };
+        self.record_expression(expression.id, expression.span, &ty, None);
+        self.record_member_target(expression, object, name);
+        Ok(ty)
+    }
+
+    fn record_member_target(&mut self, expression: &Expression, object: &Expression, name: &str) {
+        if matches!(object.kind, ExpressionKind::Super)
+            && let Ok(base) = self.direct_base(expression.span)
+        {
+            let declaring = self.member_owner(&base, name).unwrap_or(base);
+            if let Some(resolved) = self.resolved_mut(expression.id) {
+                resolved.member_target = Some(MemberTarget {
+                    module: None,
+                    owner: Some(declaring),
+                    name: name.to_owned(),
+                });
+            }
+        }
+        let object_type = self.resolved(object.id).map(|resolved| resolved.ty.clone());
+        if let Some(mut target) = object_type.and_then(|ty| member_target(&ty, name)) {
+            let resolved_owner = target
+                .owner
+                .as_deref()
+                .filter(|_| target.module.is_none())
+                .and_then(|owner| self.member_owner(owner, name));
+            if let Some(owner) = resolved_owner {
+                target.owner = Some(owner);
+            } else if let (Some(module), Some(owner)) = (target.module, target.owner.as_deref())
+                && let Some((decl_module, decl_owner)) = self
+                    .imported_types
+                    .get(&(module, owner.to_owned()))
+                    .and_then(|info| info.member_owners.get(name))
+            {
+                target.module = Some(*decl_module);
+                target.owner = Some(decl_owner.clone());
+            }
+            if let Some(resolved) = self.resolved_mut(expression.id) {
+                resolved.member_target = Some(target);
+            }
+        }
     }
 }

@@ -5,38 +5,55 @@ use super::*;
 use crate::diagnostic::DiagId;
 
 impl Analyzer {
-    /// The identity of an interface named in `IMPLEMENTS`: `alias.Name`
-    /// resolves through this module's imports to `#<module>.Name`; a local
-    /// name stays bare.
+    /// The identity of an interface named in `IMPLEMENTS`: `alias.Name` and
+    /// `IMPORT M.I AS Alias` resolve through this module's imports to
+    /// `#<module>.Name`; a local name stays bare.
     pub(crate) fn interface_identity(&self, interface: &str) -> String {
-        interface
-            .split_once('.')
-            .and_then(|(alias, name)| {
-                let module = self.module_imports.get(alias)?;
+        if let Some((alias, name)) = interface.split_once('.') {
+            if let Some(module) = self.module_imports.get(alias) {
                 // `IMPLEMENTS Alias.Name` uses the import.
                 self.type_alias_uses.borrow_mut().insert(alias.to_owned());
-                Some(format!("#{}.{name}", module.0))
-            })
-            .unwrap_or_else(|| interface.to_string())
+                return format!("#{}.{name}", module.0);
+            }
+        } else if self.declaration_kinds.get(interface) != Some(&DeclarationKind::Interface)
+            && let Some(exported) = self.export_selectors.get(interface)
+            && let Some(module) = self.module_imports.get(interface)
+        {
+            self.type_alias_uses
+                .borrow_mut()
+                .insert(interface.to_owned());
+            return format!("#{}.{exported}", module.0);
+        }
+        interface.to_string()
     }
 
-    /// Imported classes enter the class relation with the interfaces their
-    /// own module declares (`#<module>.Class` → `#<module>.Interface`), as
-    /// resolved by `imported_type_catalog`, aliases included.
-    pub(crate) fn declare_imported_interfaces(&mut self) {
-        let mut imported = self
-            .imported_types
-            .iter()
-            .filter(|(_, info)| info.kind == DeclarationKind::Class)
-            .flat_map(|((module, class), info)| {
-                info.interfaces
-                    .iter()
-                    .map(move |interface| (format!("#{}.{class}", module.0), interface.clone()))
-            })
-            .collect::<Vec<_>>();
-        imported.sort();
-        for (class, interface) in imported {
-            self.class_model.add_interface(class, interface);
+    /// Imported classes enter the class relation with their direct bases and
+    /// declared interfaces (`#<module>.Class` → `#<module>.Base` /
+    /// `#<module>.Interface`), skipping this module's own classes whose
+    /// local names stay bare.
+    pub(crate) fn declare_imported_hierarchy(
+        &mut self,
+        imported_class_model: &ClassModel,
+        current_module: Option<ModuleId>,
+    ) {
+        let own_prefix = current_module.map(|module| format!("#{}.", module.0));
+        let is_own = |class: &str| {
+            own_prefix
+                .as_deref()
+                .is_some_and(|prefix| class.starts_with(prefix))
+        };
+        for (class, base) in &imported_class_model.bases {
+            if !is_own(class) {
+                self.class_model.add_base(class.clone(), base.clone());
+            }
+        }
+        for (class, interfaces) in &imported_class_model.interfaces {
+            if !is_own(class) {
+                for interface in interfaces {
+                    self.class_model
+                        .add_interface(class.clone(), interface.clone());
+                }
+            }
         }
     }
 
@@ -93,6 +110,34 @@ impl Analyzer {
             }
         }
         Ok(())
+    }
+
+    fn register_imported_base_members(
+        &mut self,
+        module: ModuleId,
+        imported_name: &str,
+        info: &ImportedTypeInfo,
+    ) -> String {
+        let key = format!("#{}.{imported_name}", module.0);
+        self.members.insert(key.clone(), info.members.clone());
+        if let Some(constructor) = &info.constructor {
+            self.constructors.insert(key.clone(), constructor.clone());
+        }
+        let own_declared = info
+            .members
+            .keys()
+            .filter(|member_name| !info.member_owners.contains_key(*member_name))
+            .cloned()
+            .collect();
+        self.declared_members.insert(key.clone(), own_declared);
+        for (member_name, (anc_module, anc_name)) in &info.member_owners {
+            let anc_key = format!("#{}.{anc_name}", anc_module.0);
+            self.declared_members
+                .entry(anc_key)
+                .or_default()
+                .insert(member_name.clone());
+        }
+        key
     }
 
     pub(crate) fn declare_bases(&mut self, program: &Program) -> Result<(), Diagnostic> {
@@ -154,14 +199,8 @@ impl Analyzer {
                             base_class.span,
                         ));
                     }
-                    let key = format!("#{}.{imported_name}", module.0);
-                    self.members.insert(key.clone(), info.members.clone());
-                    if let Some(constructor) = &info.constructor {
-                        self.constructors.insert(key.clone(), constructor.clone());
-                    }
-                    self.declared_members
-                        .insert(key.clone(), info.members.keys().cloned().collect());
-                    key
+                    let info = info.clone();
+                    self.register_imported_base_members(module, &imported_name, &info)
                 }
                 _ => {
                     let base = qualified_type_name(&base_class.alternatives[0]);
@@ -176,7 +215,12 @@ impl Analyzer {
             self.class_model.add_base(name.clone(), base);
         }
         self.reject_native_handle_subclasses(program)?;
-        for class in self.class_model.bases.keys() {
+        for class in self
+            .class_model
+            .bases
+            .keys()
+            .filter(|class| !class.starts_with('#'))
+        {
             let mut seen = std::collections::HashSet::new();
             let mut current = class.as_str();
             while let Some(base) = self.class_model.bases.get(current) {
@@ -214,7 +258,13 @@ impl Analyzer {
                 ));
             }
         }
-        let mut pending = self.class_model.bases.keys().cloned().collect::<Vec<_>>();
+        let mut pending = self
+            .class_model
+            .bases
+            .keys()
+            .filter(|class| !class.starts_with('#'))
+            .cloned()
+            .collect::<Vec<_>>();
         while !pending.is_empty() {
             let pending_classes = pending
                 .iter()

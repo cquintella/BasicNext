@@ -184,7 +184,11 @@ impl Builder<'_> {
                     self.owned.push((value, *span));
                 }
                 self.release_scopes(0);
-                self.terminate(Terminator::Return { value });
+                if let Some(epilogue) = self.destructor_exit {
+                    self.terminate(Terminator::Jump { target: epilogue });
+                } else {
+                    self.terminate(Terminator::Return { value });
+                }
             }
             Statement::Stop { code, .. } => {
                 let code = self.expression(code)?;

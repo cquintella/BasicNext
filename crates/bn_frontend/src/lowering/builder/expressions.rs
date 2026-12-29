@@ -202,7 +202,10 @@ impl Builder<'_> {
                         ty,
                         span: expression.span,
                     }
-                } else if matches!(ty, Type::TypeName(_) | Type::Module(_)) {
+                } else if matches!(
+                    ty,
+                    Type::TypeName(_) | Type::ImportedTypeName { .. } | Type::Module(_)
+                ) {
                     Instruction::Constant {
                         destination,
                         value: Constant::Type(name.clone()),
@@ -578,70 +581,59 @@ impl Builder<'_> {
                         ty,
                         span: expression.span,
                     }
-                } else {
-                    let owner = self
-                        .model
-                        .expression(expression.id)
-                        .and_then(|resolved| resolved.member_target.as_ref())
-                        .and_then(|target| target.owner.clone())
-                        .unwrap_or_default();
-                    if matches!(ty, Type::Function { .. })
-                        && let Some(function) = namespace_function(&object_type, name, &self.prefix)
-                    {
-                        let function =
-                            if matches!(object_type, Type::TypeName(_)) && !owner.is_empty() {
-                                if is_user_class_name(&owner) {
-                                    format!("{}{}.{}", self.prefix, owner, name)
-                                } else {
-                                    format!("{owner}.{name}")
-                                }
-                            } else {
-                                function
-                            };
-                        let _ = self.expression(object)?;
-                        if user_class_name(&object_type).is_some() {
-                            let class = self.static_class(expression, &object_type);
-                            self.ensure_class(&class, expression.span);
-                        }
-                        Instruction::Constant {
-                            destination,
-                            value: Constant::Function(function),
-                            ty,
-                            span: expression.span,
-                        }
-                    } else if matches!(ty, Type::TypeName(_) | Type::ImportedTypeName { .. }) {
-                        let _ = self.expression(object)?;
-                        Instruction::Constant {
-                            destination,
-                            value: Constant::Type(name.clone()),
-                            ty,
-                            span: expression.span,
-                        }
-                    } else if is_namespace_type(&object_type) {
+                } else if matches!(ty, Type::Function { .. })
+                    && let Some(function) = namespace_function(&object_type, name, &self.prefix)
+                    && !(user_class_name(&object_type).is_some()
+                        && self
+                            .methods
+                            .is_static_field(&self.static_class(expression, &object_type), name))
+                {
+                    let function = if user_class_name(&object_type).is_some() {
                         let class = self.static_class(expression, &object_type);
                         self.ensure_class(&class, expression.span);
-                        let _ = self.expression(object)?;
-                        Instruction::LoadStatic {
-                            destination,
-                            ty,
-                            span: expression.span,
-                            target: Box::new(bn_ir::StaticRef {
-                                class,
-                                field: name.clone(),
-                            }),
-                        }
+                        format!("{class}.{name}")
                     } else {
-                        Instruction::Member {
-                            destination,
-                            object: self.expression(object)?,
-                            ty,
-                            span: expression.span,
-                            member: Box::new(bn_ir::MemberRef {
-                                field: None,
-                                name: name.clone(),
-                                owner: self.resolved_member_owner(expression),
-                            }),
-                        }
+                        function
+                    };
+                    let _ = self.expression(object)?;
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Function(function),
+                        ty,
+                        span: expression.span,
+                    }
+                } else if matches!(ty, Type::TypeName(_) | Type::ImportedTypeName { .. }) {
+                    let _ = self.expression(object)?;
+                    Instruction::Constant {
+                        destination,
+                        value: Constant::Type(name.clone()),
+                        ty,
+                        span: expression.span,
+                    }
+                } else if is_namespace_type(&object_type) {
+                    let class = self.static_class(expression, &object_type);
+                    self.ensure_class(&class, expression.span);
+                    let _ = self.expression(object)?;
+                    Instruction::LoadStatic {
+                        destination,
+                        ty,
+                        span: expression.span,
+                        target: Box::new(bn_ir::StaticRef {
+                            class,
+                            field: name.clone(),
+                        }),
+                    }
+                } else {
+                    Instruction::Member {
+                        destination,
+                        object: self.expression(object)?,
+                        ty,
+                        span: expression.span,
+                        member: Box::new(bn_ir::MemberRef {
+                            field: None,
+                            name: name.clone(),
+                            owner: self.resolved_member_owner(expression),
+                        }),
                     }
                 }
             }

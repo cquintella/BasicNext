@@ -289,6 +289,8 @@ struct Builder<'a> {
     loops: Vec<LoopTargets>,
     receiver: Option<(SymbolId, Type)>,
     in_destructor: bool,
+    /// Post-body epilogue block of a `DESTRUCTOR` (runs base destructor before returning).
+    destructor_exit: Option<BlockId>,
     derived_fields: Option<String>,
     /// The class whose constructor this is, while a field waits for its first
     /// value there.
@@ -639,9 +641,8 @@ pub fn lower_graph(graph: &ModuleGraph, models: &[SemanticModel]) -> Result<Modu
 
 #[path = "lowering/lowering.rs"]
 mod program_lowering;
-use program_lowering::{
-    collect_methods, collect_weak_statics, lower_program, lower_standard_module_data, module_prefix,
-};
+use method_index::{collect_methods, collect_weak_statics};
+use program_lowering::{lower_program, lower_standard_module_data, module_prefix};
 
 #[path = "lowering/helpers.rs"]
 mod helpers;

@@ -538,9 +538,7 @@ fn validate_instruction_types(
                 span,
             ));
         }
-        super::Instruction::Member { member, ty, .. }
-            if member.field.is_none() && !matches!(ty, Type::Function { .. }) =>
-        {
+        super::Instruction::Member { member, .. } if member.field.is_none() => {
             return Err(invalid_ir(
                 "record member access must carry a resolved field",
                 span,
@@ -561,9 +559,7 @@ fn validate_instruction_types(
         }
         | super::Instruction::TakeMember {
             member, object, ty, ..
-        } if !matches!(ty, Type::Function { .. })
-            && let Some(field) = &member.field =>
-        {
+        } if let Some(field) = &member.field => {
             let (name, owner) = (&member.name, &member.owner);
             let field_ty = validate_field_reference(module, owner, name, field, span)?;
             if value_types

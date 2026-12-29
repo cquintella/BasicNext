@@ -74,7 +74,9 @@ pub(crate) fn lower_callable(
         }
         _ => None,
     };
+    builder.destructor_exit = skipped;
     builder.scoped_statements(statements)?;
+    builder.destructor_exit = None;
     if let Some(skipped) = skipped {
         builder.jump_if_open(skipped);
         builder.current = skipped;

@@ -1,4 +1,5 @@
 #![allow(clippy::wildcard_imports)]
+use super::unused_warnings::{unused_binding_warnings, unused_import_warnings};
 use super::*;
 
 #[allow(clippy::too_many_arguments)]
@@ -12,12 +13,15 @@ pub(crate) fn analyze_with_modules(
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticModel, Diagnostic> {
+    let empty_class_model = ClassModel::new();
     Ok(analyze_with_modules_mode(
         program,
+        None,
         Arc::new(module_exports),
         module_imports,
         HashMap::new(),
         Arc::new(imported_types),
+        &empty_class_model,
         Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
@@ -42,12 +46,15 @@ pub(crate) fn analyze_with_modules_collecting(
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticAnalysis, Diagnostic> {
+    let empty_class_model = ClassModel::new();
     analyze_with_modules_mode(
         program,
+        None,
         Arc::new(module_exports),
         module_imports,
         HashMap::new(),
         Arc::new(imported_types),
+        &empty_class_model,
         Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
@@ -63,10 +70,12 @@ pub(crate) fn analyze_with_modules_collecting(
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn analyze_with_modules_mode(
     program: &Program,
+    current_module: Option<ModuleId>,
     module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
     imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    imported_class_model: &ClassModel,
     module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     standard_modules: HashSet<ModuleId>,
     library_capabilities: HashMap<String, Vec<String>>,
@@ -120,12 +129,13 @@ pub(crate) fn analyze_with_modules_mode(
         completing_targets: HashSet::new(),
         waiting_classes: HashSet::new(),
     };
-    analyzer.declare_imported_interfaces();
+    analyzer.declare_imported_hierarchy(imported_class_model, current_module);
     analyzer.declare_globals(program)?;
     validate_implemented_interfaces(
         program,
         &analyzer.imported_types,
         &analyzer.module_imports,
+        &analyzer.export_selectors,
         &analyzer.members,
     )?;
     analyzer.analyze_declarations(program)?;
@@ -198,254 +208,6 @@ fn collect_record_members(
             (owner.clone(), fields)
         })
         .collect()
-}
-
-fn unused_import_warnings(
-    program: &Program,
-    model: &SemanticModel,
-    type_alias_uses: &HashSet<String>,
-) -> Vec<Diagnostic> {
-    let used_symbols = model
-        .expressions
-        .iter()
-        .filter_map(|expression| expression.symbol_id)
-        .collect::<HashSet<_>>();
-    // The capabilities the imported libraries write through (`uses`).
-    let library_uses = program
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Import { path, .. } if path.len() == 1 => {
-                model.library_capabilities.get(&path[0])
-            }
-            _ => None,
-        })
-        .flatten()
-        .collect::<HashSet<_>>();
-    program
-        .items
-        .iter()
-        .filter_map(|item| {
-            let Item::Import {
-                exported,
-                path,
-                alias,
-                span,
-            } = item
-            else {
-                return None;
-            };
-            let grants_capability = grants_library_capability(path, &library_uses);
-            if *exported || type_alias_uses.contains(alias) || grants_capability {
-                return None;
-            }
-            let symbol = model
-                .symbols
-                .iter()
-                .find(|symbol| symbol.name == *alias && symbol.span == *span)?;
-            (!used_symbols.contains(&symbol.id)).then(|| {
-                Diagnostic::structured(
-                    DiagId::UNUSED_IMPORT,
-                    vec![("module".into(), DiagnosticValue::Text(alias.clone()))],
-                    vec![Label {
-                        span: *span,
-                        style: LabelStyle::Primary,
-                        text: None,
-                    }],
-                )
-                .expect("unused import diagnostic schema")
-            })
-        })
-        .collect()
-}
-
-/// An imported library writes through the `HOST` capabilities its binding
-/// descriptor names (`uses`), and a program imports every capability it
-/// uses directly: such an import is used even with no member access, and
-/// removing it would break the program.
-fn grants_library_capability(path: &[String], library_uses: &HashSet<&String>) -> bool {
-    matches!(path, [host, capability] if host == bn_catalog::text("frontend", "msg.host_3")
-        && library_uses.contains(capability))
-}
-
-fn unused_binding_warnings(program: &Program, model: &SemanticModel) -> Vec<Diagnostic> {
-    let used_symbols = model
-        .expressions
-        .iter()
-        .filter_map(|expression| expression.symbol_id)
-        .collect::<HashSet<_>>();
-    let used_members = model
-        .expressions
-        .iter()
-        .filter_map(|expression| expression.member_target.as_ref())
-        .chain(&model.destructured_fields)
-        .filter_map(|target| Some((target.owner.as_deref()?, target.name.as_str())))
-        .collect::<HashSet<_>>();
-    let mut candidates = Vec::new();
-    for item in &program.items {
-        match item {
-            Item::Constant { .. } | Item::Import { .. } => {}
-            Item::Declaration {
-                kind: DeclarationKind::Class,
-                name,
-                statements,
-                ..
-            } => class_binding_candidates(name, statements, &mut candidates),
-            // A STRUCT field is a member read through a value (`r.name`), never a
-            // local; every field is public, so an exported STRUCT's fields may be
-            // read by another module.
-            Item::Declaration {
-                kind: DeclarationKind::Struct,
-                name,
-                exported,
-                statements,
-                ..
-            } => {
-                if !*exported {
-                    class_binding_candidates(name, statements, &mut candidates);
-                }
-            }
-            Item::Declaration { statements, .. } => {
-                binding_candidates(statements, &mut candidates);
-            }
-        }
-    }
-    candidates.extend(
-        model
-            .symbols
-            .iter()
-            .filter(|symbol| model.tested_names.contains(&symbol.id))
-            .map(|symbol| BindingCandidate {
-                name: symbol.name.clone(),
-                span: symbol.span,
-                member_owner: None,
-            }),
-    );
-    candidates
-        .into_iter()
-        .filter_map(|candidate| {
-            let BindingCandidate {
-                name,
-                span,
-                member_owner,
-            } = candidate;
-            let symbol = model
-                .symbols
-                .iter()
-                .find(|symbol| symbol.name == name && symbol.span == span)?;
-            let member_used = member_owner.as_deref().is_some_and(|owner| {
-                used_members.iter().any(|(used_owner, used_name)| {
-                    *used_name == name
-                        && (*used_owner == owner || used_owner.rsplit('.').next() == Some(owner))
-                })
-            });
-            (!used_symbols.contains(&symbol.id) && !member_used).then(|| {
-                Diagnostic::structured(
-                    DiagId::UNUSED_BINDING,
-                    vec![("name".into(), DiagnosticValue::Text(name.clone()))],
-                    vec![Label {
-                        span,
-                        style: LabelStyle::Primary,
-                        text: None,
-                    }],
-                )
-                .expect("unused binding diagnostic schema")
-            })
-        })
-        .collect()
-}
-
-struct BindingCandidate {
-    name: String,
-    span: Span,
-    member_owner: Option<String>,
-}
-
-fn class_binding_candidates(
-    owner: &str,
-    statements: &[Statement],
-    candidates: &mut Vec<BindingCandidate>,
-) {
-    for statement in statements {
-        match statement {
-            Statement::Binding {
-                name,
-                additional_names,
-                additional_name_spans,
-                visibility,
-                span,
-                ..
-            } if !matches!(
-                *visibility,
-                Some(crate::ast::Visibility::Public | crate::ast::Visibility::Protected)
-            ) =>
-            {
-                candidates.push(BindingCandidate {
-                    name: name.clone(),
-                    span: *span,
-                    member_owner: Some(owner.to_string()),
-                });
-                candidates.extend(additional_names.iter().enumerate().map(|(index, name)| {
-                    BindingCandidate {
-                        name: name.clone(),
-                        span: additional_name_spans.get(index).copied().unwrap_or(*span),
-                        member_owner: Some(owner.to_string()),
-                    }
-                }));
-            }
-            Statement::Binding { .. } => {}
-            Statement::MemberFunction {
-                body: Some(body), ..
-            } => binding_candidates(&body.statements, candidates),
-            _ => binding_candidates(std::slice::from_ref(statement), candidates),
-        }
-    }
-}
-
-fn binding_candidates(statements: &[Statement], candidates: &mut Vec<BindingCandidate>) {
-    for statement in statements {
-        match statement {
-            Statement::Binding {
-                name,
-                additional_names,
-                additional_name_spans,
-                span,
-                ..
-            } => {
-                candidates.push(BindingCandidate {
-                    name: name.clone(),
-                    span: *span,
-                    member_owner: None,
-                });
-                candidates.extend(additional_names.iter().enumerate().map(|(index, name)| {
-                    BindingCandidate {
-                        name: name.clone(),
-                        span: additional_name_spans.get(index).copied().unwrap_or(*span),
-                        member_owner: None,
-                    }
-                }));
-            }
-            Statement::If {
-                branches,
-                otherwise,
-                ..
-            } => {
-                for branch in branches {
-                    binding_candidates(&branch.body.statements, candidates);
-                }
-                if let Some(otherwise) = otherwise {
-                    binding_candidates(&otherwise.statements, candidates);
-                }
-            }
-            Statement::While { body, .. }
-            | Statement::Repeat { body, .. }
-            | Statement::For { body, .. }
-            | Statement::MemberFunction {
-                body: Some(body), ..
-            } => binding_candidates(&body.statements, candidates),
-            _ => {}
-        }
-    }
 }
 
 pub(crate) fn exported_declarations(
@@ -570,35 +332,295 @@ pub(crate) fn exported_constants(
     constants
 }
 
-#[allow(clippy::too_many_lines)] // Imported type catalogs preserve declaration shape explicitly.
-pub(crate) fn imported_type_catalog(
-    graph: &ModuleGraph,
-) -> HashMap<(ModuleId, String), ImportedTypeInfo> {
-    let mut catalog = HashMap::new();
+fn native_handle_aliases(program: &Program) -> HashSet<&str> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Import { path, alias, .. }
+                if path.len() == 2
+                    && path[0] == bn_catalog::text("frontend", "msg.host_3")
+                    && path[1] == "NativeHandle" =>
+            {
+                Some(alias.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_native_handle_base_ref(
+    base_class: Option<&TypeReference>,
+    native_aliases: &HashSet<&str>,
+) -> bool {
+    base_class.is_some_and(|base| {
+        base.alternatives.len() == 1 && {
+            let base_name = qualified_type_name(&base.alternatives[0]);
+            base_name == bn_types::HOST_NATIVE_HANDLE || native_aliases.contains(base_name.as_str())
+        }
+    })
+}
+
+fn parse_imported_class_key(key: &str) -> Option<(ModuleId, &str)> {
+    let rest = key.strip_prefix('#')?;
+    let (id_str, name) = rest.split_once('.')?;
+    let id = id_str.parse::<u32>().ok()?;
+    Some((ModuleId(id), name))
+}
+
+/// Direct class bases and implemented interfaces of every non-root module's
+/// classes (including non-exported intermediate bases), in `#<module>.Name`
+/// form so importers resolve cross-module upcasts and inherited interfaces.
+pub(crate) fn imported_class_model(graph: &ModuleGraph) -> ClassModel {
+    let mut user_classes = HashSet::new();
     for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
+        let native_aliases = native_handle_aliases(&module.program);
+        for item in &module.program.items {
+            if let Item::Declaration {
+                kind: DeclarationKind::Class,
+                name,
+                base_class,
+                ..
+            } = item
+                && !is_native_handle_base_ref(base_class.as_ref(), &native_aliases)
+            {
+                user_classes.insert((module.id, name.clone()));
+            }
+        }
+    }
+
+    let mut model = ClassModel::new();
+    for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
         let aliases = module_imports(module);
-        let native_handle_aliases = module
+        let selectors = export_selectors(module);
+        let native_aliases = native_handle_aliases(&module.program);
+        let local_interfaces = module
             .program
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Import { path, alias, .. }
-                    if path.len() == 2
-                        && path[0] == bn_catalog::text("frontend", "msg.host_3")
-                        && path[1] == "NativeHandle" =>
-                {
-                    Some(alias.as_str())
-                }
+                Item::Declaration {
+                    kind: DeclarationKind::Interface,
+                    name,
+                    ..
+                } => Some(name.as_str()),
                 _ => None,
             })
             .collect::<HashSet<_>>();
         for item in &module.program.items {
             let Item::Declaration {
-                exported: true,
-                kind,
+                kind: DeclarationKind::Class,
                 name,
                 base_class,
                 interfaces,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let class_key = format!("#{}.{name}", module.id.0);
+            for interface in interfaces {
+                let resolved = match interface.split_once('.') {
+                    Some((alias, iface_name)) => aliases
+                        .get(alias)
+                        .map(|target| format!("#{}.{iface_name}", target.0)),
+                    None if !local_interfaces.contains(interface.as_str()) => {
+                        selectors.get(interface).and_then(|exported| {
+                            aliases
+                                .get(interface)
+                                .map(|target| format!("#{}.{exported}", target.0))
+                        })
+                    }
+                    None => Some(format!("#{}.{interface}", module.id.0)),
+                };
+                if let Some(resolved) = resolved {
+                    model.add_interface(&class_key, resolved);
+                }
+            }
+            if !is_native_handle_base_ref(base_class.as_ref(), &native_aliases)
+                && let Some(base_ref) = base_class
+                && base_ref.alternatives.len() == 1
+                && let Type::ImportedNamed {
+                    module: base_module,
+                    name: base_name,
+                } = qualify_local_type(module, type_from_reference(base_ref))
+                && user_classes.contains(&(base_module, base_name.clone()))
+            {
+                model.add_base(&class_key, format!("#{}.{base_name}", base_module.0));
+            }
+        }
+    }
+    model
+}
+
+fn collect_declared_imported_members(
+    module: &crate::module_graph::LoadedModule,
+    kind: DeclarationKind,
+    statements: &[Statement],
+) -> (Vec<(String, Member)>, Option<Constructor>) {
+    let mut members = Vec::new();
+    let mut constructor = None;
+    for statement in statements {
+        match statement {
+            Statement::Binding {
+                name: member_name,
+                type_ref,
+                is_static,
+                constant,
+                visibility,
+                ..
+            } if kind != DeclarationKind::Class
+                || matches!(
+                    *visibility,
+                    Some(crate::ast::Visibility::Public | crate::ast::Visibility::Protected)
+                ) =>
+            {
+                members.push((
+                    member_name.clone(),
+                    Member {
+                        ty: qualify_local_type(module, type_from_reference(type_ref)),
+                        is_static: *is_static,
+                        kind: MemberKind::Field,
+                        visibility: MemberVisibility::of(kind, *visibility),
+                        overrides: false,
+                        span: Span::unknown(),
+                        mutable: !*constant,
+                    },
+                ));
+            }
+            Statement::MemberFunction {
+                name: member_name,
+                signature: Some(signature),
+                is_static,
+                visibility,
+                ..
+            } if kind != DeclarationKind::Class
+                || matches!(
+                    *visibility,
+                    Some(crate::ast::Visibility::Public | crate::ast::Visibility::Protected)
+                ) =>
+            {
+                members.push((
+                    member_name.clone(),
+                    Member {
+                        ty: qualify_local_type(module, function_type(signature)),
+                        is_static: *is_static,
+                        kind: MemberKind::Method,
+                        visibility: MemberVisibility::of(kind, *visibility),
+                        overrides: false,
+                        span: Span::unknown(),
+                        mutable: false,
+                    },
+                ));
+            }
+            Statement::MemberFunction {
+                name: member_name,
+                parameters,
+                visibility,
+                ..
+            } if member_name == "CONSTRUCTOR" => {
+                constructor = Some(Constructor {
+                    parameters: parameters
+                        .iter()
+                        .map(|parameter| {
+                            qualify_local_type(module, type_from_reference(&parameter.type_ref))
+                        })
+                        .collect(),
+                    public: *visibility == Some(crate::ast::Visibility::Public),
+                });
+            }
+            _ => {}
+        }
+    }
+    (members, constructor)
+}
+
+fn struct_field_order(
+    module: &crate::module_graph::LoadedModule,
+    statements: &[Statement],
+) -> Vec<RecordMember> {
+    statements
+        .iter()
+        .filter_map(|statement| {
+            let Statement::Binding {
+                name: member_name,
+                type_ref,
+                is_static: false,
+                ..
+            } = statement
+            else {
+                return None;
+            };
+            Some(RecordMember {
+                name: member_name.clone(),
+                ty: qualify_local_type(module, type_from_reference(type_ref)),
+                span: Span::unknown(),
+            })
+        })
+        .collect()
+}
+
+fn merge_imported_class_members(
+    exported_classes: Vec<(ModuleId, String)>,
+    imported_hierarchy: &ClassModel,
+    all_class_members: &HashMap<(ModuleId, String), Vec<(String, Member)>>,
+    catalog: &mut HashMap<(ModuleId, String), ImportedTypeInfo>,
+) {
+    for (module, name) in exported_classes {
+        let key = format!("#{}.{name}", module.0);
+        let ancestors = imported_hierarchy.ancestors(&key);
+        if ancestors.len() <= 1 {
+            continue;
+        }
+        let mut merged = HashMap::new();
+        let mut member_owners = std::collections::BTreeMap::new();
+        for ancestor in ancestors.into_iter().skip(1).rev() {
+            if let Some((anc_module, anc_name)) = parse_imported_class_key(ancestor)
+                && let Some(anc_members) = all_class_members.get(&(anc_module, anc_name.to_owned()))
+            {
+                for (member_name, member) in anc_members {
+                    merged.insert(member_name.clone(), member.clone());
+                    member_owners.insert(member_name.clone(), (anc_module, anc_name.to_owned()));
+                }
+            }
+        }
+        if let Some(own_members) = all_class_members.get(&(module, name.clone())) {
+            for (member_name, member) in own_members {
+                merged.insert(member_name.clone(), member.clone());
+                member_owners.remove(member_name);
+            }
+        }
+        if let Some(info) = catalog.get_mut(&(module, name)) {
+            info.members = merged;
+            info.member_owners = member_owners;
+        }
+    }
+}
+
+pub(crate) fn imported_type_catalog(
+    graph: &ModuleGraph,
+    imported_hierarchy: &ClassModel,
+) -> HashMap<(ModuleId, String), ImportedTypeInfo> {
+    let mut catalog = HashMap::new();
+    let mut all_class_members: HashMap<(ModuleId, String), Vec<(String, Member)>> = HashMap::new();
+    let mut exported_classes = Vec::new();
+    for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
+        let native_aliases = native_handle_aliases(&module.program);
+        for item in &module.program.items {
+            let Item::Declaration {
+                exported,
+                kind,
+                name,
+                base_class,
                 statements,
                 ..
             } = item
@@ -608,139 +630,44 @@ pub(crate) fn imported_type_catalog(
             if *kind == DeclarationKind::Function {
                 continue;
             }
-            let is_native_handle = *kind == DeclarationKind::Class
-                && base_class.as_ref().is_some_and(|base| {
-                    base.alternatives.len() == 1 && {
-                        let base_name = qualified_type_name(&base.alternatives[0]);
-                        base_name == bn_types::HOST_NATIVE_HANDLE
-                            || native_handle_aliases.contains(base_name.as_str())
-                    }
-                });
-            let mut members = HashMap::new();
-            let mut constructor = None;
-            for statement in statements {
-                match statement {
-                    Statement::Binding {
-                        name: member_name,
-                        type_ref,
-                        is_static,
-                        constant,
-                        visibility,
-                        ..
-                    } if *kind != DeclarationKind::Class
-                        || matches!(
-                            *visibility,
-                            Some(
-                                crate::ast::Visibility::Public | crate::ast::Visibility::Protected
-                            )
-                        ) =>
-                    {
-                        members.insert(
-                            member_name.clone(),
-                            Member {
-                                ty: qualify_local_type(module, type_from_reference(type_ref)),
-                                is_static: *is_static,
-                                visibility: MemberVisibility::of(*kind, *visibility),
-                                overrides: false,
-                                span: Span::unknown(),
-                                mutable: !*constant,
-                            },
-                        );
-                    }
-                    Statement::MemberFunction {
-                        name: member_name,
-                        signature: Some(signature),
-                        is_static,
-                        visibility,
-                        ..
-                    } if *kind != DeclarationKind::Class
-                        || matches!(
-                            *visibility,
-                            Some(
-                                crate::ast::Visibility::Public | crate::ast::Visibility::Protected
-                            )
-                        ) =>
-                    {
-                        members.insert(
-                            member_name.clone(),
-                            Member {
-                                ty: qualify_local_type(module, function_type(signature)),
-                                is_static: *is_static,
-                                visibility: MemberVisibility::of(*kind, *visibility),
-                                overrides: false,
-                                span: Span::unknown(),
-                                mutable: false,
-                            },
-                        );
-                    }
-                    Statement::MemberFunction {
-                        name: member_name,
-                        parameters,
-                        visibility,
-                        ..
-                    } if member_name == "CONSTRUCTOR" => {
-                        constructor = Some(Constructor {
-                            parameters: parameters
-                                .iter()
-                                .map(|parameter| {
-                                    qualify_local_type(
-                                        module,
-                                        type_from_reference(&parameter.type_ref),
-                                    )
-                                })
-                                .collect(),
-                            public: *visibility == Some(crate::ast::Visibility::Public),
-                        });
-                    }
-                    _ => {}
-                }
+            let (declared_members, constructor) =
+                collect_declared_imported_members(module, *kind, statements);
+            if *kind == DeclarationKind::Class {
+                all_class_members.insert((module.id, name.clone()), declared_members.clone());
             }
+            if !*exported {
+                continue;
+            }
+            let is_native_handle = *kind == DeclarationKind::Class
+                && is_native_handle_base_ref(base_class.as_ref(), &native_aliases);
             let field_order = if *kind == DeclarationKind::Struct {
-                statements
-                    .iter()
-                    .filter_map(|statement| {
-                        let Statement::Binding {
-                            name: member_name,
-                            type_ref,
-                            is_static: false,
-                            ..
-                        } = statement
-                        else {
-                            return None;
-                        };
-                        Some(RecordMember {
-                            name: member_name.clone(),
-                            ty: qualify_local_type(module, type_from_reference(type_ref)),
-                            span: Span::unknown(),
-                        })
-                    })
-                    .collect()
+                struct_field_order(module, statements)
             } else {
                 Vec::new()
             };
+            let members = declared_members.into_iter().collect();
+            if *kind == DeclarationKind::Class {
+                exported_classes.push((module.id, name.clone()));
+            }
             catalog.insert(
                 (module.id, name.clone()),
                 ImportedTypeInfo {
                     kind: *kind,
                     members,
+                    member_owners: std::collections::BTreeMap::new(),
                     constructor,
                     field_order,
                     is_native_handle,
-                    interfaces: interfaces
-                        .iter()
-                        .filter_map(|interface| match interface.split_once('.') {
-                            None => Some(format!("#{}.{interface}", module.id.0)),
-                            // Named through this module's own alias; an
-                            // unknown alias is that module's own error.
-                            Some((alias, name)) => aliases
-                                .get(alias)
-                                .map(|target| format!("#{}.{name}", target.0)),
-                        })
-                        .collect(),
                 },
             );
         }
     }
+    merge_imported_class_members(
+        exported_classes,
+        imported_hierarchy,
+        &all_class_members,
+        &mut catalog,
+    );
     catalog
 }
 
@@ -889,10 +816,39 @@ pub(crate) fn module_imports(
         .collect()
 }
 
+fn imported_interface_methods(
+    interface: &str,
+    module: ModuleId,
+    exported_name: &str,
+    imported_types: &HashMap<(ModuleId, String), ImportedTypeInfo>,
+    span: Span,
+) -> Result<Vec<(String, Type)>, Diagnostic> {
+    let info = imported_types
+        .get(&(module, exported_name.to_owned()))
+        .ok_or_else(|| name_not_found(interface, "the declared interfaces", span))?;
+    if info.kind != DeclarationKind::Interface {
+        return Err(type_mismatch(
+            "INTERFACE",
+            format!("'{interface}' is not an INTERFACE"),
+            "interface implementation",
+            span,
+        ));
+    }
+    let mut methods = info
+        .members
+        .iter()
+        .filter(|(_, member)| matches!(member.ty, Type::Function { .. }))
+        .map(|(name, member)| (name.clone(), member.ty.clone()))
+        .collect::<Vec<_>>();
+    methods.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(methods)
+}
+
 pub(crate) fn validate_implemented_interfaces(
     program: &Program,
     imported_types: &HashMap<(ModuleId, String), ImportedTypeInfo>,
     module_imports: &HashMap<String, ModuleId>,
+    export_selectors: &HashMap<String, String>,
     class_members: &HashMap<String, HashMap<String, Member>>,
 ) -> Result<(), Diagnostic> {
     let interfaces = program
@@ -921,6 +877,7 @@ pub(crate) fn validate_implemented_interfaces(
         };
         for interface in implemented {
             let required = if let Some(required) = interfaces.get(interface.as_str()) {
+                let interface_members = class_members.get(interface.as_str());
                 required
                     .iter()
                     .filter_map(|statement| match statement {
@@ -928,30 +885,39 @@ pub(crate) fn validate_implemented_interfaces(
                             name,
                             signature: Some(signature),
                             ..
-                        } => Some((name.clone(), function_type(signature))),
+                        } => {
+                            let ty = interface_members
+                                .and_then(|members| members.get(name))
+                                .map_or_else(
+                                    || function_type(signature),
+                                    |member| member.ty.clone(),
+                                );
+                            Some((name.clone(), ty))
+                        }
                         _ => None,
                     })
                     .collect::<Vec<_>>()
-            } else if let Some((alias, name)) = interface.split_once('.') {
+            } else if let Some((alias, exported_name)) = interface.split_once('.') {
                 let module = module_imports
                     .get(alias)
                     .ok_or_else(|| name_not_found(alias, "the imports of this module", *span))?;
-                let info = imported_types
-                    .get(&(*module, name.into()))
-                    .ok_or_else(|| name_not_found(interface, "the declared interfaces", *span))?;
-                if info.kind != DeclarationKind::Interface {
-                    return Err(type_mismatch(
-                        "INTERFACE",
-                        format!("'{interface}' is not an INTERFACE"),
-                        "interface implementation",
-                        *span,
-                    ));
-                }
-                info.members
-                    .iter()
-                    .filter(|(_, member)| matches!(member.ty, Type::Function { .. }))
-                    .map(|(name, member)| (name.clone(), member.ty.clone()))
-                    .collect::<Vec<_>>()
+                imported_interface_methods(
+                    interface,
+                    *module,
+                    exported_name,
+                    imported_types,
+                    *span,
+                )?
+            } else if let Some(exported_name) = export_selectors.get(interface)
+                && let Some(module) = module_imports.get(interface)
+            {
+                imported_interface_methods(
+                    interface,
+                    *module,
+                    exported_name,
+                    imported_types,
+                    *span,
+                )?
             } else {
                 return Err(name_not_found(interface, "the declared interfaces", *span));
             };
@@ -960,7 +926,7 @@ pub(crate) fn validate_implemented_interfaces(
                     .get(name)
                     .and_then(|members| members.get(&method));
                 if implementation.is_none_or(|member| {
-                    member.visibility == MemberVisibility::Private
+                    member.visibility != MemberVisibility::Public
                         || member.is_static
                         || member.ty != required_signature
                 }) {

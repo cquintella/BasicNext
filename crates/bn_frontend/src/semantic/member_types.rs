@@ -4,15 +4,70 @@
 use super::*;
 use crate::diagnostic::DiagId;
 
+struct ResolvedMember {
+    ty: Type,
+    is_instance_method: bool,
+}
+
 impl Analyzer {
-    #[allow(clippy::too_many_lines)] // Member lookup enumerates every accepted owner type.
-    #[allow(clippy::too_many_lines)] // Member lookup enumerates every accepted owner type.
-    pub(crate) fn member_type(
+    /// Resolves a `SUPER.Name(...)` call target: requires an ancestor instance
+    /// method, rejecting fields (including `FUNCTION`-typed fields) per `0.7.md`
+    /// (`SUPER`: "`SUPER.field` ... are static errors").
+    pub(crate) fn member_type_super_method(
+        &self,
+        base: &str,
+        name: &str,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        let resolved = self.lookup_member(&Type::Named(base.to_owned()), name, span)?;
+        if !resolved.is_instance_method {
+            return Err(error(
+                DiagId::INVALID_SUPER,
+                bn_catalog::fill("frontend", "msg.super_method_required", &[("name", &name)]),
+                span,
+            ));
+        }
+        Ok(resolved.ty)
+    }
+
+    /// Resolves a member read in call-target position (`obj.Method(...)`), where
+    /// instance methods are valid callees.
+    pub(crate) fn member_type_callable(
         &self,
         object: &Type,
         name: &str,
         span: Span,
     ) -> Result<Type, Diagnostic> {
+        Ok(self.lookup_member(object, name, span)?.ty)
+    }
+
+    /// Resolves a member read in value position (`LET f = obj.field`): rejects
+    /// instance methods per `0.7.md` ("Function values": no bound methods).
+    pub(crate) fn member_type_value(
+        &self,
+        object: &Type,
+        name: &str,
+        span: Span,
+    ) -> Result<Type, Diagnostic> {
+        let resolved = self.lookup_member(object, name, span)?;
+        if resolved.is_instance_method {
+            return Err(type_mismatch(
+                bn_catalog::text("frontend", "msg.function_value_not_method"),
+                bn_catalog::fill("frontend", "msg.instance_method_found", &[("name", &name)]),
+                bn_catalog::text("frontend", "msg.member_access"),
+                span,
+            ));
+        }
+        Ok(resolved.ty)
+    }
+
+    #[allow(clippy::too_many_lines)] // Member lookup enumerates every accepted owner type.
+    fn lookup_member(
+        &self,
+        object: &Type,
+        name: &str,
+        span: Span,
+    ) -> Result<ResolvedMember, Diagnostic> {
         if object == &Type::Unknown {
             return Err(error(
                 DiagId::UNRESOLVED_TYPE,
@@ -31,6 +86,10 @@ impl Analyzer {
                 .get(module)
                 .and_then(|exports| exports.get(name))
                 .cloned()
+                .map(|ty| ResolvedMember {
+                    ty,
+                    is_instance_method: false,
+                })
                 .ok_or_else(|| name_not_found(name, "the exports of the imported module", span));
         }
         if let Type::ImportedNamed {
@@ -43,10 +102,8 @@ impl Analyzer {
         } = object
         {
             let static_access = matches!(object, Type::ImportedTypeName { .. });
-            let member = self
-                .imported_types
-                .get(&(*module, imported_name.clone()))
-                .and_then(|info| info.members.get(name));
+            let info = self.imported_types.get(&(*module, imported_name.clone()));
+            let member = info.and_then(|info| info.members.get(name));
             let member = member.ok_or_else(|| {
                 name_not_found(
                     name,
@@ -74,7 +131,12 @@ impl Analyzer {
                 ));
             }
             if member.visibility == MemberVisibility::Protected {
-                let owner = format!("#{}.{imported_name}", module.0);
+                let owner = info
+                    .and_then(|info| info.member_owners.get(name))
+                    .map_or_else(
+                        || format!("#{}.{imported_name}", module.0),
+                        |(decl_module, decl_owner)| format!("#{}.{decl_owner}", decl_module.0),
+                    );
                 if !self.within_hierarchy_of(&owner) {
                     return Err(error(
                         DiagId::PROTECTED_ACCESS,
@@ -86,7 +148,10 @@ impl Analyzer {
                     ));
                 }
             }
-            return Ok(member.ty.clone());
+            return Ok(ResolvedMember {
+                ty: member.ty.clone(),
+                is_instance_method: !member.is_static && member.kind == MemberKind::Method,
+            });
         }
         let (owner, static_access) = match object {
             Type::HostClock => ("HOST.Clock", false),
@@ -159,7 +224,10 @@ impl Analyzer {
                 span,
             ));
         }
-        Ok(member.ty.clone())
+        Ok(ResolvedMember {
+            ty: member.ty.clone(),
+            is_instance_method: !member.is_static && member.kind == MemberKind::Method,
+        })
     }
 
     pub(crate) fn direct_base(&self, span: Span) -> Result<String, Diagnostic> {
@@ -185,16 +253,7 @@ impl Analyzer {
         let Some(current) = self.current_class.as_deref() else {
             return false;
         };
-        let mut class = current;
-        loop {
-            if class == owner {
-                return true;
-            }
-            match self.class_model.bases.get(class) {
-                Some(base) => class = base,
-                None => return false,
-            }
-        }
+        self.class_model.ancestors(current).contains(&owner)
     }
 
     /// The expression resolved for node `id`.
