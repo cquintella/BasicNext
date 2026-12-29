@@ -53,7 +53,7 @@ FUNCTION Start() AS VOID
     LET work AS Task OR Error = ASYNC Worker(5)
     LET waits AS INTEGER = 0
     WHILE other IS Task
-        LET ended AS INTEGER OR Error = AWAIT other(50)
+        LET ended AS INTEGER OR Error = AWAIT(other, 50)
         waits = waits + 1
     END WHILE
 END FUNCTION
@@ -181,7 +181,7 @@ END FUNCTION
 FUNCTION Waits() AS VOID
     LET task AS Task OR Error = ASYNC Divide(0)
     IF task IS Task THEN
-        LET result AS INTEGER OR Error = AWAIT task(60000)
+        LET result AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT result IS Error
     END IF
 END FUNCTION
@@ -239,7 +239,7 @@ END FUNCTION
 FUNCTION Start() AS VOID
     LET task AS Task OR Error = ASYNC Worker(0)
     IF task IS Task THEN
-        LET ended AS INTEGER OR Error = AWAIT task(60000)
+        LET ended AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT ended IS Error
     END IF
 END FUNCTION

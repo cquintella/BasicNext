@@ -655,7 +655,7 @@ FUNCTION Start() AS VOID
         PRINT ticket
         RETURN
     END IF
-    LET outcome AS INTEGER OR Error = AWAIT ticket(5000)
+    LET outcome AS INTEGER OR Error = AWAIT(ticket, 5000)
     RELEASE ticket
     IF outcome IS Error THEN
         PRINT outcome.Domain, outcome.Code

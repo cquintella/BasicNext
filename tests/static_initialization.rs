@@ -259,7 +259,7 @@ FUNCTION Start() AS VOID
     FOR i = 1 TO 2
         LET task AS Task OR Error = ASYNC Work()
         IF task IS Task THEN
-            LET result AS INTEGER OR Error = AWAIT task(5000)
+            LET result AS INTEGER OR Error = AWAIT(task, 5000)
             PRINT result
         END IF
     END FOR

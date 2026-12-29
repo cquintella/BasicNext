@@ -175,7 +175,7 @@ FUNCTION Start() AS VOID
     LET task AS Task OR Error = Probe.Launch(0)
     PRINT "returned"
     IF task IS Task THEN
-        LET result AS INTEGER OR Error = AWAIT task(1000)
+        LET result AS INTEGER OR Error = AWAIT(task, 1000)
         PRINT result IS Error
     END IF
 END FUNCTION

@@ -155,7 +155,7 @@ FUNCTION Start() AS VOID
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -252,7 +252,7 @@ ASYNC FUNCTION Outer() AS INTEGER OR Error
     IF t IS Error THEN
         RETURN 0
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN 0
     END IF
@@ -265,7 +265,7 @@ FUNCTION Start() AS VOID
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -346,7 +346,7 @@ FUNCTION Start() AS VOID
     IF t IS Error THEN
         RETURN
     END IF
-    LET r AS INTEGER OR Error = AWAIT t(60000)
+    LET r AS INTEGER OR Error = AWAIT(t, 60000)
     IF r IS Error THEN
         RETURN
     END IF
@@ -417,8 +417,8 @@ FUNCTION Start() AS VOID
         RETURN
     END IF
 {wait}
-    LET ra AS INTEGER OR Error = AWAIT a(60000)
-    LET rb AS INTEGER OR Error = AWAIT b(60000)
+    LET ra AS INTEGER OR Error = AWAIT(a, 60000)
+    LET rb AS INTEGER OR Error = AWAIT(b, 60000)
     IF ra IS Error OR rb IS Error THEN
         RETURN
     END IF

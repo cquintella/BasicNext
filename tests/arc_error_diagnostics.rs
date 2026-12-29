@@ -761,7 +761,7 @@ FUNCTION Start() AS INTEGER
     IF task IS Error THEN
         RETURN 1
     END IF
-    LET result AS INTEGER OR Error = AWAIT task(5000)
+    LET result AS INTEGER OR Error = AWAIT(task, 5000)
     IF result IS Error THEN
         PRINT result.Code
     ELSE

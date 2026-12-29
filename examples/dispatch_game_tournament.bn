@@ -56,9 +56,9 @@ FUNCTION Start() AS VOID
         PRINT "submission error"
         RETURN
     END IF
-    AWAIT cc(1000)
-    AWAIT cd(1000)
-    AWAIT dc(1000)
-    AWAIT dd(1000)
+    AWAIT(cc, 1000)
+    AWAIT(cd, 1000)
+    AWAIT(dc, 1000)
+    AWAIT(dd, 1000)
     PRINT "tournament complete"
 END FUNCTION

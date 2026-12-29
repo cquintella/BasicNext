@@ -57,10 +57,10 @@ FUNCTION Start() AS VOID
     IF d IS Error THEN
         RETURN
     END IF
-    LET av AS INTEGER OR Error = AWAIT a(60000)
-    LET bv AS INTEGER OR Error = AWAIT b(60000)
-    LET cv AS INTEGER OR Error = AWAIT c(60000)
-    LET dv AS INTEGER OR Error = AWAIT d(60000)
+    LET av AS INTEGER OR Error = AWAIT(a, 60000)
+    LET bv AS INTEGER OR Error = AWAIT(b, 60000)
+    LET cv AS INTEGER OR Error = AWAIT(c, 60000)
+    LET dv AS INTEGER OR Error = AWAIT(d, 60000)
     IF av IS Error THEN
         RETURN
     END IF

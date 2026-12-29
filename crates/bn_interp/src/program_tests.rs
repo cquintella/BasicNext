@@ -607,13 +607,13 @@ FUNCTION Start() AS VOID OR Error\n\
     IF t1 IS Error THEN\n        RETURN t1\n    END IF\n\
     LET t2 AS Task OR Error = ASYNC Greet(\"bn\")\n\
     IF t2 IS Error THEN\n        RETURN t2\n    END IF\n\
-    LET second AS STRING OR Error = AWAIT t2(5000)\n\
+    LET second AS STRING OR Error = AWAIT(t2, 5000)\n\
     IF second IS Error THEN\n        RETURN second\n    END IF\n\
     PRINT second\n\
-    LET first AS INTEGER OR Error = AWAIT t1(5000)\n\
+    LET first AS INTEGER OR Error = AWAIT(t1, 5000)\n\
     IF first IS Error THEN\n        RETURN first\n    END IF\n\
     PRINT first\n\
-    LET again AS INTEGER OR Error = AWAIT t1(5000)\n\
+    LET again AS INTEGER OR Error = AWAIT(t1, 5000)\n\
     IF again IS Error THEN\n        RETURN again\n    END IF\n\
     PRINT again\n\
 END FUNCTION\n";

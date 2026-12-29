@@ -23,6 +23,8 @@ fn migrated_frontend_tests_match_the_ledger() {
 
 #[path = "frontend/async_return_types.rs"]
 mod async_return_types;
+#[path = "frontend/await_disambiguation.rs"]
+mod await_disambiguation;
 #[path = "frontend/compound_assignment.rs"]
 mod compound_assignment;
 #[path = "frontend/constructor_return_type_rejected.rs"]

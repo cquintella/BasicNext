@@ -401,8 +401,9 @@ impl<'a> ExpressionParser<'a> {
 
     fn await_expression(&mut self) -> Result<Expression, Diagnostic> {
         let start = self.take().span.start();
-        let ticket = self.prefix()?;
         self.expect_symbol(Symbol::LeftParen)?;
+        let ticket = self.expression(0)?;
+        self.expect_symbol(Symbol::Comma)?;
         let timeout = self.expression(0)?;
         let end = self.expect_symbol(Symbol::RightParen)?.end();
         Ok(Expression {

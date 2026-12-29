@@ -31,7 +31,7 @@ END FUNCTION
 FUNCTION Run(n AS INTEGER) AS VOID
     LET task AS Task OR Error = ASYNC Worker(n)
     IF task IS Task THEN
-        LET d AS INTEGER OR Error = AWAIT task(60000)
+        LET d AS INTEGER OR Error = AWAIT(task, 60000)
         PRINT d
     END IF
 END FUNCTION
@@ -54,7 +54,7 @@ END FUNCTION
 FUNCTION Start() AS VOID
     LET task AS Task OR Error = ASYNC Worker()
     IF task IS Task THEN
-        LET ended AS INTEGER OR Error = AWAIT task(60000)
+        LET ended AS INTEGER OR Error = AWAIT(task, 60000)
     END IF
 END FUNCTION
 ";
@@ -206,7 +206,7 @@ fn a_pause_stops_the_program_in_a_task_and_the_end_ends_it() {
 #[test]
 fn the_end_of_start_ends_a_task_nobody_awaits() {
     let source = ENDLESS.replace(
-        "        LET ended AS INTEGER OR Error = AWAIT task(60000)\n",
+        "        LET ended AS INTEGER OR Error = AWAIT(task, 60000)\n",
         "        PRINT \"end\"\n",
     );
     let (mut client, _directory) = launched(&source, &json!([{"line": 11}]));

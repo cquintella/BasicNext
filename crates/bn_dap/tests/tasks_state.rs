@@ -52,7 +52,7 @@ FUNCTION Start() AS VOID
     LET one AS Task OR Error = ASYNC Turning(7)
     LET two AS Task OR Error = ASYNC Outer(8)
     IF one IS Task THEN
-        LET ended AS INTEGER OR Error = AWAIT one(60000)
+        LET ended AS INTEGER OR Error = AWAIT(one, 60000)
     END IF
 END FUNCTION
 ";
@@ -209,7 +209,7 @@ ASYNC FUNCTION Quick(own AS INTEGER) AS INTEGER OR Error
     LET other AS Task OR Error = ASYNC Never()
     LET tries AS INTEGER = 0
     WHILE other IS Task
-        LET ended AS INTEGER OR Error = AWAIT other(100)
+        LET ended AS INTEGER OR Error = AWAIT(other, 100)
         tries = tries + 1
     END WHILE
     RETURN own

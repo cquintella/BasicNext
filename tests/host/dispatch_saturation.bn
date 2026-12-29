@@ -11,7 +11,7 @@ FUNCTION Start() AS INTEGER
             PRINT "UNEXPECTED ERROR", ticket.Code
             RETURN 1
         ELSE
-            LET res AS INTEGER OR Error = AWAIT ticket(5000)
+            LET res AS INTEGER OR Error = AWAIT(ticket, 5000)
             RELEASE ticket
             IF res IS INTEGER THEN
                 successCount = successCount + 1

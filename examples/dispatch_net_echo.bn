@@ -115,8 +115,8 @@ FUNCTION Start() AS INTEGER
         END IF
     END FOR
     RELEASE buffer
-    LET one AS STRING OR Error = AWAIT first(10000)
-    LET two AS STRING OR Error = AWAIT second(10000)
+    LET one AS STRING OR Error = AWAIT(first, 10000)
+    LET two AS STRING OR Error = AWAIT(second, 10000)
     RELEASE first
     RELEASE second
     PRINT "client 1 got:", one

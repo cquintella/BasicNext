@@ -110,7 +110,7 @@ FUNCTION Fields() AS VOID
     IF task IS Error THEN
         STOP 7
     END IF
-    LET size AS INTEGER OR Error = AWAIT task(20000)
+    LET size AS INTEGER OR Error = AWAIT(task, 20000)
     IF size IS INTEGER THEN
         PRINT size
     END IF
@@ -261,7 +261,7 @@ FUNCTION Start() AS VOID
         STOP 8
     END IF
     PRINT task
-    LET result AS INTEGER OR Error = AWAIT task(5000)
+    LET result AS INTEGER OR Error = AWAIT(task, 5000)
     PRINT result
     PRINT Net.Address.Parse("none"), Net.Resolve("", 5000)
 END FUNCTION

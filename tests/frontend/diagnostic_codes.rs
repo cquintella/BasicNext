@@ -309,7 +309,7 @@ END FUNCTION
 FUNCTION Start() AS VOID
     LET t AS Task OR Error = ASYNC Work()
     IF t IS Task THEN
-        LET x AS INTEGER = AWAIT t(5)
+        LET x AS INTEGER = AWAIT(t, 5)
     END IF
 END FUNCTION
 ";
@@ -343,11 +343,11 @@ END FUNCTION
 
     #[test]
     fn await_without_a_type() {
-        refuses_untyped_await("PRINT AWAIT t(5)", 15);
+        refuses_untyped_await("PRINT AWAIT(t, 5)", 15);
         refuses_untyped_await("PRINT 1, t.Wait(5)", 18);
-        refuses_untyped_await("EPRINT AWAIT t(5)", 16);
-        refuses_untyped_await("PRINT TYPEOF(AWAIT t(5))", 22);
-        refuses_untyped_await("PRINT AWAIT t(5) AS INT64", 15);
+        refuses_untyped_await("EPRINT AWAIT(t, 5)", 16);
+        refuses_untyped_await("PRINT TYPEOF(AWAIT(t, 5))", 22);
+        refuses_untyped_await("PRINT AWAIT(t, 5) AS INT64", 15);
     }
 
     #[test]

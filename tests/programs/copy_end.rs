@@ -85,7 +85,7 @@ FUNCTION Start() AS VOID
         IF task IS Error THEN
             STOP 1
         END IF
-        LET length AS INTEGER OR Error = AWAIT task(20000)
+        LET length AS INTEGER OR Error = AWAIT(task, 20000)
         IF length IS Error THEN
             PRINT length.Message, length.Cause
             STOP 2

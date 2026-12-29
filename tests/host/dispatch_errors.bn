@@ -13,7 +13,7 @@ FUNCTION Start() AS INTEGER
     IF failing IS Error THEN
         RETURN 1
     END IF
-    LET failed AS INTEGER OR Error = AWAIT failing(5000)
+    LET failed AS INTEGER OR Error = AWAIT(failing, 5000)
     RELEASE failing
     IF failed IS Error THEN
         PRINT failed.Code = 6, failed.Operation
@@ -23,7 +23,7 @@ FUNCTION Start() AS INTEGER
     IF answering IS Error THEN
         RETURN 1
     END IF
-    LET answer AS INTEGER OR Error = AWAIT answering(5000)
+    LET answer AS INTEGER OR Error = AWAIT(answering, 5000)
     RELEASE answering
     IF answer IS INTEGER THEN
         PRINT "answer", answer

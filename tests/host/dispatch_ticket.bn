@@ -13,7 +13,7 @@ FUNCTION Start() AS VOID
         PRINT "ID OK"
     END IF
 
-    LET firstRes AS INTEGER OR Error = AWAIT ticket(2000)
+    LET firstRes AS INTEGER OR Error = AWAIT(ticket, 2000)
     IF firstRes IS Error THEN
         PRINT "WAIT ERROR"
         RETURN
@@ -22,7 +22,7 @@ FUNCTION Start() AS VOID
         PRINT "DONE OK"
     END IF
 
-    LET secondRes AS INTEGER OR Error = AWAIT ticket(2000)
+    LET secondRes AS INTEGER OR Error = AWAIT(ticket, 2000)
     IF secondRes IS INTEGER THEN
         IF secondRes = 42 THEN
             PRINT "STATUS OK"

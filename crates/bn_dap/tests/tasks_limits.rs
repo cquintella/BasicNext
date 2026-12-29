@@ -53,7 +53,7 @@ FUNCTION Start() AS VOID
     FOR i = 1 TO {TASKS}
         LET task AS Task OR Error = ASYNC Mark(i)
         IF task IS Task THEN
-            LET ended AS INTEGER OR Error = AWAIT task(60000)
+            LET ended AS INTEGER OR Error = AWAIT(task, 60000)
         END IF
     END FOR
 END FUNCTION

@@ -51,7 +51,7 @@ FUNCTION Report(ticket AS Task OR Error) AS VOID
         PRINT "ticket error"
         RETURN
     END IF
-    LET seen AS STRING OR Error = AWAIT ticket(5000)
+    LET seen AS STRING OR Error = AWAIT(ticket, 5000)
     IF seen IS STRING THEN
         PRINT "task", seen
     ELSE

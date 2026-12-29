@@ -7,7 +7,7 @@ FUNCTION Start() AS VOID OR Error
     IF ticket IS Error THEN
         RETURN ticket
     END IF
-    LET result AS INTEGER OR Error = AWAIT ticket(1000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 1000)
     IF result IS Error THEN
         PRINT "ERROR"
     ELSE

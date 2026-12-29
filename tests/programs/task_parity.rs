@@ -64,7 +64,7 @@ FUNCTION Start() AS VOID OR Error
         RETURN t
     END IF
     FOR i AS INTEGER = 1 TO 3
-        LET r AS INTEGER OR Error = AWAIT t(5000)
+        LET r AS INTEGER OR Error = AWAIT(t, 5000)
         IF r IS Error THEN
             PRINT r.Domain, r.Code, r.Message, r.Cause
         ELSE
@@ -102,7 +102,7 @@ FUNCTION Start() AS VOID OR Error
         IF t IS Error THEN
             RETURN t
         END IF
-        LET r AS INTEGER OR Error = AWAIT t(5000)
+        LET r AS INTEGER OR Error = AWAIT(t, 5000)
         IF r IS Error THEN
             IF r.Code = 9 AND LEN(r.Cause) > 0 THEN
                 stopped = stopped + 1
@@ -115,7 +115,7 @@ FUNCTION Start() AS VOID OR Error
     IF last IS Error THEN
         RETURN last
     END IF
-    LET value AS INTEGER OR Error = AWAIT last(5000)
+    LET value AS INTEGER OR Error = AWAIT(last, 5000)
     IF value IS Error THEN
         PRINT "error", value.Code
     ELSE
@@ -159,13 +159,13 @@ FUNCTION Start() AS VOID OR Error
         IF t IS Error THEN
             RETURN t
         END IF
-        Show(AWAIT t(2000))
-        LET value AS STRING OR Error = AWAIT t(2000)
+        Show(AWAIT(t, 2000))
+        LET value AS STRING OR Error = AWAIT(t, 2000)
         Show(value)
         IF NOT fail THEN
-            WrongType(AWAIT t(2000))
-            AWAIT t(2000)
-            Show(AWAIT t(2000))
+            WrongType(AWAIT(t, 2000))
+            AWAIT(t, 2000)
+            Show(AWAIT(t, 2000))
         END IF
         RELEASE t
     END FOR
@@ -204,13 +204,13 @@ FUNCTION Start() AS VOID OR Error
         RELEASE first
         RETURN second
     END IF
-    LET summary AS STRING OR Error = AWAIT first(5000)
+    LET summary AS STRING OR Error = AWAIT(first, 5000)
     RELEASE first
     IF summary IS Error THEN
         RELEASE second
         RETURN summary
     END IF
-    LET scaled AS FLOAT OR Error = AWAIT second(5000)
+    LET scaled AS FLOAT OR Error = AWAIT(second, 5000)
     RELEASE second
     IF scaled IS Error THEN
         RETURN scaled
@@ -253,14 +253,14 @@ FUNCTION Start() AS VOID OR Error
     IF number IS Error OR word IS Error OR failed IS Error OR ratio IS Error OR answer IS Error THEN
         STOP 1
     END IF
-    PRINT AWAIT number(5000) AS INTEGER, AWAIT word(5000) AS STRING
-    PRINT AWAIT ratio(5000) AS FLOAT, AWAIT answer(5000) AS BOOLEAN
-    PRINT number.Wait(5000) AS INTEGER, (AWAIT word(5000)) AS STRING
-    PRINT AWAIT failed(5000) AS STRING IS Error, AWAIT number(5000) AS STRING IS Error
-    PRINT TYPEOF(AWAIT number(5000) AS INTEGER)
-    LET kept AS STRING OR Error = AWAIT word(5000) AS STRING
+    PRINT AWAIT(number, 5000) AS INTEGER, AWAIT(word, 5000) AS STRING
+    PRINT AWAIT(ratio, 5000) AS FLOAT, AWAIT(answer, 5000) AS BOOLEAN
+    PRINT number.Wait(5000) AS INTEGER, (AWAIT(word, 5000)) AS STRING
+    PRINT AWAIT(failed, 5000) AS STRING IS Error, AWAIT(number, 5000) AS STRING IS Error
+    PRINT TYPEOF(AWAIT(number, 5000) AS INTEGER)
+    LET kept AS STRING OR Error = AWAIT(word, 5000) AS STRING
     PRINT kept
-    AWAIT number(5000)
+    AWAIT(number, 5000)
 END FUNCTION
 "#;
     all_modes(
@@ -300,10 +300,10 @@ FUNCTION Start() AS VOID
     IF whole IS Error OR real IS Error OR text IS Error OR yes IS Error OR no IS Error THEN
         STOP 1
     END IF
-    PRINT AWAIT whole(5000) AS INTEGER, AWAIT real(5000) AS FLOAT
-    PRINT AWAIT text(5000) AS STRING, AWAIT text(5000) AS STRING
-    PRINT AWAIT yes(5000) AS BOOLEAN, AWAIT no(5000) AS BOOLEAN
-    PRINT AWAIT whole(5000) AS STRING IS Error
+    PRINT AWAIT(whole, 5000) AS INTEGER, AWAIT(real, 5000) AS FLOAT
+    PRINT AWAIT(text, 5000) AS STRING, AWAIT(text, 5000) AS STRING
+    PRINT AWAIT(yes, 5000) AS BOOLEAN, AWAIT(no, 5000) AS BOOLEAN
+    PRINT AWAIT(whole, 5000) AS STRING IS Error
 END FUNCTION
 "#,
         "-2147483648 -1.5\ntext 7 text 7\nTRUE FALSE\nTRUE\n",
@@ -326,7 +326,7 @@ FUNCTION Start() AS VOID
         IF task IS Error THEN
             STOP 1
         END IF
-        LET given AS BOOLEAN OR Error = AWAIT task(5000)
+        LET given AS BOOLEAN OR Error = AWAIT(task, 5000)
         PRINT given
     END FOR
 END FUNCTION

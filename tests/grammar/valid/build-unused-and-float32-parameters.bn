@@ -23,7 +23,7 @@ FUNCTION Start() AS VOID OR Error
     IF ticket IS Error THEN
         RETURN ticket
     END IF
-    LET scaled AS FLOAT OR Error = AWAIT ticket(1000)
+    LET scaled AS FLOAT OR Error = AWAIT(ticket, 1000)
     IF scaled IS Error THEN
         RETURN scaled
     END IF

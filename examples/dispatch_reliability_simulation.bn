@@ -58,9 +58,9 @@ FUNCTION Start() AS VOID
         PRINT "submission error"
         RETURN
     END IF
-    AWAIT a(1000)
-    AWAIT b(1000)
-    AWAIT c(1000)
-    AWAIT d(1000)
+    AWAIT(a, 1000)
+    AWAIT(b, 1000)
+    AWAIT(c, 1000)
+    AWAIT(d, 1000)
     PRINT "reliability simulation complete"
 END FUNCTION

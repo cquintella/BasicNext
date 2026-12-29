@@ -44,7 +44,7 @@ FUNCTION Run() AS VOID
         PRINT "ticket error"
         RETURN
     END IF
-    LET result AS INTEGER OR Error = AWAIT ticket(5000)
+    LET result AS INTEGER OR Error = AWAIT(ticket, 5000)
     RELEASE ticket
     IF result IS INTEGER THEN
         PRINT "task", result

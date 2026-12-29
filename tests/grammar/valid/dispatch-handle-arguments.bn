@@ -11,7 +11,7 @@ ASYNC FUNCTION ParentTask(val AS INTEGER) AS INTEGER OR Error
     IF t IS Error THEN
         RETURN t
     END IF
-    LET res AS INTEGER OR Error = AWAIT t(10000)
+    LET res AS INTEGER OR Error = AWAIT(t, 10000)
     IF res IS Error THEN
         RETURN res
     END IF
@@ -31,7 +31,7 @@ FUNCTION Start() AS VOID OR Error
     IF t1 IS Error THEN
         RETURN t1
     END IF
-    LET res1 AS INTEGER OR Error = AWAIT t1(10000)
+    LET res1 AS INTEGER OR Error = AWAIT(t1, 10000)
     IF res1 IS Error THEN
         RETURN res1
     END IF
@@ -42,7 +42,7 @@ FUNCTION Start() AS VOID OR Error
     IF t2 IS Error THEN
         RETURN t2
     END IF
-    LET res2 AS INTEGER OR Error = AWAIT t2(10000)
+    LET res2 AS INTEGER OR Error = AWAIT(t2, 10000)
     IF res2 IS Error THEN
         RETURN res2
     END IF
@@ -56,7 +56,7 @@ FUNCTION Start() AS VOID OR Error
     IF t3 IS Error THEN
         RETURN t3
     END IF
-    LET res3 AS INTEGER OR Error = AWAIT t3(10000)
+    LET res3 AS INTEGER OR Error = AWAIT(t3, 10000)
     IF res3 IS Error THEN
         RETURN res3
     END IF
