@@ -25,6 +25,8 @@ fn migrated_frontend_tests_match_the_ledger() {
 mod async_return_types;
 #[path = "frontend/compound_assignment.rs"]
 mod compound_assignment;
+#[path = "frontend/constructor_return_type_rejected.rs"]
+mod constructor_return_type_rejected;
 #[path = "frontend/diagnostic_codes.rs"]
 mod diagnostic_codes;
 #[path = "frontend/host_fs_directories.rs"]

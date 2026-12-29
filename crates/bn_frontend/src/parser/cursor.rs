@@ -96,11 +96,15 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn error(&self, message: impl Into<String>) -> Diagnostic {
+        Self::error_at(message, self.peek().span)
+    }
+
+    pub(crate) fn error_at(message: impl Into<String>, span: Span) -> Diagnostic {
         let message = message.into();
-        Diagnostic::parse_message(&message, self.peek().span).unwrap_or_else(|_| Diagnostic {
+        Diagnostic::parse_message(&message, span).unwrap_or_else(|_| Diagnostic {
             code: "E0100",
             message: "parser error".into(),
-            span: self.peek().span,
+            span,
             structured: None,
         })
     }

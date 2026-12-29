@@ -41,8 +41,27 @@ impl Parser<'_> {
                 |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
             )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
-        if matches!(line.get(function + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if matches!(*word, "CONSTRUCTOR" | "DESTRUCTOR"))
+        if let Some(TokenKind::Keyword(word)) = line.get(function + 1).map(|token| &token.kind)
+            && matches!(*word, "CONSTRUCTOR" | "DESTRUCTOR")
         {
+            let header = &line[function + 2..];
+            let (_, close) = self.parameter_list(header)?;
+            if let Some(trailing) = header.get(close + 1) {
+                let message = if matches!(trailing.kind, TokenKind::Keyword("AS")) {
+                    bn_catalog::fill(
+                        "frontend",
+                        "parser.signature.special_member_return_type",
+                        &[("member", word)],
+                    )
+                } else {
+                    bn_catalog::fill(
+                        "frontend",
+                        "parser.signature.unexpected_trailing_token",
+                        &[("member", word)],
+                    )
+                };
+                return Err(Self::error_at(message, trailing.span));
+            }
             Ok(None)
         } else {
             self.function_signature_from(&line[function + 2..])

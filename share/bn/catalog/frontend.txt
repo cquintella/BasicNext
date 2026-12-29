@@ -168,3 +168,5 @@ msg.unknown_binary_operator = unknown binary operator `{operator}`
 msg.unknown_unary_operator = unknown unary operator `{operator}`
 msg.static_initialization_reentered = STATIC initialization of {class} reentered
 parser.signature.open_parenthesis = expected '(' in function declaration
+parser.signature.special_member_return_type = {member} does not declare a return type
+parser.signature.unexpected_trailing_token = unexpected token after {member} parameter list
