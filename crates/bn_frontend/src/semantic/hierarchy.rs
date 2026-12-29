@@ -20,23 +20,33 @@ impl Analyzer {
             .unwrap_or_else(|| interface.to_string())
     }
 
-    /// Imported classes enter the class relation with the interfaces their
-    /// own module declares (`#<module>.Class` → `#<module>.Interface`), as
-    /// resolved by `imported_type_catalog`, aliases included.
-    pub(crate) fn declare_imported_interfaces(&mut self) {
-        let mut imported = self
-            .imported_types
-            .iter()
-            .filter(|(_, info)| info.kind == DeclarationKind::Class)
-            .flat_map(|((module, class), info)| {
-                info.interfaces
-                    .iter()
-                    .map(move |interface| (format!("#{}.{class}", module.0), interface.clone()))
-            })
-            .collect::<Vec<_>>();
-        imported.sort();
-        for (class, interface) in imported {
-            self.class_model.add_interface(class, interface);
+    /// Imported classes enter the class relation with their direct bases and
+    /// declared interfaces (`#<module>.Class` → `#<module>.Base` /
+    /// `#<module>.Interface`), skipping this module's own classes whose
+    /// local names stay bare.
+    pub(crate) fn declare_imported_hierarchy(
+        &mut self,
+        imported_class_model: &ClassModel,
+        current_module: Option<ModuleId>,
+    ) {
+        let own_prefix = current_module.map(|module| format!("#{}.", module.0));
+        let is_own = |class: &str| {
+            own_prefix
+                .as_deref()
+                .is_some_and(|prefix| class.starts_with(prefix))
+        };
+        for (class, base) in &imported_class_model.bases {
+            if !is_own(class) {
+                self.class_model.add_base(class.clone(), base.clone());
+            }
+        }
+        for (class, interfaces) in &imported_class_model.interfaces {
+            if !is_own(class) {
+                for interface in interfaces {
+                    self.class_model
+                        .add_interface(class.clone(), interface.clone());
+                }
+            }
         }
     }
 
@@ -176,7 +186,12 @@ impl Analyzer {
             self.class_model.add_base(name.clone(), base);
         }
         self.reject_native_handle_subclasses(program)?;
-        for class in self.class_model.bases.keys() {
+        for class in self
+            .class_model
+            .bases
+            .keys()
+            .filter(|class| !class.starts_with('#'))
+        {
             let mut seen = std::collections::HashSet::new();
             let mut current = class.as_str();
             while let Some(base) = self.class_model.bases.get(current) {
@@ -214,7 +229,13 @@ impl Analyzer {
                 ));
             }
         }
-        let mut pending = self.class_model.bases.keys().cloned().collect::<Vec<_>>();
+        let mut pending = self
+            .class_model
+            .bases
+            .keys()
+            .filter(|class| !class.starts_with('#'))
+            .cloned()
+            .collect::<Vec<_>>();
         while !pending.is_empty() {
             let pending_classes = pending
                 .iter()

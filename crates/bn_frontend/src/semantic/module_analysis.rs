@@ -13,12 +13,15 @@ pub(crate) fn analyze_with_modules(
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticModel, Diagnostic> {
+    let empty_class_model = ClassModel::new();
     Ok(analyze_with_modules_mode(
         program,
+        None,
         Arc::new(module_exports),
         module_imports,
         HashMap::new(),
         Arc::new(imported_types),
+        &empty_class_model,
         Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
@@ -43,12 +46,15 @@ pub(crate) fn analyze_with_modules_collecting(
     executable_module: bool,
     allow_variable_vectors: bool,
 ) -> Result<SemanticAnalysis, Diagnostic> {
+    let empty_class_model = ClassModel::new();
     analyze_with_modules_mode(
         program,
+        None,
         Arc::new(module_exports),
         module_imports,
         HashMap::new(),
         Arc::new(imported_types),
+        &empty_class_model,
         Arc::new(module_constants),
         standard_modules,
         HashMap::new(),
@@ -64,10 +70,12 @@ pub(crate) fn analyze_with_modules_collecting(
 #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)]
 pub(crate) fn analyze_with_modules_mode(
     program: &Program,
+    current_module: Option<ModuleId>,
     module_exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     module_imports: HashMap<String, ModuleId>,
     export_selectors: HashMap<String, String>,
     imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    imported_class_model: &ClassModel,
     module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     standard_modules: HashSet<ModuleId>,
     library_capabilities: HashMap<String, Vec<String>>,
@@ -121,7 +129,7 @@ pub(crate) fn analyze_with_modules_mode(
         completing_targets: HashSet::new(),
         waiting_classes: HashSet::new(),
     };
-    analyzer.declare_imported_interfaces();
+    analyzer.declare_imported_hierarchy(imported_class_model, current_module);
     analyzer.declare_globals(program)?;
     validate_implemented_interfaces(
         program,
@@ -323,35 +331,233 @@ pub(crate) fn exported_constants(
     constants
 }
 
-#[allow(clippy::too_many_lines)] // Imported type catalogs preserve declaration shape explicitly.
-pub(crate) fn imported_type_catalog(
-    graph: &ModuleGraph,
-) -> HashMap<(ModuleId, String), ImportedTypeInfo> {
-    let mut catalog = HashMap::new();
+fn native_handle_aliases(program: &Program) -> HashSet<&str> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Import { path, alias, .. }
+                if path.len() == 2
+                    && path[0] == bn_catalog::text("frontend", "msg.host_3")
+                    && path[1] == "NativeHandle" =>
+            {
+                Some(alias.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_native_handle_base_ref(
+    base_class: Option<&TypeReference>,
+    native_aliases: &HashSet<&str>,
+) -> bool {
+    base_class.is_some_and(|base| {
+        base.alternatives.len() == 1 && {
+            let base_name = qualified_type_name(&base.alternatives[0]);
+            base_name == bn_types::HOST_NATIVE_HANDLE || native_aliases.contains(base_name.as_str())
+        }
+    })
+}
+
+fn parse_imported_class_key(key: &str) -> Option<(ModuleId, &str)> {
+    let rest = key.strip_prefix('#')?;
+    let (id_str, name) = rest.split_once('.')?;
+    let id = id_str.parse::<u32>().ok()?;
+    Some((ModuleId(id), name))
+}
+
+/// Direct class bases and implemented interfaces of every non-root module's
+/// classes (including non-exported intermediate bases), in `#<module>.Name`
+/// form so importers resolve cross-module upcasts and inherited interfaces.
+pub(crate) fn imported_class_model(graph: &ModuleGraph) -> ClassModel {
+    let mut user_classes = HashSet::new();
     for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
+        let native_aliases = native_handle_aliases(&module.program);
+        for item in &module.program.items {
+            if let Item::Declaration {
+                kind: DeclarationKind::Class,
+                name,
+                base_class,
+                ..
+            } = item
+                && !is_native_handle_base_ref(base_class.as_ref(), &native_aliases)
+            {
+                user_classes.insert((module.id, name.clone()));
+            }
+        }
+    }
+
+    let mut model = ClassModel::new();
+    for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
         let aliases = module_imports(module);
-        let native_handle_aliases = module
+        let selectors = export_selectors(module);
+        let native_aliases = native_handle_aliases(&module.program);
+        let local_interfaces = module
             .program
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Import { path, alias, .. }
-                    if path.len() == 2
-                        && path[0] == bn_catalog::text("frontend", "msg.host_3")
-                        && path[1] == "NativeHandle" =>
-                {
-                    Some(alias.as_str())
-                }
+                Item::Declaration {
+                    kind: DeclarationKind::Interface,
+                    name,
+                    ..
+                } => Some(name.as_str()),
                 _ => None,
             })
             .collect::<HashSet<_>>();
         for item in &module.program.items {
             let Item::Declaration {
-                exported: true,
-                kind,
+                kind: DeclarationKind::Class,
                 name,
                 base_class,
                 interfaces,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let class_key = format!("#{}.{name}", module.id.0);
+            for interface in interfaces {
+                let resolved = match interface.split_once('.') {
+                    Some((alias, iface_name)) => aliases
+                        .get(alias)
+                        .map(|target| format!("#{}.{iface_name}", target.0)),
+                    None if !local_interfaces.contains(interface.as_str()) => selectors
+                        .get(interface)
+                        .and_then(|exported| {
+                            aliases
+                                .get(interface)
+                                .map(|target| format!("#{}.{exported}", target.0))
+                        })
+                        .or_else(|| Some(format!("#{}.{interface}", module.id.0))),
+                    None => Some(format!("#{}.{interface}", module.id.0)),
+                };
+                if let Some(resolved) = resolved {
+                    model.add_interface(&class_key, resolved);
+                }
+            }
+            if !is_native_handle_base_ref(base_class.as_ref(), &native_aliases)
+                && let Some(base_ref) = base_class
+                && base_ref.alternatives.len() == 1
+                && let Type::ImportedNamed {
+                    module: base_module,
+                    name: base_name,
+                } = qualify_local_type(module, type_from_reference(base_ref))
+                && user_classes.contains(&(base_module, base_name.clone()))
+            {
+                model.add_base(&class_key, format!("#{}.{base_name}", base_module.0));
+            }
+        }
+    }
+    model
+}
+
+fn collect_declared_imported_members(
+    module: &crate::module_graph::LoadedModule,
+    kind: DeclarationKind,
+    statements: &[Statement],
+) -> (Vec<(String, Member)>, Option<Constructor>) {
+    let mut members = Vec::new();
+    let mut constructor = None;
+    for statement in statements {
+        match statement {
+            Statement::Binding {
+                name: member_name,
+                type_ref,
+                is_static,
+                constant,
+                visibility,
+                ..
+            } if kind != DeclarationKind::Class
+                || matches!(
+                    *visibility,
+                    Some(crate::ast::Visibility::Public | crate::ast::Visibility::Protected)
+                ) =>
+            {
+                members.push((
+                    member_name.clone(),
+                    Member {
+                        ty: qualify_local_type(module, type_from_reference(type_ref)),
+                        is_static: *is_static,
+                        visibility: MemberVisibility::of(kind, *visibility),
+                        overrides: false,
+                        span: Span::unknown(),
+                        mutable: !*constant,
+                    },
+                ));
+            }
+            Statement::MemberFunction {
+                name: member_name,
+                signature: Some(signature),
+                is_static,
+                visibility,
+                ..
+            } if kind != DeclarationKind::Class
+                || matches!(
+                    *visibility,
+                    Some(crate::ast::Visibility::Public | crate::ast::Visibility::Protected)
+                ) =>
+            {
+                members.push((
+                    member_name.clone(),
+                    Member {
+                        ty: qualify_local_type(module, function_type(signature)),
+                        is_static: *is_static,
+                        visibility: MemberVisibility::of(kind, *visibility),
+                        overrides: false,
+                        span: Span::unknown(),
+                        mutable: false,
+                    },
+                ));
+            }
+            Statement::MemberFunction {
+                name: member_name,
+                parameters,
+                visibility,
+                ..
+            } if member_name == "CONSTRUCTOR" => {
+                constructor = Some(Constructor {
+                    parameters: parameters
+                        .iter()
+                        .map(|parameter| {
+                            qualify_local_type(module, type_from_reference(&parameter.type_ref))
+                        })
+                        .collect(),
+                    public: *visibility == Some(crate::ast::Visibility::Public),
+                });
+            }
+            _ => {}
+        }
+    }
+    (members, constructor)
+}
+
+#[allow(clippy::too_many_lines)] // Imported type catalogs preserve declaration shape explicitly.
+pub(crate) fn imported_type_catalog(
+    graph: &ModuleGraph,
+    imported_hierarchy: &ClassModel,
+) -> HashMap<(ModuleId, String), ImportedTypeInfo> {
+    let mut catalog = HashMap::new();
+    let mut all_class_members: HashMap<(ModuleId, String), Vec<(String, Member)>> = HashMap::new();
+    let mut exported_classes = Vec::new();
+    for module in &graph.modules {
+        if module.id == graph.root {
+            continue;
+        }
+        let native_aliases = native_handle_aliases(&module.program);
+        for item in &module.program.items {
+            let Item::Declaration {
+                exported,
+                kind,
+                name,
+                base_class,
                 statements,
                 ..
             } = item
@@ -361,93 +567,16 @@ pub(crate) fn imported_type_catalog(
             if *kind == DeclarationKind::Function {
                 continue;
             }
-            let is_native_handle = *kind == DeclarationKind::Class
-                && base_class.as_ref().is_some_and(|base| {
-                    base.alternatives.len() == 1 && {
-                        let base_name = qualified_type_name(&base.alternatives[0]);
-                        base_name == bn_types::HOST_NATIVE_HANDLE
-                            || native_handle_aliases.contains(base_name.as_str())
-                    }
-                });
-            let mut members = HashMap::new();
-            let mut constructor = None;
-            for statement in statements {
-                match statement {
-                    Statement::Binding {
-                        name: member_name,
-                        type_ref,
-                        is_static,
-                        constant,
-                        visibility,
-                        ..
-                    } if *kind != DeclarationKind::Class
-                        || matches!(
-                            *visibility,
-                            Some(
-                                crate::ast::Visibility::Public | crate::ast::Visibility::Protected
-                            )
-                        ) =>
-                    {
-                        members.insert(
-                            member_name.clone(),
-                            Member {
-                                ty: qualify_local_type(module, type_from_reference(type_ref)),
-                                is_static: *is_static,
-                                visibility: MemberVisibility::of(*kind, *visibility),
-                                overrides: false,
-                                span: Span::unknown(),
-                                mutable: !*constant,
-                            },
-                        );
-                    }
-                    Statement::MemberFunction {
-                        name: member_name,
-                        signature: Some(signature),
-                        is_static,
-                        visibility,
-                        ..
-                    } if *kind != DeclarationKind::Class
-                        || matches!(
-                            *visibility,
-                            Some(
-                                crate::ast::Visibility::Public | crate::ast::Visibility::Protected
-                            )
-                        ) =>
-                    {
-                        members.insert(
-                            member_name.clone(),
-                            Member {
-                                ty: qualify_local_type(module, function_type(signature)),
-                                is_static: *is_static,
-                                visibility: MemberVisibility::of(*kind, *visibility),
-                                overrides: false,
-                                span: Span::unknown(),
-                                mutable: false,
-                            },
-                        );
-                    }
-                    Statement::MemberFunction {
-                        name: member_name,
-                        parameters,
-                        visibility,
-                        ..
-                    } if member_name == "CONSTRUCTOR" => {
-                        constructor = Some(Constructor {
-                            parameters: parameters
-                                .iter()
-                                .map(|parameter| {
-                                    qualify_local_type(
-                                        module,
-                                        type_from_reference(&parameter.type_ref),
-                                    )
-                                })
-                                .collect(),
-                            public: *visibility == Some(crate::ast::Visibility::Public),
-                        });
-                    }
-                    _ => {}
-                }
+            let (declared_members, constructor) =
+                collect_declared_imported_members(module, *kind, statements);
+            if *kind == DeclarationKind::Class {
+                all_class_members.insert((module.id, name.clone()), declared_members.clone());
             }
+            if !*exported {
+                continue;
+            }
+            let is_native_handle = *kind == DeclarationKind::Class
+                && is_native_handle_base_ref(base_class.as_ref(), &native_aliases);
             let field_order = if *kind == DeclarationKind::Struct {
                 statements
                     .iter()
@@ -471,6 +600,10 @@ pub(crate) fn imported_type_catalog(
             } else {
                 Vec::new()
             };
+            let members = declared_members.into_iter().collect();
+            if *kind == DeclarationKind::Class {
+                exported_classes.push((module.id, name.clone()));
+            }
             catalog.insert(
                 (module.id, name.clone()),
                 ImportedTypeInfo {
@@ -479,19 +612,35 @@ pub(crate) fn imported_type_catalog(
                     constructor,
                     field_order,
                     is_native_handle,
-                    interfaces: interfaces
-                        .iter()
-                        .filter_map(|interface| match interface.split_once('.') {
-                            None => Some(format!("#{}.{interface}", module.id.0)),
-                            // Named through this module's own alias; an
-                            // unknown alias is that module's own error.
-                            Some((alias, name)) => aliases
-                                .get(alias)
-                                .map(|target| format!("#{}.{name}", target.0)),
-                        })
-                        .collect(),
                 },
             );
+        }
+    }
+    for (module, name) in exported_classes {
+        let key = format!("#{}.{name}", module.0);
+        let ancestors = imported_hierarchy.ancestors(&key);
+        if ancestors.len() <= 1 {
+            continue;
+        }
+        let mut merged = HashMap::new();
+        for ancestor in ancestors.into_iter().skip(1).rev() {
+            if let Some((anc_module, anc_name)) = parse_imported_class_key(ancestor)
+                && let Some(anc_members) = all_class_members.get(&(anc_module, anc_name.to_owned()))
+            {
+                for (member_name, member) in anc_members {
+                    if !member.is_static {
+                        merged.insert(member_name.clone(), member.clone());
+                    }
+                }
+            }
+        }
+        if let Some(own_members) = all_class_members.get(&(module, name.clone())) {
+            for (member_name, member) in own_members {
+                merged.insert(member_name.clone(), member.clone());
+            }
+        }
+        if let Some(info) = catalog.get_mut(&(module, name)) {
+            info.members = merged;
         }
     }
     catalog

@@ -363,8 +363,6 @@ pub(crate) struct ImportedTypeInfo {
     kind: DeclarationKind,
     members: HashMap<String, Member>,
     constructor: Option<Constructor>,
-    /// Implemented interfaces as `#<module>.Name`, aliases resolved.
-    interfaces: Vec<String>,
     /// Data fields in declaration order. Empty when `kind` is not a `STRUCT`.
     field_order: Vec<RecordMember>,
     /// Whether this imported class extends `HOST.NativeHandle`.
@@ -523,6 +521,7 @@ fn analyze_modules_with_warnings_mode(
 struct AnalysisContext {
     exports: Arc<HashMap<ModuleId, HashMap<String, Type>>>,
     imported_types: Arc<HashMap<(ModuleId, String), ImportedTypeInfo>>,
+    imported_class_model: Arc<ClassModel>,
     module_constants: Arc<HashMap<(ModuleId, String), ConstantValue>>,
     capabilities: HashMap<String, Vec<String>>,
     typed: Arc<HashMap<ModuleId, HashMap<String, usize>>>,
@@ -536,9 +535,12 @@ impl AnalysisContext {
         for module in &graph.modules {
             exports.insert(module.id, exported_declarations(module, &exports));
         }
+        let imported_class_model = imported_class_model(graph);
+        let imported_types = imported_type_catalog(graph, &imported_class_model);
         Self {
             exports: Arc::new(exports),
-            imported_types: Arc::new(imported_type_catalog(graph)),
+            imported_types: Arc::new(imported_types),
+            imported_class_model: Arc::new(imported_class_model),
             module_constants: Arc::new(exported_constants(graph)),
             capabilities: library_capabilities(graph),
             typed: Arc::new(typed_members(graph)),
@@ -630,10 +632,12 @@ fn analyze_graph(
         } else {
             let analysis = analyze_with_modules_mode(
                 &module.program,
+                Some(module.id),
                 Arc::clone(&context.exports),
                 module_imports(module),
                 module_analysis::export_selectors(module),
                 Arc::clone(&context.imported_types),
+                &context.imported_class_model,
                 Arc::clone(&context.module_constants),
                 context.standard.keys().copied().collect(),
                 context.capabilities.clone(),

@@ -86,6 +86,8 @@ mod host_out_slots;
 mod host_registry;
 #[path = "programs/host_without_import.rs"]
 mod host_without_import;
+#[path = "programs/imported_subclass_assignability.rs"]
+mod imported_subclass_assignability;
 #[path = "programs/library_call_site.rs"]
 mod library_call_site;
 #[path = "programs/library_dispatch.rs"]
