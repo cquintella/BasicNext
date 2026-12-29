@@ -145,7 +145,7 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `invalid/caret-exponentiation.bn` | Reject (lexical) | `^` is not an exponentiation operator in 0.1. |
 | `invalid/malformed-binary.bn` | Reject (lexical) | A binary literal cannot contain a digit other than `0` or `1`. |
 | `invalid/malformed-hexadecimal.bn` | Reject (lexical) | A hexadecimal literal requires hexadecimal digits. |
-| `invalid/bad-escape.bn` | Reject (lexical) | Only `\"` and `\\` string escapes exist. |
+| `invalid/bad-escape.bn` | Reject (lexical) | Only `\"`, `\\`, `\n`, `\t`, and `\r` string escapes exist. |
 | `invalid/unterminated-string.bn` | Reject (lexical) | String opening delimiter span. |
 | `invalid/unterminated-comment.bn` | Reject (lexical) | Block-comment opening span. |
 | `invalid/nested-comment.bn` | Reject (syntax) | Block comments do not nest. |

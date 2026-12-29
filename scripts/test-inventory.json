@@ -7,6 +7,7 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn_frontend::lib/bn_frontend::lexer::tests::lexical_ergonomics_accepts_separators_exponents_upper_radices_and_escapes",
     "bn_frontend::lib/bn_frontend::lexer::tests::newlines_inside_parentheses_and_brackets_are_suppressed_preserving_spans",
     "bn::test/gates::grammar_unambiguous::a_planted_ambiguity_is_rejected_with_a_witness",
     "bn::test/gates::grammar_unambiguous::every_valid_fixture_derives_uniquely_under_the_normative_grammar",

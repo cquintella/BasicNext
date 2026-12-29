@@ -1,7 +1,7 @@
 # frontend texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
-lexer.escape.unsupported = unsupported string escape; use \\" or \\\\
+lexer.escape.unsupported = unsupported string escape; use \\", \\\\, \\n, \\t, or \\r
 
 # Messages moved out of Rust source (text-literal gate).
 msg.float64_value_does_not_fit_float32 = FLOAT64 value does not fit FLOAT32

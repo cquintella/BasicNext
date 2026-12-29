@@ -161,6 +161,11 @@ fn grammar_conformance_precedence_and_parity() {
         "TRUE\nTRUE\nTRUE\nTRUE\n7\n10\n42\nFALSE TRUE\nTRUE FALSE\nFALSE\n1\nTRUE\n",
     );
     assert_all_print("grammar-conformance-multiline", MULTILINE_PROGRAM, "12\n");
+    assert_all_print(
+        "grammar-conformance-lex-ergonomics",
+        LEX_ERGONOMICS_PROGRAM,
+        "1000000 65536 175 29\n3.1415 0.015 2000.0 10\n7 10 9 13\n",
+    );
     assert_rejected_conformance_parity();
 }
 
@@ -346,6 +351,23 @@ FUNCTION Start() AS VOID
     )
 END FUNCTION
 ";
+
+const LEX_ERGONOMICS_PROGRAM: &str = r#"
+FUNCTION Start() AS VOID
+    LET million AS INTEGER = 1_000_000
+    LET mask AS INTEGER = 0xFF_FF + 0X00_01
+    LET bits AS INTEGER = 0b1010_0101 + 0B0000_1010
+    LET hexSub AS INTEGER = 0x1e-1
+    LET pi AS FLOAT = 3.14_15
+    LET small AS FLOAT = 1.5e-2
+    LET big AS FLOAT = 2E+3
+    LET vec AS INTEGER[1_0] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    LET esc AS STRING = "a\nb\tc\rd"
+    PRINT million, mask, bits, hexSub
+    PRINT pi, small, big, LEN(vec)
+    PRINT LEN(esc), ASC("\n"), ASC("\t"), ASC("\r")
+END FUNCTION
+"#;
 
 const REJECTED_CASES: &[(&str, &str, &str)] = &[
     (

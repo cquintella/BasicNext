@@ -222,6 +222,9 @@ impl<'a> Lexer<'a> {
                     match self.advance() {
                         Some('"') => value.push('"'),
                         Some('\\') => value.push('\\'),
+                        Some('n') => value.push('\n'),
+                        Some('t') => value.push('\t'),
+                        Some('r') => value.push('\r'),
                         _ => {
                             return Err(self
                                 .error(bn_catalog::text("frontend", "lexer.escape.unsupported"))
@@ -245,34 +248,30 @@ impl<'a> Lexer<'a> {
     }
     fn number(&mut self) -> Result<(), Diagnostic> {
         let start = self.position();
-        while self
-            .peek()
-            .is_some_and(|value| value.is_ascii_alphanumeric() || value == '_' || value == '.')
-        {
-            self.advance();
+        let is_prefixed_radix =
+            self.starts("0x") || self.starts("0X") || self.starts("0b") || self.starts("0B");
+        let mut previous = None;
+        while let Some(character) = self.peek() {
+            if character.is_ascii_alphanumeric()
+                || character == '_'
+                || character == '.'
+                || (!is_prefixed_radix
+                    && matches!(character, '+' | '-')
+                    && matches!(previous, Some('e' | 'E')))
+            {
+                previous = self.advance();
+            } else {
+                break;
+            }
         }
         let text = &self.source.text[start.offset..self.offset];
-        let binary = text.strip_prefix("0b");
-        let hexadecimal = text.strip_prefix("0x");
-        let valid = binary.is_some_and(|digits| {
-            !digits.is_empty() && digits.chars().all(|digit| matches!(digit, '0' | '1'))
-        }) || hexadecimal.is_some_and(|digits| {
-            !digits.is_empty() && digits.chars().all(|digit| digit.is_ascii_hexdigit())
-        }) || (is_decimal(text) && !text.ends_with('.'));
-        if !valid {
-            return Err(Diagnostic::lexical(
+        let parsed = parse_numeric_token(text).ok_or_else(|| {
+            Diagnostic::lexical(
                 format!("malformed numeric literal '{text}'"),
                 self.span(start),
-            ));
-        }
-        self.push(
-            if text.contains('.') {
-                TokenKind::Float(text.into())
-            } else {
-                TokenKind::Integer(text.into())
-            },
-            start,
-        );
+            )
+        })?;
+        self.push(parsed, start);
         Ok(())
     }
     fn identifier(&mut self) {
@@ -373,19 +372,71 @@ fn is_identifier_start(value: char) -> bool {
 fn is_identifier_continue(value: char) -> bool {
     is_identifier_start(value) || value.is_ascii_digit()
 }
-fn is_decimal(text: &str) -> bool {
-    let mut dots = 0;
-    let mut digits = 0;
-    for value in text.chars() {
-        if value == '.' {
-            dots += 1;
-        } else if value.is_ascii_digit() {
-            digits += 1;
+fn is_separated_digits(text: &str, is_digit: impl Fn(char) -> bool) -> bool {
+    if text.is_empty() || text.starts_with('_') || text.ends_with('_') {
+        return false;
+    }
+    let mut previous_underscore = false;
+    for ch in text.chars() {
+        if ch == '_' {
+            if previous_underscore {
+                return false;
+            }
+            previous_underscore = true;
+        } else if is_digit(ch) {
+            previous_underscore = false;
         } else {
             return false;
         }
     }
-    digits > 0 && dots <= 1
+    true
+}
+
+fn strip_underscores(text: &str) -> String {
+    text.chars().filter(|&ch| ch != '_').collect()
+}
+
+fn parse_numeric_token(text: &str) -> Option<TokenKind> {
+    if let Some(digits) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
+        return is_separated_digits(digits, |ch| matches!(ch, '0' | '1'))
+            .then(|| TokenKind::Integer(format!("0b{}", strip_underscores(digits))));
+    }
+    if let Some(digits) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        return is_separated_digits(digits, |ch| ch.is_ascii_hexdigit())
+            .then(|| TokenKind::Integer(format!("0x{}", strip_underscores(digits))));
+    }
+    let (mantissa, exponent) = match text.find(['e', 'E']) {
+        Some(pos) => (&text[..pos], Some(&text[pos + 1..])),
+        None => (text, None),
+    };
+    let has_dot = if let Some((int_part, frac_part)) = mantissa.split_once('.') {
+        if !is_separated_digits(int_part, |ch| ch.is_ascii_digit())
+            || !is_separated_digits(frac_part, |ch| ch.is_ascii_digit())
+        {
+            return None;
+        }
+        true
+    } else {
+        if !is_separated_digits(mantissa, |ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        false
+    };
+    if let Some(exp) = exponent {
+        let exp_digits = exp
+            .strip_prefix('+')
+            .or_else(|| exp.strip_prefix('-'))
+            .unwrap_or(exp);
+        if !is_separated_digits(exp_digits, |ch| ch.is_ascii_digit()) {
+            return None;
+        }
+    }
+    let normalized = strip_underscores(text);
+    Some(if has_dot || exponent.is_some() {
+        TokenKind::Float(normalized)
+    } else {
+        TokenKind::Integer(normalized)
+    })
 }
 
 #[cfg(test)]

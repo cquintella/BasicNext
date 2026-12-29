@@ -356,15 +356,18 @@ identifier-continue  = identifier-start | ASCII-digit ;
 ASCII-letter         = "A"…"Z" | "a"…"z" ;
 ASCII-digit          = "0"…"9" ;
 integer-literal      = decimal-integer | binary-integer | hexadecimal-integer ;
-decimal-integer      = ASCII-digit { ASCII-digit } ;
-binary-integer       = "0b" binary-digit { binary-digit } ;
-hexadecimal-integer  = "0x" hexadecimal-digit { hexadecimal-digit } ;
+decimal-digits       = ASCII-digit { [ "_" ] ASCII-digit } ;
+decimal-integer      = decimal-digits ;
+binary-integer       = ( "0b" | "0B" ) binary-digit { [ "_" ] binary-digit } ;
+hexadecimal-integer  = ( "0x" | "0X" ) hexadecimal-digit { [ "_" ] hexadecimal-digit } ;
 binary-digit         = "0" | "1" ;
 hexadecimal-digit    = ASCII-digit | "A"…"F" | "a"…"f" ;
-floating-literal     = ASCII-digit { ASCII-digit } "." ASCII-digit { ASCII-digit } ;
+floating-literal     = decimal-digits "." decimal-digits [ exponent ]
+                     | decimal-digits exponent ;
+exponent             = ( "e" | "E" ) [ "+" | "-" ] decimal-digits ;
 special-float-literal = "NAN" | "INF" ;
 string-literal       = '"' { string-character | escape-sequence } '"' ;
-escape-sequence      = '\\' ( '"' | '\\' ) ;
+escape-sequence      = '\\' ( '"' | '\\' | 'n' | 't' | 'r' ) ;
 string-character     = ? Unicode scalar value except U+0000…U+001F, U+007F,
                        line ending, '"', and '\\' ? ;
 
@@ -378,7 +381,8 @@ CRLF                 = ? U+000D U+000A ? ;
 
 (* Lexing rules:
    - Source is valid UTF-8. Invalid UTF-8, an unterminated string/comment,
-     a control character in a string, or an escape other than \" and \\ is a lexical error.
+     a control character in a string, or an escape other than \", \\, \n, \t,
+     and \r is a lexical error (BDFL decision, 2026-12-29).
    - Spaces, tabs, and comments are whitespace. Outside `(...)` and `[...]`,
      each physical newline (including inside a block comment) emits NEWLINE and
      a line comment leaves its trailing NEWLINE intact. While parenthesis or
@@ -388,11 +392,15 @@ CRLF                 = ? U+000D U+000A ? ;
    - If the last meaningful token is not NEWLINE, the lexer inserts one NEWLINE
      immediately before EOF. Thus a final newline is optional in source text.
    - Numeric overflow is diagnosed after tokenization. Decimal leading zeros are
-     allowed; no exponent, separator, suffix, .5, or 1. floating syntax exists.
-     A candidate beginning with an ASCII digit and extending over ASCII letters,
-     digits, underscores, or dots must match exactly `integer-literal` or
-     `floating-literal`; otherwise it is a lexical error. A dot immediately
-     followed by an ASCII digit is also a lexical error.
+     allowed. Underscore digit separators (`_`) may appear only between digits
+     (never leading, trailing, consecutive `__`, or adjacent to `.`, `e`/`E`,
+     `+`/`-`, `0x`/`0X`, `0b`/`0B`). Floating-point literals accept decimal
+     scientific exponents (`1e6`, `1.5e-6`, `2E+3`); no suffix, `.5`, or `1.`
+     syntax exists (BDFL decision, 2026-12-29). A candidate beginning with an
+     ASCII digit (including `+`/`-` immediately after `e`/`E` on non-prefixed
+     numbers) must match `integer-literal` or `floating-literal`; otherwise it
+     is a lexical error. A dot immediately followed by an ASCII digit is also
+     a lexical error.
    - The lexer uses maximal munch. Its overlapping symbols, in priority order,
      include **= before ** before *=, <= >= <> before < > =, and += -= *= /= %=.
      // and /* start comments before / is emitted. Braces are not tokens in 0.2.
