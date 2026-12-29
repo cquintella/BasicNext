@@ -33,6 +33,8 @@ mod compound_assignment;
 mod constructor_return_type_rejected;
 #[path = "frontend/diagnostic_codes.rs"]
 mod diagnostic_codes;
+#[path = "frontend/grammar_conformance.rs"]
+mod grammar_conformance;
 #[path = "frontend/host_fs_directories.rs"]
 mod host_fs_directories;
 #[path = "frontend/imported_interface_signature.rs"]

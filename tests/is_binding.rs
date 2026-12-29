@@ -349,8 +349,8 @@ fn a_test_converted_to_text_keeps_its_result() {
     prints(
         r#"FUNCTION Start() AS VOID
     LET x AS INTEGER OR NULL = 1
-    PRINT x IS INTEGER AS STRING
-    PRINT (x IS INTEGER AS STRING) + "!"
+    PRINT (x IS INTEGER) AS STRING
+    PRINT ((x IS INTEGER) AS STRING) + "!"
 END FUNCTION
 "#,
         "

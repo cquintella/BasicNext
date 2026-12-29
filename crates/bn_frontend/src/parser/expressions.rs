@@ -23,34 +23,10 @@ impl<'a> ExpressionParser<'a> {
     }
 
     fn unbounded_expression(&mut self, minimum: u8) -> Result<Expression, Diagnostic> {
-        let mut left = self.prefix()?;
+        let mut left = self.postfix()?;
         loop {
             if self.at_end() {
                 break;
-            }
-            if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
-                // increment-expression (postfix): binds before every binary
-                // operator; the operand must be an assignment target and the
-                // suffix is not chainable (`i++++`).
-                let token = self.take();
-                left = Self::increment(left, token, false)?;
-                continue;
-            }
-            if self.symbol(Symbol::LeftParen) {
-                left = self.call(left)?;
-                continue;
-            }
-            if self.symbol(Symbol::Dot) {
-                left = self.member(left)?;
-                continue;
-            }
-            if !self.at_end() && self.symbol(Symbol::LeftBracket) {
-                left = self.index(left)?;
-                continue;
-            }
-            if self.keyword("AS") {
-                left = self.cast(left)?;
-                continue;
             }
             let Some((precedence, right_associative)) = self.binary() else {
                 break;
@@ -90,6 +66,43 @@ impl<'a> ExpressionParser<'a> {
                     span,
                 };
             }
+        }
+        Ok(left)
+    }
+
+    /// Parses `postfix-expression`: a primary plus suffixes, or a prefix/postfix
+    /// increment. Postfix suffixes do not attach after `++`/`--` or binary `IS`
+    /// without explicit parentheses (`0.7.ebnf`, BDFL decision 2026-12-29).
+    fn postfix(&mut self) -> Result<Expression, Diagnostic> {
+        let mut left = self.prefix()?;
+        if matches!(left.kind, ExpressionKind::Increment { .. }) {
+            return Ok(left);
+        }
+        loop {
+            if self.at_end() {
+                break;
+            }
+            if self.symbol(Symbol::Increment) || self.symbol(Symbol::Decrement) {
+                let token = self.take();
+                return Self::increment(left, token, false);
+            }
+            if self.symbol(Symbol::LeftParen) {
+                left = self.call(left)?;
+                continue;
+            }
+            if self.symbol(Symbol::Dot) {
+                left = self.member(left)?;
+                continue;
+            }
+            if self.symbol(Symbol::LeftBracket) {
+                left = self.index(left)?;
+                continue;
+            }
+            if self.keyword("AS") {
+                left = self.cast(left)?;
+                continue;
+            }
+            break;
         }
         Ok(left)
     }
@@ -144,7 +157,7 @@ impl<'a> ExpressionParser<'a> {
             // is `(++a) * 2`; a postfix `++` on the operand is rejected as
             // chaining.
             let token = self.take();
-            let operand = self.expression(u8::MAX)?;
+            let operand = self.postfix()?;
             return Self::increment(operand, token, true);
         }
         if self.keyword("ASYNC") {
@@ -563,17 +576,17 @@ impl<'a> ExpressionParser<'a> {
                 "OR" => (1, false),
                 "XOR" => (2, false),
                 "AND" => (3, false),
-                "IS" => (4, false),
-                "SHL" | "SHR" => (6, false),
-                "DIV" => (8, false),
+                "IS" => (5, false),
+                "SHL" | "SHR" => (7, false),
+                "DIV" => (9, false),
                 _ => return None,
             },
             TokenKind::Symbol(Symbol::Assign | Symbol::NotEqual) => (4, false),
             TokenKind::Symbol(
                 Symbol::Less | Symbol::LessEqual | Symbol::Greater | Symbol::GreaterEqual,
-            ) => (5, false),
-            TokenKind::Symbol(Symbol::Plus | Symbol::Minus) => (7, false),
-            TokenKind::Symbol(Symbol::Star | Symbol::Slash | Symbol::Percent) => (8, false),
+            ) => (6, false),
+            TokenKind::Symbol(Symbol::Plus | Symbol::Minus) => (8, false),
+            TokenKind::Symbol(Symbol::Star | Symbol::Slash | Symbol::Percent) => (9, false),
             TokenKind::Symbol(Symbol::Power) => (POWER_PRECEDENCE, true),
             _ => return None,
         };

@@ -1,0 +1,192 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+//! Grammar/parser conformance: `IS` vs `=`/`<>` precedence, parenthesized cast
+//! on `IS`, no postfix after `x++`, `VOID OR Error`, call-prefix assignment
+//! target, `HOST.Keyboard`/`HOST.NumProcs`, and exact-case reserved words.
+
+use std::{fs, time::Duration};
+
+use bn_frontend::{
+    ast::{Expression, ExpressionKind},
+    lexer::lex,
+    parser::parse_expression,
+    source::SourceFile,
+};
+
+use crate::support::{TestDir, assert_all_print, bnc, bni, run};
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+fn parse_expr(source: &str) -> Result<Expression, String> {
+    let file = SourceFile::new("<grammar-conformance>", source);
+    let tokens = lex(&file).map_err(|d| d.message.into_string())?;
+    parse_expression(&tokens).map_err(|d| d.message.into_string())
+}
+
+#[test]
+fn grammar_conformance_precedence_and_parity() {
+    let left_is = parse_expr("x IS INTEGER = TRUE").expect("x IS INTEGER = TRUE parses");
+    assert!(
+        matches!(
+            &left_is.kind,
+            ExpressionKind::Binary { operator, left, .. }
+            if operator == "Assign"
+                && matches!(&left.kind, ExpressionKind::Binary { operator: inner, .. } if inner == "IS")
+        ),
+        "expected (x IS INTEGER) = TRUE, got {:?}",
+        left_is.kind
+    );
+
+    let right_is = parse_expr("TRUE = x IS INTEGER").expect("TRUE = x IS INTEGER parses");
+    assert!(
+        matches!(
+            &right_is.kind,
+            ExpressionKind::Binary { operator, right, .. }
+            if operator == "Assign"
+                && matches!(&right.kind, ExpressionKind::Binary { operator: inner, .. } if inner == "IS")
+        ),
+        "expected TRUE = (x IS INTEGER), got {:?}",
+        right_is.kind
+    );
+
+    let paren_cast =
+        parse_expr("(x IS INTEGER) AS STRING").expect("(x IS INTEGER) AS STRING parses");
+    assert!(
+        matches!(
+            &paren_cast.kind,
+            ExpressionKind::Cast { value, .. }
+            if matches!(&value.kind, ExpressionKind::Binary { operator, .. } if operator == "IS")
+        ),
+        "expected Cast(IS, STRING), got {:?}",
+        paren_cast.kind
+    );
+
+    assert!(
+        parse_expr("x IS INTEGER AS STRING").is_err(),
+        "unparenthesized x IS INTEGER AS STRING must be rejected"
+    );
+    assert!(
+        parse_expr("x IS INTEGER.Foo").is_err(),
+        "unparenthesized x IS INTEGER.Foo must be rejected"
+    );
+    assert!(
+        parse_expr("x++.y").is_err(),
+        "postfix suffix after x++ must be rejected"
+    );
+    assert!(
+        parse_expr("x++ AS STRING").is_err(),
+        "cast suffix after x++ must be rejected"
+    );
+
+    let program = r"
+STRUCT Cell
+    n AS INTEGER = 0
+END STRUCT
+
+CLASS Holder
+    PUBLIC c AS Cell
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeHolder() AS Holder
+    RETURN NEW Holder()
+END FUNCTION
+
+FUNCTION Done() AS VOID OR Error
+    RETURN
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET x AS INTEGER OR NULL = 42
+    PRINT x IS INTEGER = TRUE
+    PRINT TRUE = x IS INTEGER
+    PRINT x IS NULL <> TRUE
+    PRINT (x IS INTEGER) AS STRING
+    LET For AS INTEGER = 7
+    PRINT For
+    LET c AS Cell
+    c.n = 9
+    MakeHolder().c = c
+    LET d AS VOID OR Error = Done()
+    PRINT d IS Error = FALSE
+END FUNCTION
+";
+    assert_all_print(
+        "grammar-conformance-ok",
+        program,
+        "TRUE\nTRUE\nTRUE\nTRUE\n7\nTRUE\n",
+    );
+    assert_rejected_conformance_parity();
+}
+
+fn assert_rejected_conformance_parity() {
+    let cases = [
+        (
+            "unparenthesized-is-cast",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER AS STRING\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "unparenthesized-is-member",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER OR NULL = 1\n    PRINT x IS INTEGER.Foo\nEND FUNCTION\n",
+            "E0101",
+        ),
+        (
+            "postfix-after-increment",
+            "FUNCTION Start() AS VOID\n    LET x AS INTEGER = 1\n    PRINT x++ AS STRING\nEND FUNCTION\n",
+            "E0101",
+        ),
+    ];
+    for (label, src, code) in cases {
+        let dir = TestDir::new(&format!("gram-conform-{label}")).expect("dir");
+        let main = dir.join("main.bn");
+        fs::write(&main, src).expect("write");
+
+        let check = run(bni().arg("check").arg(&main), None, TIMEOUT).expect("bni check");
+        assert!(
+            !check.status.success(),
+            "case {label}: bni check accepted invalid syntax"
+        );
+        let check_out = format!(
+            "{}{}",
+            String::from_utf8_lossy(&check.stdout),
+            String::from_utf8_lossy(&check.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert!(
+            check_out.contains(code),
+            "case {label}: expected {code}, got:\n{check_out}"
+        );
+
+        let run_out = run(bni().arg("run").arg(&main), None, TIMEOUT).expect("bni run");
+        assert!(
+            !run_out.status.success(),
+            "case {label}: bni run accepted invalid syntax"
+        );
+        let run_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&run_out.stdout),
+            String::from_utf8_lossy(&run_out.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert_eq!(run_err, check_out, "case {label}: bni run vs bni check");
+
+        let bin = dir.join(format!("out_{label}{}", std::env::consts::EXE_SUFFIX));
+        let compile = run(bnc().arg(&main).arg("-o").arg(&bin), None, TIMEOUT).expect("bnc");
+        assert!(
+            !compile.status.success(),
+            "case {label}: bnc accepted invalid syntax"
+        );
+        let compile_err = format!(
+            "{}{}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        )
+        .replace("\r\n", "\n");
+        assert_eq!(compile_err, check_out, "case {label}: bnc vs bni check");
+    }
+}

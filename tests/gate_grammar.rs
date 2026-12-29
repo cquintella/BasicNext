@@ -147,7 +147,17 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "ASYNC(f)"),
         ("expression", "ASYNC(f, 1)"),
         ("expression", "ASYNC(f, 1) + ASYNC(g, 2)"),
+        ("expression", "x IS INTEGER = TRUE"),
+        ("expression", "TRUE = x IS INTEGER"),
+        ("expression", "x IS INTEGER <> FALSE"),
+        ("expression", "(x IS INTEGER) AS STRING"),
         ("statement", "LET x AS INTEGER = 1\n"),
+        ("statement", "LET r AS VOID OR Error = F()\n"),
+        ("statement", "MakeBox().p = p\n"),
+        (
+            "source-file",
+            "IMPORT HOST.Keyboard AS KB\nIMPORT HOST.NumProcs AS NP\nFUNCTION Start() AS VOID OR Error\nEND FUNCTION\n",
+        ),
         (
             "statement",
             "LET f AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = NULL\n",
@@ -166,6 +176,8 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
         ("expression", "AWAIT t(1)"),
         ("expression", "ASYNC f(1)"),
         ("expression", "ASYNC f(1) + ASYNC g(2) h(3)"),
+        ("expression", "x IS INTEGER AS STRING"),
+        ("expression", "x++.y"),
     ] {
         let rejected = check_snippet(&cfg, rule, snippet).expect("check snippet");
         assert!(
@@ -404,8 +416,13 @@ fn grammar_inventory_report() {
         sweep.valid_ambiguous
     );
     assert!(
-        sweep.valid_unique > 220,
-        "expected > 220 valid corpus files to derive uniquely, got {}",
+        sweep.valid_ebnf_rejected.is_empty(),
+        "valid corpus files rejected by 0.7.ebnf: {:?}",
+        sweep.valid_ebnf_rejected
+    );
+    assert!(
+        sweep.valid_unique >= 240,
+        "expected >= 240 valid corpus files to derive uniquely, got {}",
         sweep.valid_unique
     );
     assert!(
