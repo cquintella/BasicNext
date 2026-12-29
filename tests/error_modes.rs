@@ -49,9 +49,13 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const MODULE_SOURCE: &str = "\
 EXPORT CLASS Probe
     PUBLIC STATIC FUNCTION WriteClosed(path AS STRING) AS VOID OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION ReportCode(code AS INTEGER, withReport AS BOOLEAN) AS VOID OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION ReportValue(code AS INTEGER, withReport AS BOOLEAN) AS INTEGER OR Error
+    END FUNCTION
     PUBLIC STATIC FUNCTION DirtySuccess() AS VOID OR Error
+    END FUNCTION
 END CLASS
 ";
 

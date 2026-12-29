@@ -268,6 +268,20 @@ impl<'a> TypeParser<'a> {
                 dimensions: Vec::new(),
                 span: void_token.span,
             });
+        } else if is_absence_token(self.peek()) {
+            let token = self.take();
+            if !self.keyword("OR") {
+                return Err(syntax_error_at(
+                    bn_catalog::text("frontend", "msg.type_expected"),
+                    token.span,
+                ));
+            }
+            alternatives.push(crate::ast::TypeAtom {
+                name: text(token),
+                parts: Vec::new(),
+                dimensions: Vec::new(),
+                span: token.span,
+            });
         } else {
             alternatives.push(self.parse_data_type()?);
         }

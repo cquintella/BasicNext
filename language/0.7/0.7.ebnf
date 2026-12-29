@@ -161,11 +161,13 @@ open-vector-type     = vector-element-type "[" "]" { "[" integer-literal "]" } ;
 (* An unparenthesized function type takes the rest of its return type.
    Parenthesize it to make the function itself a member of an alternative. *)
 value-type           = function-type
-                     | data-type [ "OR" alternative-tail ] ;
+                     | data-type [ "OR" alternative-tail ]
+                     | absence-type "OR" alternative-tail ;
 alternative-tail     = function-type
                      | ( data-type | absence-type ) [ "OR" alternative-tail ] ;
 local-value-type     = function-type | "VOID" "OR" local-alternative-tail
-                     | local-data-type [ "OR" local-alternative-tail ] ;
+                     | local-data-type [ "OR" local-alternative-tail ]
+                     | absence-type "OR" local-alternative-tail ;
 local-alternative-tail = function-type
                        | ( local-data-type | absence-type ) [ "OR" local-alternative-tail ] ;
 absence-type         = "NULL" | "NA" | "EOF" ;
