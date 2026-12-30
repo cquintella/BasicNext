@@ -18,6 +18,8 @@
 #   --rev <rev>     like --head, for another revision
 #   -h, --help      this text
 #   Environment such as BN_HOME or BN_MODULE_PATH is passed to both backends.
+#   Standard input is /dev/null, and bnc compile warnings are compared before
+#   its runtime stderr, as bni prints frontend warnings before running.
 #
 # It uses target/debug/bni and target/debug/bnc of this workspace: build them
 # first with scripts/build-test-prereqs.sh.
@@ -55,17 +57,23 @@ mkdir -p "$work"
 trap 'rm -rf "$work"' EXIT
 
 # Runs the program with the bni and bnc in `bin`; writes <label>-<backend>.{out,err,code}.
+# Standard input is /dev/null so programs that read input end at EOF on both
+# backends, and the compile warnings of bnc precede its runtime stderr as they
+# precede bni's runtime stderr.
 run_both() {
-  local bin=$1 label=$2
+  local bin=$1 label=$2 rc
   [ -x "$bin/bni" ] && [ -x "$bin/bnc" ] || die "no bni/bnc in $bin (run scripts/build-test-prereqs.sh)"
-  (cd "$(dirname "$program")" && "$bin/bni" run "$program") >"$work/$label-bni.out" 2>"$work/$label-bni.err"
+  (cd "$(dirname "$program")" && "$bin/bni" run "$program") </dev/null >"$work/$label-bni.out" 2>"$work/$label-bni.err"
   echo $? >"$work/$label-bni.code"
-  if (cd "$(dirname "$program")" && "$bin/bnc" "$program" -o "$work/$label-program") >"$work/$label-build.out" 2>"$work/$label-bnc.err"; then
-    (cd "$(dirname "$program")" && "$work/$label-program") >"$work/$label-bnc.out" 2>"$work/$label-bnc.err"
-    echo $? >"$work/$label-bnc.code"
+  if (cd "$(dirname "$program")" && "$bin/bnc" "$program" -o "$work/$label-program") >"$work/$label-build.out" 2>"$work/$label-build.err"; then
+    (cd "$(dirname "$program")" && "$work/$label-program") </dev/null >"$work/$label-bnc.out" 2>"$work/$label-bnc-run.err"
+    rc=$?
+    cat "$work/$label-build.err" "$work/$label-bnc-run.err" >"$work/$label-bnc.err"
+    echo "$rc" >"$work/$label-bnc.code"
   else
     echo "build failed ($?)" >"$work/$label-bnc.code"
     : >"$work/$label-bnc.out"
+    cp "$work/$label-build.err" "$work/$label-bnc.err"
   fi
 }
 
