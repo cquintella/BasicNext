@@ -104,13 +104,14 @@ impl Nest<'_> {
         ])
     }
 
-    /// The default value `v{destination}`: a vector of zero elements (`""` for
-    /// `STRING`, as a scalar `STRING` defaults) in a storage block of its own.
+    /// The default value `v{destination}`: a vector of zero elements (the
+    /// scalar default payload for `STRING` and `TIMEZONE`) in a storage block
+    /// of its own.
     pub(crate) fn emit_default(
         &self,
         text: &mut crate::ir::LlvmModule,
         destination: u32,
-        strings: bool,
+        element: &Type,
         state: &mut crate::EmissionState,
     ) {
         let storage = self.storage();
@@ -118,8 +119,8 @@ impl Nest<'_> {
         text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
-        if strings {
-            let (tag, leaves) = (format!("vecdefstring{destination}"), count(self.leaves()));
+        if let Some(global) = crate::layout::default_payload_global(element) {
+            let (tag, leaves) = (format!("vecdefptr{destination}"), count(self.leaves()));
             crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
                 let at = vec![
                     (T::I32, O::int(0)),
@@ -128,8 +129,8 @@ impl Nest<'_> {
                 ];
                 let leaf = format!("vecdefaultleaf{destination}");
                 text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
-                let empty = crate::layout::string_payload(".bn_empty");
-                text.emit(I::store(T::Ptr, empty, O::reg(leaf)));
+                let payload = crate::layout::string_payload(global);
+                text.emit(I::store(T::Ptr, payload, O::reg(leaf)));
             });
         }
         let first = format!("vecdefaultfat{destination}");

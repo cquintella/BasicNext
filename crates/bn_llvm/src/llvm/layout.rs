@@ -284,6 +284,19 @@ pub(crate) fn string_payload_address(global: &str) -> crate::ir::LlvmInst {
     )
 }
 
+/// The immortal payload a scalar default points at: the empty `STRING` or the
+/// canonical `UTC` `TIMEZONE`. Other pointer types have no non-null default.
+#[must_use]
+pub(crate) fn default_payload_global(ty: &Type) -> Option<&'static str> {
+    if *ty == Type::String {
+        Some(".bn_empty")
+    } else if matches!(ty, Type::Named(name) if name == "TIMEZONE") {
+        Some(".bn_utc")
+    } else {
+        None
+    }
+}
+
 /// `{ i1, ptr, i64 }`: a handle or status result (`T OR Error`).
 pub(crate) fn handle_result_ty() -> crate::ir::LlvmType {
     use crate::ir::LlvmType::{I1, I64, Ptr};

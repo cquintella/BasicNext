@@ -143,3 +143,42 @@ fn print_vectors_declares_runtime_helpers_for_standalone_vector_prints() {
         "[09:05:03.007]\n",
     );
 }
+
+const TIMEZONE_VECTOR_DEFAULTS_PROGRAM: &str = r#"FUNCTION Start() AS VOID
+    LET fixed AS TIMEZONE[2]
+    PRINT fixed
+    LET n AS INTEGER = 2
+    LET dynamic AS TIMEZONE[n]
+    PRINT dynamic
+    LET nested AS TIMEZONE[2][2]
+    PRINT nested
+    LET grid AS TIMEZONE[2][2] = [[TimeZone.Parse("America/Sao_Paulo"), TimeZone.Parse("UTC")], [TimeZone.Parse("Asia/Tokyo"), TimeZone.Parse("UTC")]]
+    PRINT grid
+    LET dates AS DATE[2]
+    PRINT dates
+    LET times AS TIME[2]
+    PRINT times
+    LET stamps AS TIMESTAMP[2]
+    PRINT stamps
+    LET nestedDates AS DATE[2][2]
+    PRINT nestedDates
+END FUNCTION
+"#;
+
+#[test]
+fn timezone_vector_defaults_match_all_backends() {
+    support::assert_all_print(
+        "timezone-vector-defaults",
+        TIMEZONE_VECTOR_DEFAULTS_PROGRAM,
+        "\
+[UTC, UTC]
+[UTC, UTC]
+[[UTC, UTC], [UTC, UTC]]
+[[America/Sao_Paulo, UTC], [Asia/Tokyo, UTC]]
+[1970-01-01, 1970-01-01]
+[00:00:00.000, 00:00:00.000]
+[0, 0]
+[[1970-01-01, 1970-01-01], [1970-01-01, 1970-01-01]]
+",
+    );
+}

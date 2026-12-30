@@ -143,11 +143,13 @@ pub(crate) fn lower_scalar_instruction(
         Instruction::Default {
             destination, ty, ..
         } if vectors::nest(ty).is_some() => {
-            let strings = matches!(ty, Type::Vector { element, .. } if **element == Type::String);
+            let Type::Vector { element, .. } = ty else {
+                unreachable!("validated nested vector default type");
+            };
             let Some(nest) = vectors::nest(ty) else {
                 unreachable!()
             };
-            nest.emit_default(text, destination.0, strings, state);
+            nest.emit_default(text, destination.0, element, state);
         }
         Instruction::Default {
             destination,
@@ -325,8 +327,9 @@ pub(crate) fn lower_scalar_instruction(
             text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
 
             // calloc's zero bits are the default of every admitted element
-            // except STRING (immortal empty payload) and STRUCT (link element
-            // pointers to inline bytes and run each element's default).
+            // except pointer defaults (empty STRING, UTC TIMEZONE) and STRUCT
+            // (link element pointers to inline bytes and run each element's
+            // default).
             if let Some(owner) = &struct_elem_owner {
                 text.emit(I::store(
                     T::I64,
@@ -336,8 +339,8 @@ pub(crate) fn lower_scalar_instruction(
                 struct_elements::emit_dynamic_default(
                     text, module, owner, dest, &buf_reg, &len_i64, state,
                 );
-            } else if **element == Type::String {
-                let tag = format!("dynvecdefstring{dest}");
+            } else if let Some(global) = crate::layout::default_payload_global(element) {
+                let tag = format!("dynvecdefptr{dest}");
                 super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
                     let slot = format!("{tag}_slot");
                     text.assign(
@@ -346,7 +349,7 @@ pub(crate) fn lower_scalar_instruction(
                     );
                     text.emit(I::store(
                         T::Ptr,
-                        crate::layout::string_payload(".bn_empty"),
+                        crate::layout::string_payload(global),
                         O::reg(slot),
                     ));
                 });
@@ -395,11 +398,11 @@ pub(crate) fn lower_scalar_instruction(
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
             text.entry_alloca(format!("vecdefault{dest}"), array.clone());
-            if **element == Type::String {
-                // A STRING element defaults to "", as a scalar STRING does:
-                // one loop stores the empty payload in every slot.
+            if let Some(global) = crate::layout::default_payload_global(element) {
+                // STRING and TIMEZONE elements default as their scalar
+                // values do (empty string, UTC): one loop stores the payload.
                 let (array_ty, base_ptr) = (array.clone(), base.clone());
-                let tag = format!("vecdefstring{dest}");
+                let tag = format!("vecdefptr{dest}");
                 super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
                     let slot = format!("{tag}_slot");
                     text.assign(
@@ -412,7 +415,7 @@ pub(crate) fn lower_scalar_instruction(
                     );
                     text.emit(I::store(
                         T::Ptr,
-                        crate::layout::string_payload(".bn_empty"),
+                        crate::layout::string_payload(global),
                         O::reg(slot),
                     ));
                 });
@@ -477,14 +480,12 @@ pub(crate) fn lower_scalar_instruction(
                 text.assign(format!("v{}", destination.0), fadd);
             }
             T::Ptr => {
-                // A STRING default is the immortal empty literal, including
-                // inside a STRUCT `$default`. The calloc below is the STRUCT
-                // (or class) value itself; applying it to a STRING field
-                // yields a zeroed header, and releasing that field traps.
-                let value = if *ty == Type::String {
-                    crate::layout::string_payload_address(".bn_empty")
-                } else if matches!(ty, Type::Named(name) if name == "TIMEZONE") {
-                    crate::layout::string_payload_address(".bn_utc")
+                // A STRING or TIMEZONE default is its immortal payload,
+                // including inside a STRUCT `$default`. The calloc below is
+                // the STRUCT (or class) value itself; applying it to a STRING
+                // field yields a zeroed header, and releasing that field traps.
+                let value = if let Some(global) = crate::layout::default_payload_global(ty) {
+                    crate::layout::string_payload_address(global)
                 } else if function.kind == FunctionKind::Default {
                     // The STRUCT is built in the zeroed storage its caller
                     // passed (`return_storage`), and returned in place.

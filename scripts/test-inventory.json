@@ -12,6 +12,7 @@
     "bn_rt::lib/bn_rt::string::tests::string_allocation_above_limit_records_allocation_too_large_and_returns_none",
     "bn::test/programs::print_vectors::print_vectors_declares_runtime_helpers_for_standalone_vector_prints",
     "bn::test/programs::print_vectors::print_vectors_matches_spec_across_all_types_and_dimensions",
+    "bn::test/programs::print_vectors::timezone_vector_defaults_match_all_backends",
     "bn::test/programs::pointer_vector_or_error::pointer_vector_or_error_values_and_interface_methods",
     "bn::test/programs::pointer_vector_or_error::pointer_region_field_store_matches_all_backends",
     "bn::test/programs::pointer_vector_or_error::nullable_pointer_region_widening_matches_all_backends",
