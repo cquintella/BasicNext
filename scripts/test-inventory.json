@@ -811,6 +811,7 @@
     "bn_interpret_driver::lib/bn_interpret_driver::interactive::session_tests::a_carried_constant_cannot_be_assigned",
     "bn_frontend::lib/bn_frontend::session::tests::interface_methods_and_function_types_open_no_block",
     "bn_frontend::lib/bn_frontend::session::tests::a_trailing_keyword_operator_continues_the_turn",
+    "bn_frontend::lib/bn_frontend::session::tests::classification_shares_special_literals_and_compound_operators_with_lexer",
     "bn_frontend::lib/bn_frontend::module_graph::tests::a_session_parses_each_unchanged_file_once",
     "bn_frontend::lib/bn_frontend::session_accumulator::tests::an_expression_turn_is_prepared_once",
     "bn_frontend::lib/bn_frontend::session_accumulator::tests::a_statement_turn_is_prepared_once",

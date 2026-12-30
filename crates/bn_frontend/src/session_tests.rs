@@ -337,3 +337,65 @@ fn a_trailing_keyword_operator_continues_the_turn() {
         );
     }
 }
+
+#[test]
+fn classification_shares_special_literals_and_compound_operators_with_lexer() {
+    let SubmissionCompleteness::Complete { tokens } = classify_submission("x **= NAN + INF") else {
+        panic!("expected complete submission");
+    };
+    let significant: Vec<(ClassifiedTokenKind, &str)> = tokens
+        .iter()
+        .filter(|token| {
+            !matches!(
+                token.kind,
+                ClassifiedTokenKind::Whitespace | ClassifiedTokenKind::Newline
+            )
+        })
+        .map(|token| (token.kind, token.text.as_str()))
+        .collect();
+    assert_eq!(
+        significant,
+        vec![
+            (ClassifiedTokenKind::Identifier, "x"),
+            (ClassifiedTokenKind::Operator, "**="),
+            (ClassifiedTokenKind::Special, "NAN"),
+            (ClassifiedTokenKind::Operator, "+"),
+            (ClassifiedTokenKind::Special, "INF"),
+        ]
+    );
+
+    // Every compound operator of the lexer stays one operator token.
+    let tokens = match classify_submission("a ** b += c -= d ++ -- *= /= %= <= >= <>") {
+        SubmissionCompleteness::Complete { tokens }
+        | SubmissionCompleteness::Incomplete { tokens, .. }
+        | SubmissionCompleteness::Invalid { tokens, .. } => tokens,
+    };
+    let operators: Vec<&str> = tokens
+        .iter()
+        .filter(|token| token.kind == ClassifiedTokenKind::Operator)
+        .map(|token| token.text.as_str())
+        .collect();
+    assert_eq!(
+        operators,
+        vec![
+            "**", "+=", "-=", "++", "--", "*=", "/=", "%=", "<=", ">=", "<>"
+        ]
+    );
+
+    // Incomplete input keeps the classification while highlighting.
+    let SubmissionCompleteness::Incomplete { tokens, .. } =
+        classify_submission("IF x > 0 THEN\nx **= INF")
+    else {
+        panic!("expected incomplete submission");
+    };
+    assert!(
+        tokens
+            .iter()
+            .any(|token| { token.kind == ClassifiedTokenKind::Operator && token.text == "**=" })
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|token| { token.kind == ClassifiedTokenKind::Special && token.text == "INF" })
+    );
+}
