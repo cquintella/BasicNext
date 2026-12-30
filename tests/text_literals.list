@@ -48,7 +48,6 @@ crates/bn_cli/src/process_log.rs	prose	cannot write process log {}: {error}
 crates/bn_cli/src/process_log.rs	prose	level={} phase={} event={} detail={}
 crates/bn_cli/src/process_log.rs	prose	the log path is not a regular file
 crates/bn_compile_driver/src/artifact.rs	prose	cannot execute {failed_tool}: {error}
-crates/bn_compile_driver/src/artifact.rs	prose	error: cannot create a private build directory: {error}
 crates/bn_compile_driver/src/artifact.rs	prose	error: cannot write temporary LLVM IR: {error}
 crates/bn_compile_driver/src/artifact.rs	prose	no free build directory name
 crates/bn_compile_driver/src/artifact.rs	prose	tool=clang argv={command_args:?}

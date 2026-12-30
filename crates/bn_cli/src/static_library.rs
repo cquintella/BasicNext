@@ -4,15 +4,26 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 //! The one search for a static archive: the native runtime `bn_rt` and the
-//! archive a library binding names. `bnc` links what it finds; `bni check`
-//! and the `bnc` pre-check verify the same file against the binding.
+//! archive a library binding names. `bnc` stages and verifies each archive
+//! into its private build directory before linking; `bni check` and `bnc`
+//! share this lookup so both verify the same file.
 
 use std::env;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Whether `bni check` searches release archives first: it verifies what a
 /// default `bnc` build (optimized) links.
 pub const CHECK_PREFERS_RELEASE: bool = true;
+
+/// Whether this binary is a development build that may fall back to the
+/// compile-time workspace `target` directory (`CARGO_MANIFEST_DIR/../../target`).
+/// Shipped release builds never search the build machine's workspace path;
+/// explicit runtime opt-in remains available via `CARGO_TARGET_DIR`,
+/// `BN_RT_LIB`, `<ARCHIVE>_LIB`, or `--library-path`.
+pub const SEARCH_WORKSPACE_TARGET: bool = cfg!(debug_assertions);
 
 /// Where a library archive was looked for.
 #[derive(Debug, Eq, PartialEq)]
@@ -28,11 +39,66 @@ pub enum ArchiveSearch {
     },
 }
 
+/// The platform static archive filename (`lib<archive>.a` on Unix,
+/// `<archive>.lib` on Windows).
+#[must_use]
+pub fn archive_file_name(archive: &str) -> String {
+    if cfg!(windows) {
+        format!("{archive}.lib")
+    } else {
+        format!("lib{archive}.a")
+    }
+}
+
+/// Copies a static archive from `source` into a newly created private file
+/// `destination` (`create_new`, mode `0o600` on Unix) in a single open of
+/// `source`. Checks on the open file handle that `source` is a regular file.
+///
+/// # Errors
+///
+/// Returns a catalog-formatted message when `source` cannot be opened, is not
+/// a regular file, or cannot be copied to `destination`.
+pub fn stage_archive_file(source: &Path, destination: &Path) -> Result<(), String> {
+    let mut input = fs::File::open(source).map_err(|error| stage_error(source, &error))?;
+    let metadata = input
+        .metadata()
+        .map_err(|error| stage_error(source, &error))?;
+    if !metadata.is_file() {
+        return Err(stage_error(
+            source,
+            &io::Error::from(io::ErrorKind::InvalidInput),
+        ));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut output = options
+        .open(destination)
+        .map_err(|error| stage_error(destination, &error))?;
+    io::copy(&mut input, &mut output).map_err(|error| stage_error(source, &error))?;
+    output
+        .flush()
+        .map_err(|error| stage_error(destination, &error))?;
+    Ok(())
+}
+
+fn stage_error(path: &Path, error: &io::Error) -> String {
+    bn_catalog::fill(
+        "cli",
+        "msg.archive_stage_failed",
+        &[("path", &path.display()), ("error", error)],
+    )
+}
+
 /// Searches for the archive a binding names: `<ARCHIVE>_LIB`, each
 /// `--library-path` directory, `BN_HOME/share/bn/lib`, then beside the
 /// executable, the installed layout and the build roots. `crate_dir` is the
-/// calling crate's `CARGO_MANIFEST_DIR`, two levels below the workspace
-/// root: the workspace `target` is spelled from it in a diagnostic.
+/// calling crate's `CARGO_MANIFEST_DIR` in development builds (`None` in
+/// shipped release builds).
 ///
 /// # Errors
 ///
@@ -42,7 +108,7 @@ pub fn search_library_archive(
     archive: &str,
     library_paths: &[PathBuf],
     prefer_release: bool,
-    crate_dir: &str,
+    crate_dir: Option<&str>,
 ) -> Result<ArchiveSearch, String> {
     if archive.is_empty()
         || !archive
@@ -67,11 +133,7 @@ pub fn search_library_archive(
             &[("setting", &setting), ("path", &path.display())],
         ));
     }
-    let file_name = if cfg!(windows) {
-        format!("{archive}.lib")
-    } else {
-        format!("lib{archive}.a")
-    };
+    let file_name = archive_file_name(archive);
     let mut searched = Vec::new();
     for directory in library_paths {
         let path = directory.join(&file_name);
@@ -137,15 +199,31 @@ pub fn find_static_lib_in_roots(
         .find(|candidate| candidate.is_file())
 }
 
-/// The build roots searched after the installed layout: this workspace's
-/// `target` (`crate_dir` lives two levels below the root) and
-/// `CARGO_TARGET_DIR`. No other repository is searched.
-fn build_roots(crate_dir: &str) -> Vec<PathBuf> {
-    let mut roots = vec![Path::new(crate_dir).join("../../target")];
-    if let Ok(dir) = env::var(bn_catalog::text("cli", "msg.cargo_target_dir")) {
+/// The build roots searched after the installed layout: in development builds
+/// (`include_workspace_target == true`), this workspace's `target`
+/// (`crate_dir/../../target`), followed by an explicit non-empty
+/// `CARGO_TARGET_DIR`. Release builds pass `include_workspace_target == false`
+/// and `crate_dir == None`, so shipped binaries never search their build
+/// machine's workspace path. No other repository is searched.
+#[must_use]
+pub fn build_roots_with(
+    crate_dir: Option<&str>,
+    cargo_target_dir: Option<&OsStr>,
+    include_workspace_target: bool,
+) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if include_workspace_target && let Some(dir) = crate_dir.filter(|value| !value.is_empty()) {
+        roots.push(Path::new(dir).join("../../target"));
+    }
+    if let Some(dir) = cargo_target_dir.filter(|value| !value.is_empty()) {
         roots.push(PathBuf::from(dir));
     }
     roots
+}
+
+fn build_roots(crate_dir: Option<&str>) -> Vec<PathBuf> {
+    let target_dir = env::var_os(bn_catalog::text("cli", "msg.cargo_target_dir"));
+    build_roots_with(crate_dir, target_dir.as_deref(), SEARCH_WORKSPACE_TARGET)
 }
 
 /// `file_name` beside the executable, in the installed layout or in a build
@@ -157,7 +235,7 @@ fn build_roots(crate_dir: &str) -> Vec<PathBuf> {
 pub fn find_static_lib(
     file_name: &str,
     prefer_release: bool,
-    crate_dir: &str,
+    crate_dir: Option<&str>,
 ) -> Result<PathBuf, Vec<PathBuf>> {
     let mut candidates = Vec::new();
     let preferred_profile = profile_order(prefer_release)[0];
@@ -205,3 +283,7 @@ pub fn searched_text(searched: &[PathBuf]) -> String {
         .collect::<Vec<_>>()
         .join(", ")
 }
+
+#[cfg(test)]
+#[path = "static_library_tests.rs"]
+mod tests;

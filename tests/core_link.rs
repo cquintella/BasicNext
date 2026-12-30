@@ -611,3 +611,334 @@ fn missing_provider_is_diagnosed_cleanly_without_bnstd_checkout() {
         "dynamic missing-provider stderr must report LIBRARY_LOAD_REFUSED and missing_vendor_xyz: {dyn_stderr}"
     );
 }
+
+fn compile_swap_probe(root: &Path, probe_bin: &Path) {
+    let probe_c = root.join("clang_swap_probe.c");
+    fs::write(
+        &probe_c,
+        r#"#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int ends_with(const char *text, const char *suffix) {
+    size_t text_len = strlen(text);
+    size_t suffix_len = strlen(suffix);
+    if (suffix_len > text_len) {
+        return 0;
+    }
+    return strcmp(text + text_len - suffix_len, suffix) == 0;
+}
+
+int main(int argc, char **argv) {
+    const char *source_archive = getenv("BN_TEST_SOURCE_ARCHIVE");
+    const char *archive_suffix = getenv("BN_TEST_ARCHIVE_SUFFIX");
+    const char *probe_out = getenv("BN_TEST_PROBE_OUT");
+    if (source_archive == NULL || archive_suffix == NULL || probe_out == NULL) {
+        fprintf(stderr, "missing probe env\n");
+        return 10;
+    }
+    /* Simulate a local attacker swapping the source archive between bnc pre-check and clang. */
+    FILE *victim = fopen(source_archive, "wb");
+    if (victim == NULL) {
+        fprintf(stderr, "cannot overwrite source archive\n");
+        return 11;
+    }
+    fwrite("TAMPERED", 1, 8, victim);
+    fclose(victim);
+
+    const char *linked_arg = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (ends_with(argv[i], archive_suffix)) {
+            linked_arg = argv[i];
+            break;
+        }
+    }
+    if (linked_arg == NULL) {
+        fprintf(stderr, "archive argument not passed to clang\n");
+        return 12;
+    }
+    if (strcmp(linked_arg, source_archive) == 0) {
+        fprintf(stderr, "clang received un-staged source path directly: %s\n", linked_arg);
+        return 13;
+    }
+    FILE *linked = fopen(linked_arg, "rb");
+    if (linked == NULL) {
+        fprintf(stderr, "cannot open linked archive: %s\n", linked_arg);
+        return 14;
+    }
+    char magic[8];
+    size_t read_len = fread(magic, 1, sizeof(magic), linked);
+    fclose(linked);
+    if (read_len != 8 || memcmp(magic, "!<arch>\n", 8) != 0) {
+        fprintf(stderr, "linked archive was tampered or invalid\n");
+        return 15;
+    }
+    FILE *out = fopen(probe_out, "wb");
+    if (out != NULL) {
+        fputs(linked_arg, out);
+        fclose(out);
+    }
+    return 0;
+}
+"#,
+    )
+    .expect("write clang_swap_probe.c");
+
+    let compiled = run(
+        Command::new("clang").arg(&probe_c).arg("-o").arg(probe_bin),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile clang_swap_probe");
+    assert!(
+        compiled.status.success(),
+        "failed to compile swap probe: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+}
+
+#[track_caller]
+fn assert_staged_build_links_private_copies(
+    root: &Path,
+    static_lib_dir: &Path,
+    archive_name: &str,
+    main_bn: &Path,
+) {
+    let binary = root.join(format!("app_staged{}", std::env::consts::EXE_SUFFIX));
+    let build_log = root.join("staged.bnbuild.log");
+    let compiled = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("--library-path")
+            .arg(static_lib_dir)
+            .arg("--log-level")
+            .arg("debug")
+            .arg("--log-file")
+            .arg(&build_log)
+            .arg(main_bn)
+            .arg("-o")
+            .arg(&binary),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("compile staged bnc");
+    assert!(
+        compiled.status.success(),
+        "staged bnc failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let run_out = run(
+        Command::new(&binary).current_dir(root).env("BN_HOME", root),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run staged binary");
+    assert_eq!(
+        run_out.status.code(),
+        Some(0),
+        "staged binary failed: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run_out.stdout),
+        EXPECTED_OUTPUT,
+        "staged binary stdout mismatch"
+    );
+
+    let log_text = fs::read_to_string(&build_log).expect("read staged build log");
+    let invoke_line = log_text
+        .lines()
+        .find(|line| line.contains("phase=external event=invoke"))
+        .expect("debug build log must contain clang invoke line");
+    assert!(
+        !invoke_line.contains("static_lib"),
+        "clang must link a staged archive, not the source directory directly:\n{invoke_line}"
+    );
+    assert!(
+        invoke_line.contains(".main.bnbuild-") && invoke_line.contains(archive_name),
+        "clang argv must reference the staged archive inside the private build directory:\n{invoke_line}"
+    );
+    let remaining_build_dirs: Vec<_> = fs::read_dir(root)
+        .expect("read root dir")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".main.bnbuild-")
+        })
+        .collect();
+    assert!(
+        remaining_build_dirs.is_empty(),
+        "private build directory must be cleaned up on exit: {remaining_build_dirs:?}"
+    );
+}
+
+#[track_caller]
+fn assert_live_swap_isolated_and_tampered_refused(
+    root: &Path,
+    static_lib_dir: &Path,
+    archive: &Path,
+    archive_name: &str,
+    main_bn: &Path,
+) {
+    let probe_dir = root.join("probe_run");
+    fs::create_dir_all(&probe_dir).expect("create probe_run dir");
+    let wrapper_exe = probe_dir.join(format!("swap_probe{}", std::env::consts::EXE_SUFFIX));
+    compile_swap_probe(&probe_dir, &wrapper_exe);
+    let probe_out = probe_dir.join("staged_path.txt");
+    let wrapper_toml = wrapper_exe.to_string_lossy().replace('\\', "/");
+    fs::write(
+        probe_dir.join("config.toml"),
+        format!("[toolchain]\nclang = \"{wrapper_toml}\"\n"),
+    )
+    .expect("write config.toml for swap probe");
+
+    let target_exe = probe_dir.join(format!("unused_out{}", std::env::consts::EXE_SUFFIX));
+    let probe_build = run(
+        bnc()
+            .current_dir(&probe_dir)
+            .env("BN_HOME", root)
+            .env_remove("BN_LIBRARY_PATH")
+            .env("BN_TEST_SOURCE_ARCHIVE", archive)
+            .env("BN_TEST_ARCHIVE_SUFFIX", archive_name)
+            .env("BN_TEST_PROBE_OUT", &probe_out)
+            .arg("--library-path")
+            .arg(static_lib_dir)
+            .arg(main_bn)
+            .arg("-o")
+            .arg(&target_exe),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc with swap probe");
+    assert!(
+        probe_build.status.success(),
+        "swap probe failed (TOCTOU vulnerability): {}",
+        String::from_utf8_lossy(&probe_build.stderr)
+    );
+    let staged_seen = fs::read_to_string(&probe_out).expect("read staged path from swap probe");
+    assert!(
+        staged_seen.contains(".main.bnbuild-"),
+        "probe must observe a staged archive inside .main.bnbuild-*: {staged_seen}"
+    );
+    assert!(
+        !Path::new(&staged_seen).exists(),
+        "staged archive must be removed after bnc exits: {staged_seen}"
+    );
+
+    let tampered_bin = root.join(format!("app_tampered{}", std::env::consts::EXE_SUFFIX));
+    let mut tampered = run(
+        bnc()
+            .current_dir(root)
+            .env("BN_HOME", root)
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("--library-path")
+            .arg(static_lib_dir)
+            .arg(main_bn)
+            .arg("-o")
+            .arg(&tampered_bin),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bnc on tampered archive");
+    tampered.accept_expected_status();
+    assert_eq!(
+        tampered.status.code(),
+        Some(1),
+        "bnc must reject tampered archive with exit 1"
+    );
+    let tampered_err = String::from_utf8_lossy(&tampered.stderr);
+    assert!(
+        tampered_err.contains("BINDING_INVALID"),
+        "tampered archive must fail with BINDING_INVALID:\n{tampered_err}"
+    );
+    assert!(
+        !tampered_bin.exists(),
+        "bnc must not emit an executable for a tampered archive"
+    );
+}
+
+#[track_caller]
+fn assert_empty_cargo_target_dir_ignored(root: &Path) {
+    let cwd_trap = root.join("empty_target_cwd");
+    let cwd_debug = cwd_trap.join("debug");
+    fs::create_dir_all(&cwd_debug).expect("create cwd/debug");
+    fs::write(
+        cwd_debug.join(static_lib_name("missing_vendor_xyz")),
+        b"TAMPERED",
+    )
+    .expect("plant archive in cwd/debug");
+    let missing_modules = cwd_trap.join("modules/bn");
+    fs::create_dir_all(&missing_modules).expect("create missing modules/bn");
+    fs::write(missing_modules.join("VendorCalc.bn"), MODULE_SOURCE).expect("write VendorCalc.bn");
+    fs::write(
+        missing_modules.join("VendorCalc.binding"),
+        MISSING_BINDING_SOURCE,
+    )
+    .expect("write missing binding");
+    let missing_main = cwd_trap.join("main.bn");
+    fs::write(&missing_main, PROGRAM_SOURCE).expect("write missing main.bn");
+    let mut empty_target_check = run(
+        bni()
+            .current_dir(&cwd_trap)
+            .env("BN_HOME", &cwd_trap)
+            .env("CARGO_TARGET_DIR", "")
+            .env_remove("BN_LIBRARY_PATH")
+            .arg("check")
+            .arg(&missing_main),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("run bni check with empty CARGO_TARGET_DIR");
+    empty_target_check.accept_expected_status();
+    assert!(
+        empty_target_check.status.success(),
+        "empty CARGO_TARGET_DIR must not pick up relative ./debug archive:\n{}",
+        String::from_utf8_lossy(&empty_target_check.stderr)
+    );
+}
+
+#[test]
+fn archive_search_integrity() {
+    let header = header_path();
+    assert_generated_header(&header);
+
+    let dir = TestDir::new("core-link-integrity").expect("create core-link-integrity dir");
+    let root = dir.path();
+    set_owner_only_write_mode(root);
+
+    let modules_dir = root.join("modules/bn");
+    fs::create_dir_all(&modules_dir).expect("create modules/bn");
+    fs::write(modules_dir.join("VendorCalc.bn"), MODULE_SOURCE).expect("write VendorCalc.bn");
+    fs::write(modules_dir.join("VendorCalc.binding"), BINDING_SOURCE)
+        .expect("write VendorCalc.binding");
+    let main_bn = root.join("main.bn");
+    fs::write(&main_bn, PROGRAM_SOURCE).expect("write main.bn");
+
+    let hash = compute_interface_hash(&vendor_table(), &[]);
+    let c_source = provider_c_source(&hash);
+    let static_lib_dir = root.join("static_lib");
+    fs::create_dir_all(&static_lib_dir).expect("create static_lib dir");
+    let archive_name = static_lib_name("vendor_calc_xyz");
+    let archive = static_lib_dir.join(&archive_name);
+    compile_static_provider(
+        &header,
+        &root.join("vendor_static.c"),
+        &c_source,
+        &static_lib_dir,
+        &archive,
+    );
+
+    assert_staged_build_links_private_copies(root, &static_lib_dir, &archive_name, &main_bn);
+    assert_live_swap_isolated_and_tampered_refused(
+        root,
+        &static_lib_dir,
+        &archive,
+        &archive_name,
+        &main_bn,
+    );
+    assert_empty_cargo_target_dir_ignored(root);
+}

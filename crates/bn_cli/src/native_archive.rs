@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_ir::binding::{
@@ -22,7 +22,14 @@ use bn_source::Span;
 
 use crate::frontend::Frontend;
 use crate::options::Options;
-use crate::static_library::{ArchiveSearch, search_library_archive};
+use crate::static_library::{
+    ArchiveSearch, archive_file_name, search_library_archive, stage_archive_file,
+};
+
+#[cfg(debug_assertions)]
+const WORKSPACE_CRATE_DIR: Option<&str> = Some(env!("CARGO_MANIFEST_DIR"));
+#[cfg(not(debug_assertions))]
+const WORKSPACE_CRATE_DIR: Option<&str> = None;
 
 const MAX_SYMTAB_BYTES: usize = 32 * 1024 * 1024;
 const MAX_OBJECT_BYTES: usize = 32 * 1024 * 1024;
@@ -230,6 +237,125 @@ pub fn verify_archive_against_binding(
     Ok(())
 }
 
+/// A static provider archive staged into a private build directory and verified
+/// against every used binding that references it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StagedArchive {
+    /// Original path where the archive was discovered.
+    pub source_path: PathBuf,
+    /// Private staged copy inside the build directory passed to the linker.
+    pub staged_path: PathBuf,
+}
+
+/// Outcome of the single search and verification pass for a used native archive.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PreparedArchive {
+    /// Found, staged into the private build directory, and verified.
+    Staged(StagedArchive),
+    /// Found and verified in place (when no staging directory was provided).
+    VerifiedInPlace(PathBuf),
+    /// Not found during the single archive search.
+    Missing {
+        /// The `<ARCHIVE>_LIB` environment variable name.
+        setting: String,
+        /// Every path searched, in order.
+        searched: Vec<PathBuf>,
+    },
+    /// Invalid archive name or `<ARCHIVE>_LIB` setting.
+    Invalid(String),
+}
+
+/// Searches and verifies every used native archive against its binding once.
+/// When `stage_dir` is `Some`, each discovered archive is copied once into
+/// `stage_dir` before verification so subsequent link steps read and link the
+/// exact verified bytes without reopening the searched directory.
+///
+/// # Errors
+///
+/// Returns `BINDING_INVALID` when a used native archive is present and cannot
+/// be staged or lacks a required symbol or disagrees on ABI version or
+/// interface hash.
+pub fn prepare_used_native_archives(
+    frontend: &Frontend,
+    options: &Options,
+    prefer_release: bool,
+    stage_dir: Option<&Path>,
+) -> Result<BTreeMap<String, PreparedArchive>, Diagnostic> {
+    let used_modules = used_library_modules(frontend.validated.as_module());
+    let mut prepared: BTreeMap<String, PreparedArchive> = BTreeMap::new();
+    for loaded in &frontend.graph.modules {
+        if !used_modules.contains(&loaded.id.0) {
+            continue;
+        }
+        let Some(table) = loaded.binding.as_deref() else {
+            continue;
+        };
+        if table.archive.is_empty() {
+            continue;
+        }
+        let binding_path = loaded.path.with_extension("binding");
+        if let Some(existing) = prepared.get(&table.archive) {
+            let verify_path = match existing {
+                PreparedArchive::Staged(staged) => Some(staged.staged_path.as_path()),
+                PreparedArchive::VerifiedInPlace(path) => Some(path.as_path()),
+                PreparedArchive::Missing { .. } | PreparedArchive::Invalid(_) => None,
+            };
+            if let Some(path) = verify_path
+                && let Err(detail) = verify_archive_against_binding(path, table)
+            {
+                return Err(binding_invalid_diagnostic(&binding_path, detail));
+            }
+            continue;
+        }
+        let search = search_library_archive(
+            &table.archive,
+            &options.library_paths,
+            prefer_release,
+            WORKSPACE_CRATE_DIR,
+        );
+        match search {
+            Ok(ArchiveSearch::Found(source_path)) => {
+                let entry = if let Some(dir) = stage_dir {
+                    let staged_path = dir.join(archive_file_name(&table.archive));
+                    if let Err(detail) = stage_archive_file(&source_path, &staged_path) {
+                        return Err(binding_invalid_diagnostic(
+                            &binding_path,
+                            bn_catalog::fill(
+                                "modules",
+                                "binding.error.archive_unreadable",
+                                &[("archive", &table.archive), ("detail", &detail)],
+                            ),
+                        ));
+                    }
+                    if let Err(detail) = verify_archive_against_binding(&staged_path, table) {
+                        return Err(binding_invalid_diagnostic(&binding_path, detail));
+                    }
+                    PreparedArchive::Staged(StagedArchive {
+                        source_path,
+                        staged_path,
+                    })
+                } else {
+                    if let Err(detail) = verify_archive_against_binding(&source_path, table) {
+                        return Err(binding_invalid_diagnostic(&binding_path, detail));
+                    }
+                    PreparedArchive::VerifiedInPlace(source_path)
+                };
+                prepared.insert(table.archive.clone(), entry);
+            }
+            Ok(ArchiveSearch::Missing { setting, searched }) => {
+                prepared.insert(
+                    table.archive.clone(),
+                    PreparedArchive::Missing { setting, searched },
+                );
+            }
+            Err(message) => {
+                prepared.insert(table.archive.clone(), PreparedArchive::Invalid(message));
+            }
+        }
+    }
+    Ok(prepared)
+}
+
 /// Verifies every used native archive against its binding: the archive
 /// [`search_library_archive`] finds, the one `bnc` links with the same
 /// `prefer_release`. An archive found nowhere is left to the link step.
@@ -243,31 +369,7 @@ pub fn check_used_native_archives(
     options: &Options,
     prefer_release: bool,
 ) -> Result<(), Diagnostic> {
-    let used_modules = used_library_modules(frontend.validated.as_module());
-    for loaded in &frontend.graph.modules {
-        if !used_modules.contains(&loaded.id.0) {
-            continue;
-        }
-        let Some(table) = loaded.binding.as_deref() else {
-            continue;
-        };
-        if table.archive.is_empty() {
-            continue;
-        }
-        let binding_path = loaded.path.with_extension("binding");
-        let Ok(ArchiveSearch::Found(archive_path)) = search_library_archive(
-            &table.archive,
-            &options.library_paths,
-            prefer_release,
-            env!("CARGO_MANIFEST_DIR"),
-        ) else {
-            continue;
-        };
-        if let Err(detail) = verify_archive_against_binding(&archive_path, table) {
-            return Err(binding_invalid_diagnostic(&binding_path, detail));
-        }
-    }
-    Ok(())
+    prepare_used_native_archives(frontend, options, prefer_release, None).map(|_| ())
 }
 
 /// Builds a structured `BINDING_INVALID` diagnostic for `binding_path` and `detail`.

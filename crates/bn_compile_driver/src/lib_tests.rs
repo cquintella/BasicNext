@@ -255,8 +255,15 @@ fn a_missing_native_archive_names_every_place_it_looked() {
         .join("../../target")
         .join("debug")
         .join(file_name);
-    assert!(
-        message.contains(&workspace_target.display().to_string()),
-        "names the workspace target it searched: {message}"
-    );
+    if cfg!(debug_assertions) {
+        assert!(
+            message.contains(&workspace_target.display().to_string()),
+            "names the workspace target it searched: {message}"
+        );
+    } else {
+        assert!(
+            !message.contains(&workspace_target.display().to_string()),
+            "release builds must not search the compile-time workspace target: {message}"
+        );
+    }
 }
