@@ -433,3 +433,250 @@ fn a_compiled_loop_that_drops_its_values_keeps_memory_flat() {
         );
     }
 }
+
+const NET_OPTIONAL_AND_VECTOR: &str = r#"IMPORT HOST.Net AS Net
+
+STRUCT NetRecord
+    addr AS Net.Address OR NULL = NULL
+    endpoint AS Net.Endpoint OR NULL = NULL
+    addrs AS Net.Addresses OR NULL = NULL
+END STRUCT
+
+CLASS NetBox
+    PUBLIC addr AS Net.Address OR NULL = NULL
+    PUBLIC endpoint AS Net.Endpoint OR NULL = NULL
+    PUBLIC addrs AS Net.Addresses OR NULL = NULL
+    PUBLIC STATIC sharedAddr AS Net.Address OR NULL = NULL
+    PUBLIC STATIC sharedEndpoint AS Net.Endpoint OR NULL = NULL
+    PUBLIC STATIC sharedAddrs AS Net.Addresses OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MustAddress(text AS STRING) AS Net.Address
+    LET parsed AS Net.Address OR Error = Net.Address.Parse(text)
+    IF parsed IS Error THEN
+        STOP 1
+    END IF
+    RETURN parsed
+END FUNCTION
+
+FUNCTION MustEndpoint(text AS STRING, port AS UINT16) AS Net.Endpoint
+    LET made AS Net.Endpoint OR Error = Net.Endpoint.Create(MustAddress(text), port)
+    IF made IS Error THEN
+        STOP 2
+    END IF
+    RETURN made
+END FUNCTION
+
+FUNCTION MustAddresses() AS Net.Addresses
+    LET found AS Net.Addresses OR Error = Net.Resolve("localhost", 5000)
+    IF found IS Error THEN
+        STOP 3
+    END IF
+    RETURN found
+END FUNCTION
+
+FUNCTION EchoAddress(value AS Net.Address OR NULL) AS Net.Address OR NULL
+    RETURN value
+END FUNCTION
+
+FUNCTION EchoEndpoint(value AS Net.Endpoint OR NULL) AS Net.Endpoint OR NULL
+    RETURN value
+END FUNCTION
+
+FUNCTION EchoAddresses(value AS Net.Addresses OR NULL) AS Net.Addresses OR NULL
+    RETURN value
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET optAddr AS Net.Address OR NULL = NULL
+    LET optEp AS Net.Endpoint OR NULL = NULL
+    LET optAddrs AS Net.Addresses OR NULL = NULL
+    LET optCidr AS Net.CIDR OR NULL = NULL
+    PRINT optAddr IS NULL, optEp IS NULL, optAddrs IS NULL, optCidr IS NULL
+    PRINT optAddr, optEp, optAddrs
+
+    optAddr = MustAddress("127.0.0.1")
+    optEp = MustEndpoint("127.0.0.1", 8080)
+    optAddrs = MustAddresses()
+    LET parsedCidr AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
+    IF parsedCidr IS Net.CIDR THEN
+        optCidr = parsedCidr
+    END IF
+    PRINT optAddr IS Net.Address, optEp IS Net.Endpoint, optAddrs IS Net.Addresses, optCidr IS Net.CIDR
+    PRINT optAddr, optEp, optAddrs
+
+    IF optAddr IS Net.Address THEN
+        PRINT optAddr.ToString()
+    END IF
+    IF optEp IS Net.Endpoint THEN
+        PRINT optEp.Address().ToString(), optEp.Port()
+    END IF
+    IF optAddrs IS Net.Addresses THEN
+        PRINT optAddrs.Count() > 0
+    END IF
+    IF optCidr IS Net.CIDR THEN
+        PRINT optCidr.Network().ToString()
+    END IF
+
+    LET echoedAddr AS Net.Address OR NULL = EchoAddress(optAddr)
+    LET echoedEp AS Net.Endpoint OR NULL = EchoEndpoint(optEp)
+    LET echoedAddrs AS Net.Addresses OR NULL = EchoAddresses(optAddrs)
+    IF echoedAddr IS Net.Address AND echoedEp IS Net.Endpoint AND echoedAddrs IS Net.Addresses THEN
+        PRINT echoedAddr.ToString(), echoedEp.Port(), echoedAddrs.Count() > 0
+    END IF
+
+    LET box AS NetBox = NEW NetBox()
+    box.addr = optAddr
+    box.endpoint = optEp
+    box.addrs = optAddrs
+    NetBox.sharedAddr = optAddr
+    NetBox.sharedEndpoint = optEp
+    NetBox.sharedAddrs = optAddrs
+
+    LET bAddr AS Net.Address OR NULL = box.addr
+    LET bEp AS Net.Endpoint OR NULL = box.endpoint
+    LET bAddrs AS Net.Addresses OR NULL = box.addrs
+    IF bAddr IS Net.Address AND bEp IS Net.Endpoint AND bAddrs IS Net.Addresses THEN
+        PRINT bAddr.ToString(), bEp.Port(), bAddrs.Count() > 0
+    END IF
+
+    LET rec AS NetRecord
+    rec.addr = MustAddress("10.0.0.2")
+    rec.endpoint = MustEndpoint("10.0.0.3", 9090)
+    rec.addrs = MustAddresses()
+    LET rAddr AS Net.Address OR NULL = rec.addr
+    LET rEp AS Net.Endpoint OR NULL = rec.endpoint
+    LET rAddrs AS Net.Addresses OR NULL = rec.addrs
+    IF rAddr IS Net.Address AND rEp IS Net.Endpoint AND rAddrs IS Net.Addresses THEN
+        PRINT rAddr.ToString(), rEp.Address().ToString(), rEp.Port(), rAddrs.Count() > 0
+    END IF
+
+    optAddr = NULL
+    optEp = NULL
+    optAddrs = NULL
+    box.addr = NULL
+    box.endpoint = NULL
+    box.addrs = NULL
+    NetBox.sharedAddr = NULL
+    NetBox.sharedEndpoint = NULL
+    NetBox.sharedAddrs = NULL
+    PRINT optAddr IS NULL, optEp IS NULL, optAddrs IS NULL
+
+    LET eps AS Net.Endpoint[2]
+    eps[0] = MustEndpoint("10.0.1.1", 4000)
+    eps[1] = MustEndpoint("10.0.1.2", 4001)
+    PRINT eps[0].Address().ToString(), eps[0].Port(), eps[1].Address().ToString(), eps[1].Port()
+    eps[0] = eps[1]
+    PRINT eps[0].Address().ToString(), eps[0].Port()
+
+    LET partial AS Net.Endpoint[2]
+    partial[0] = MustEndpoint("10.0.1.3", 4002)
+    PRINT partial[0].Address().ToString(), partial[0].Port()
+
+    LET n AS INTEGER = 2
+    LET dynEps AS Net.Endpoint[n]
+    dynEps[0] = MustEndpoint("10.0.1.4", 4003)
+    PRINT LEN(dynEps), dynEps[0].Address().ToString(), dynEps[0].Port()
+END FUNCTION
+"#;
+
+const NET_OPTIONAL_AND_VECTOR_NO_RESOLVE: &str = r#"IMPORT HOST.Net AS Net
+
+STRUCT NetRecord
+    addr AS Net.Address OR NULL = NULL
+    endpoint AS Net.Endpoint OR NULL = NULL
+END STRUCT
+
+CLASS NetBox
+    PUBLIC addr AS Net.Address OR NULL = NULL
+    PUBLIC endpoint AS Net.Endpoint OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION MustAddress(text AS STRING) AS Net.Address
+    LET parsed AS Net.Address OR Error = Net.Address.Parse(text)
+    IF parsed IS Error THEN
+        STOP 1
+    END IF
+    RETURN parsed
+END FUNCTION
+
+FUNCTION MustEndpoint(text AS STRING, port AS UINT16) AS Net.Endpoint
+    LET made AS Net.Endpoint OR Error = Net.Endpoint.Create(MustAddress(text), port)
+    IF made IS Error THEN
+        STOP 2
+    END IF
+    RETURN made
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET box AS NetBox = NEW NetBox()
+    LET rec AS NetRecord
+    FOR i AS INTEGER = 1 TO 10
+        LET optAddr AS Net.Address OR NULL = MustAddress("127.0.0.1")
+        LET optEp AS Net.Endpoint OR NULL = MustEndpoint("10.0.0.1", 8080)
+        box.addr = optAddr
+        box.endpoint = optEp
+        rec.addr = optAddr
+        rec.endpoint = optEp
+        LET eps AS Net.Endpoint[2]
+        eps[0] = MustEndpoint("10.0.1.1", 4000)
+        LET n AS INTEGER = 2
+        LET dynEps AS Net.Endpoint[n]
+        dynEps[0] = MustEndpoint("10.0.1.2", 4001)
+    END FOR
+    PRINT box.addr IS Net.Address, box.endpoint IS Net.Endpoint, rec.addr IS Net.Address, rec.endpoint IS Net.Endpoint
+END FUNCTION
+"#;
+
+#[test]
+fn net_optional_and_vector_compile_and_track_ownership() {
+    let expected = "\
+TRUE TRUE TRUE TRUE
+NULL NULL NULL
+TRUE TRUE TRUE TRUE
+HOST.Net.Address HOST.Net.Endpoint HOST.Net.Addresses
+127.0.0.1
+127.0.0.1 8080
+TRUE
+10.0.0.0
+127.0.0.1 8080 TRUE
+127.0.0.1 8080 TRUE
+10.0.0.2 10.0.0.3 9090 TRUE
+TRUE TRUE TRUE
+10.0.1.1 4000 10.0.1.2 4001
+10.0.1.2 4001
+10.0.1.3 4002
+2 10.0.1.4 4003
+";
+    for (mode, output) in outputs("net-optional-and-vector", NET_OPTIONAL_AND_VECTOR) {
+        assert_eq!(output, expected, "{mode}");
+    }
+    #[cfg(unix)]
+    {
+        use support::matrix::{Cell, leak_failures, sanitizer_failures};
+        let asan = sanitizer_failures(
+            &[Cell {
+                name: "net-optional-and-vector".to_owned(),
+                source: NET_OPTIONAL_AND_VECTOR.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            "net-optional-and-vector-asan",
+        );
+        assert!(asan.is_empty(), "{}", asan.join("\n"));
+        let leaks = leak_failures(
+            &[Cell {
+                name: "net-optional-and-vector-leaks".to_owned(),
+                source: NET_OPTIONAL_AND_VECTOR_NO_RESOLVE.to_owned(),
+                expected: "TRUE TRUE TRUE TRUE\n".to_owned(),
+            }],
+            "net-optional-and-vector-lsan",
+        );
+        assert!(leaks.is_empty(), "{}", leaks.join("\n"));
+    }
+}

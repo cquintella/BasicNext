@@ -365,9 +365,9 @@ impl AlternativeLayout {
         let sentinel = members.len() == 2
             && ((members.contains(&Type::Null)
                 && members.iter().any(|ty| {
-                    matches!(ty, Type::Named(name) if name != "Error")
-                        || matches!(ty, Type::ImportedNamed { name, .. } if name != "Error")
-                            && llvm_type(ty) == Some(LlvmType::Ptr)
+                    (matches!(ty, Type::Named(name) if name != "Error")
+                        || matches!(ty, Type::ImportedNamed { name, .. } if name != "Error"))
+                        && llvm_type(ty) == Some(LlvmType::Ptr)
                 }))
                 || (members.contains(&Type::String) && members.contains(&Type::EndOfFile)));
         let status = string_or_error(members)
@@ -391,8 +391,8 @@ impl AlternativeLayout {
             Self::Sentinel
         } else if status {
             Self::Status
-        } else if net_or_error(members) {
-            // HOST.Net aggregate results OR Error.
+        } else if net_or_error(members) || net_or_null(members) {
+            // HOST.Net aggregate results OR Error / OR NULL.
             if members.iter().any(is_net_addresses_type) {
                 Self::StatusPointer
             } else if members.iter().any(is_net_endpoint_type) {

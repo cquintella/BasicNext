@@ -312,6 +312,67 @@ pub(crate) fn lower_print_handle_error_union(
     true
 }
 
+/// Prints a `HOST.Net` value in an `OR NULL` status aggregate: `NULL` when
+/// field 0 is true, otherwise the value's type name.
+pub(crate) fn lower_print_handle_null_union(
+    text: &mut crate::ir::LlvmModule,
+    value: ValueId,
+    ty: &Type,
+    state: &mut EmissionState,
+) -> bool {
+    let Type::Alternative(alternatives) = ty else {
+        return false;
+    };
+    let [first, second] = alternatives.as_slice() else {
+        return false;
+    };
+    let name = match (first, second) {
+        (Type::Named(name), Type::Null) | (Type::Null, Type::Named(name))
+            if name != "Error" && name != "VOID" =>
+        {
+            name
+        }
+        _ => return false,
+    };
+    let Some(union) = llvm_type(ty) else {
+        return false;
+    };
+    if !crate::layout::is_one_of(
+        &union,
+        &[
+            handle_result_ty(),
+            crate::layout::status_pointer_ty(),
+            crate::layout::status_endpoint_ty(),
+        ],
+    ) {
+        return false;
+    }
+    let count = state.print_count;
+    let is_null = format!("handlenull{count}");
+    text.assign(
+        &is_null,
+        I::extract(union, O::reg(format!("v{}", value.0)), 0),
+    );
+    let selected = format!("handlenullstr{count}");
+    text.assign(
+        &selected,
+        I::select(
+            O::reg(is_null),
+            T::Ptr,
+            O::global(".bn_null"),
+            O::global(type_name_global(name)),
+        ),
+    );
+    print_text(
+        text,
+        Some(format!("handlenullprint{count}")),
+        ".bn_fmt_str",
+        (T::Ptr, O::reg(selected)),
+    );
+    state.print_count += 1;
+    true
+}
+
 /// The global holding `name` as a C string, defined at the end of the module
 /// by [`define_type_name_globals`]: the symbol carries the name in hex.
 pub(crate) fn type_name_global(name: &str) -> String {
@@ -415,7 +476,9 @@ pub(crate) fn lower_print_value(
         );
         return;
     }
-    if lower_print_handle_error_union(text, value, ty, state) {
+    if lower_print_handle_error_union(text, value, ty, state)
+        || lower_print_handle_null_union(text, value, ty, state)
+    {
         return;
     }
     let union = union_ty();

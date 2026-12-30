@@ -318,7 +318,8 @@ fn widen_dedicated(
     let error = members
         .iter()
         .find(|member| is_error_type(member))
-        .expect("Error member");
+        .or(unit_member)
+        .expect("Error or unit member");
     text.assign(
         reg("error"),
         LlvmInst::extract(source.clone(), operand.clone(), 0),

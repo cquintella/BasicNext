@@ -81,18 +81,27 @@ pub(crate) fn is_net_handle_type(ty: &Type) -> bool {
         || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
 }
 
+pub(crate) fn is_net_value_type(ty: &Type) -> bool {
+    is_net_address_type(ty)
+        || is_net_cidr_type(ty)
+        || is_net_ping_reply_type(ty)
+        || is_net_addresses_type(ty)
+        || is_net_endpoint_type(ty)
+        || is_net_handle_type(ty)
+}
+
 pub(crate) fn net_or_error(alternatives: &[Type]) -> bool {
     alternatives.len() == 2
         && alternatives.iter().any(is_error_type)
-        && alternatives.iter().any(|ty| {
-            is_net_address_type(ty)
-                || is_net_cidr_type(ty)
-                || is_net_ping_reply_type(ty)
-                || is_net_addresses_type(ty)
-                || is_net_endpoint_type(ty)
-                || is_net_handle_type(ty)
-                || matches!(ty, Type::String)
-        })
+        && alternatives
+            .iter()
+            .any(|ty| is_net_value_type(ty) || matches!(ty, Type::String))
+}
+
+pub(crate) fn net_or_null(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.contains(&Type::Null)
+        && alternatives.iter().any(is_net_value_type)
 }
 
 pub(crate) fn void_or_error(alternatives: &[Type]) -> bool {

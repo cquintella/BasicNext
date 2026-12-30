@@ -57,20 +57,22 @@ pub(crate) fn validate_instruction(
                     && dynamic_dimensions.is_empty()
                     && llvm_vector_dimension_supported(dimensions[0])
                     && llvm_type(ty).is_some()
-                    && llvm_type(element).is_some_and(|element| matches!(
-                    element,
+                    && llvm_type(element).is_some_and(|element_llvm| matches!(
+                    element_llvm,
                     LlvmType::I1 | LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64 | LlvmType::Float | LlvmType::Double | LlvmType::Ptr
-                ) || crate::layout::is_one_of(&element, &[crate::layout::handle_result_ty(), crate::layout::status_pointer_ty()])))
-                    || (matches!(ty, Type::Vector { element, dimensions: ty_dimensions, .. }
+                ) || crate::layout::is_one_of(&element_llvm, &[crate::layout::handle_result_ty(), crate::layout::status_pointer_ty(), crate::layout::status_endpoint_ty()])
+                    || (is_net_endpoint_type(element) && element_llvm == crate::layout::vector_ty()))))
+                || (matches!(ty, Type::Vector { element, dimensions: ty_dimensions, .. }
                 if ty_dimensions.len() == 1
                     && dimensions.is_empty()
                     && dynamic_dimensions.len() == 1
                     && struct_copy_supported(module, element)
                     && llvm_type(ty).is_some()
-                    && llvm_type(element).is_some_and(|element| matches!(
-                    element,
+                    && llvm_type(element).is_some_and(|element_llvm| matches!(
+                    element_llvm,
                     LlvmType::I1 | LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64 | LlvmType::Float | LlvmType::Double | LlvmType::Ptr
-                ) || crate::layout::is_one_of(&element, &[crate::layout::handle_result_ty(), crate::layout::status_pointer_ty()])))))
+                ) || crate::layout::is_one_of(&element_llvm, &[crate::layout::handle_result_ty(), crate::layout::status_pointer_ty(), crate::layout::status_endpoint_ty()])
+                    || (is_net_endpoint_type(element) && element_llvm == crate::layout::vector_ty()))))
         }
         Instruction::Load {
             destination,

@@ -427,6 +427,8 @@ pub(crate) fn lower_scalar_instruction(
                             &[
                                 crate::layout::handle_result_ty(),
                                 crate::layout::status_pointer_ty(),
+                                crate::layout::status_endpoint_ty(),
+                                crate::layout::vector_ty(),
                             ],
                         ) => {}
                     _ => unreachable!(
@@ -527,10 +529,12 @@ pub(crate) fn lower_scalar_instruction(
                 let T::Struct(fields) = aggregate.clone() else {
                     unreachable!("aggregate layout");
                 };
+                let default_absent =
+                    matches!(ty, Type::Alternative(members) if net_or_null(members));
                 let mut previous = O::undef();
                 for (index, field) in fields.iter().enumerate() {
                     let zero = match field {
-                        T::I1 => O::bool(false),
+                        T::I1 => O::bool(index == 0 && default_absent),
                         T::Ptr => O::null(),
                         _ => O::int(0),
                     };

@@ -497,7 +497,8 @@ use type_names::{
     float_or_error, float_union_payload, imported_or_error, integer_eof_or_error, integer_or_error,
     integer_union_payload, is_error_type, is_integer_handle_type, is_net_address_type,
     is_net_addresses_type, is_net_endpoint_type, is_unsigned, is_void_type, net_or_error,
-    scalar_na_or_error, string_eof_or_error, string_na_or_error, string_or_error, void_or_error,
+    net_or_null, scalar_na_or_error, string_eof_or_error, string_na_or_error, string_or_error,
+    void_or_error,
 };
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
