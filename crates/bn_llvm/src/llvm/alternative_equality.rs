@@ -56,14 +56,20 @@ pub(crate) fn has_member_equality(left: &Type, right: &Type) -> bool {
         .into_iter()
         .all(|(ty, other)| {
             let represented = match ty {
-                Type::Alternative(members) => matches!(
-                    AlternativeLayout::of(members),
+                Type::Alternative(members) => match AlternativeLayout::of(members) {
                     Some(
                         AlternativeLayout::General
-                            | AlternativeLayout::Status
-                            | AlternativeLayout::Sentinel
-                    )
-                ),
+                        | AlternativeLayout::Status
+                        | AlternativeLayout::Sentinel,
+                    ) => true,
+                    // Dedicated aggregates compare their presence against NULL.
+                    Some(
+                        AlternativeLayout::StatusEndpoint
+                        | AlternativeLayout::StatusPointer
+                        | AlternativeLayout::Region,
+                    ) => matches!(other, Type::Null),
+                    _ => false,
+                },
                 _ => general_members(operand_members(ty, other)),
             };
             represented

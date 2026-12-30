@@ -605,6 +605,81 @@ fn widen_dedicated(
         );
         return LlvmOperand::reg(name);
     }
+    if source == crate::layout::status_pointer_ty() || source == crate::layout::status_endpoint_ty()
+    {
+        let special = members
+            .iter()
+            .find(|member| {
+                is_error_type(member)
+                    || matches!(member, Type::Null | Type::NotAvailable | Type::EndOfFile)
+            })
+            .expect("a status alternative has its absent or error member");
+        let value_member = members
+            .iter()
+            .find(|member| *member != special)
+            .expect("a status alternative has its value member");
+        text.assign(
+            reg("flag"),
+            LlvmInst::extract(source.clone(), operand.clone(), 0),
+        );
+        text.assign(
+            reg("pointer"),
+            LlvmInst::extract(source.clone(), operand.clone(), 1),
+        );
+        let payload = if source == crate::layout::status_endpoint_ty() {
+            text.assign(reg("port"), LlvmInst::extract(source, operand, 2));
+            text.assign(
+                reg("port64"),
+                LlvmInst::cast(CastOp::ZExt, I32, LlvmOperand::reg(reg("port")), I64),
+            );
+            text.assign(
+                reg("payload"),
+                LlvmInst::select(
+                    LlvmOperand::reg(reg("flag")),
+                    I64,
+                    LlvmOperand::int(0),
+                    LlvmOperand::reg(reg("port64")),
+                ),
+            );
+            LlvmOperand::reg(reg("payload"))
+        } else {
+            LlvmOperand::int(0)
+        };
+        text.assign(
+            reg("tag"),
+            LlvmInst::select(
+                LlvmOperand::reg(reg("flag")),
+                I32,
+                tag(special),
+                tag(value_member),
+            ),
+        );
+        text.assign(
+            reg("withtag"),
+            LlvmInst::insert(
+                layout(),
+                LlvmOperand::undef(),
+                I32,
+                LlvmOperand::reg(reg("tag")),
+                0,
+            ),
+        );
+        text.assign(
+            reg("withptr"),
+            LlvmInst::insert(
+                layout(),
+                LlvmOperand::reg(reg("withtag")),
+                Ptr,
+                LlvmOperand::reg(reg("pointer")),
+                1,
+            ),
+        );
+        text.assign(
+            name,
+            LlvmInst::insert(layout(), LlvmOperand::reg(reg("withptr")), I64, payload, 2),
+        );
+        return LlvmOperand::reg(name);
+    }
     assert_eq!(
         source,
         LlvmType::struct_of([I1, Ptr, I64]),

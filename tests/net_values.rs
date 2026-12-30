@@ -680,3 +680,26 @@ TRUE TRUE TRUE
         assert!(leaks.is_empty(), "{}", leaks.join("\n"));
     }
 }
+
+#[test]
+fn endpoint_null_equality() {
+    let program = r#"IMPORT HOST.Net AS Net
+
+FUNCTION Start() AS VOID
+    LET absent AS Net.Endpoint OR NULL = NULL
+    PRINT absent = NULL, absent <> NULL, NULL = absent, NULL <> absent
+    LET address AS Net.Address OR Error = Net.Address.Parse("10.0.0.1")
+    IF address IS Error THEN STOP 1
+    LET created AS Net.Endpoint OR Error = Net.Endpoint.Create(address, 80)
+    IF created IS Error THEN STOP 2
+    LET present AS Net.Endpoint OR NULL = created
+    PRINT present = NULL, present <> NULL, NULL = present, NULL <> present
+END FUNCTION
+"#;
+    for (mode, output) in outputs("net-endpoint-null-equality", program) {
+        assert_eq!(
+            output, "TRUE FALSE TRUE FALSE\nFALSE TRUE FALSE TRUE\n",
+            "{mode}"
+        );
+    }
+}
