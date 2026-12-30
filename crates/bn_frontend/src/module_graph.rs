@@ -707,7 +707,8 @@ pub fn read_source_text(path: &Path) -> std::io::Result<Option<String>> {
 
 /// `SOURCE_TOO_LARGE` for the file `name`, at the importing span when an
 /// import names it.
-fn source_too_large(name: &str, importer: Option<(&SourceFile, Span)>) -> ModuleError {
+#[must_use]
+pub fn source_too_large(name: &str, importer: Option<(&SourceFile, Span)>) -> ModuleError {
     let (source, span) = importer.map_or_else(
         || (SourceFile::new(name.to_owned(), ""), Span::unknown()),
         |(source, span)| {

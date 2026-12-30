@@ -11,6 +11,7 @@
 use super::support::{TestDir, bnc, bni, run};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 const LIMIT: usize = bn_limits::source::SOURCE_BYTES;
@@ -86,6 +87,29 @@ fn an_executable_module_over_the_ceiling_is_source_too_large() {
     let directory = TestDir::new("source-over-limit").expect("directory");
     let path = write(&directory, "big.bn", &padded(PROGRAM, LIMIT + 1));
     assert_refused_everywhere(&directory, &path);
+}
+
+#[test]
+fn an_entry_over_the_ceiling_is_refused_before_lexing() {
+    let directory = TestDir::new("entry-over-limit").expect("directory");
+    let entry = write(&directory, "big.bn", &padded(PROGRAM, LIMIT + 1));
+    let interpreter: fn() -> Command = bni;
+    for (label, tool, args) in [
+        ("bni lex", interpreter, &["lex", "-v"][..]),
+        ("bni check", interpreter, &["check", "-v"][..]),
+        ("bnc --emit ast", bnc, &["-v", "--emit", "ast"][..]),
+        (
+            "bnc --dynamic-libraries --emit ast",
+            bnc,
+            &["-v", "--dynamic-libraries", "--emit", "ast"][..],
+        ),
+    ] {
+        let output = run(tool().args(args).arg(&entry), None, TIMEOUT).expect("run source command");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("lexical analysis"), "{label}: {stderr}");
+        assert!(output.stdout.is_empty(), "{label} emitted an artifact");
+        assert_too_large(output, label);
+    }
 }
 
 #[test]

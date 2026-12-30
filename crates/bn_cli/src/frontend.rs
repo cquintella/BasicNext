@@ -2,11 +2,16 @@
 //! common options to `bn_frontend::prepare` and presents its errors. The result is the validated
 //! artifact every command (check, run, build) consumes (W1/W3).
 
-use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use bn_frontend::{
     frontend_session::FrontendSession,
     lexer::lex,
+    module_graph::{read_source_text, source_too_large},
     prepare::{PrepareError, Prepared, prepare},
     token::Token,
 };
@@ -29,8 +34,18 @@ pub type Frontend = Prepared;
 /// (tool error for an unreadable file, language error for a lexical one).
 pub(crate) fn read_source(options: &Options) -> Result<(SourceFile, Vec<Token>), ExitCode> {
     log(options.verbosity, 1, format!("reading {}", options.path));
-    let text = match std::fs::read_to_string(&options.path) {
-        Ok(text) => text,
+    let text = match read_source_text(Path::new(&options.path)) {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            let error = source_too_large(&options.path, None);
+            return Err(emit_frontend_error(
+                &error.diagnostic,
+                &error.source,
+                options,
+                "parse",
+                None,
+            ));
+        }
         Err(error) => {
             eprintln!("error: cannot read {}: {error}", options.path);
             return Err(tool_error());
