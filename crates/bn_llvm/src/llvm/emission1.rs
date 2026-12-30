@@ -530,7 +530,7 @@ pub(crate) fn lower_scalar_instruction(
                     unreachable!("aggregate layout");
                 };
                 let default_absent =
-                    matches!(ty, Type::Alternative(members) if net_or_null(members));
+                    matches!(ty, Type::Alternative(members) if status_or_null(members));
                 let mut previous = O::undef();
                 for (index, field) in fields.iter().enumerate() {
                     let zero = match field {

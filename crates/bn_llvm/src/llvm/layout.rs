@@ -391,8 +391,8 @@ impl AlternativeLayout {
             Self::Sentinel
         } else if status {
             Self::Status
-        } else if net_or_error(members) || net_or_null(members) {
-            // HOST.Net aggregate results OR Error / OR NULL.
+        } else if net_or_error(members) || status_or_null(members) {
+            // HOST.Net, FS.File and Task aggregate results OR Error / OR NULL.
             if members.iter().any(is_net_addresses_type) {
                 Self::StatusPointer
             } else if members.iter().any(is_net_endpoint_type) {

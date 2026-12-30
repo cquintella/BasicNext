@@ -98,10 +98,13 @@ pub(crate) fn net_or_error(alternatives: &[Type]) -> bool {
             .any(|ty| is_net_value_type(ty) || matches!(ty, Type::String))
 }
 
-pub(crate) fn net_or_null(alternatives: &[Type]) -> bool {
+pub(crate) fn status_or_null(alternatives: &[Type]) -> bool {
     alternatives.len() == 2
         && alternatives.contains(&Type::Null)
-        && alternatives.iter().any(is_net_value_type)
+        && alternatives.iter().any(|ty| {
+            is_net_value_type(ty)
+                || matches!(ty, Type::Named(name) if name == "FS.File" || name == "Task")
+        })
 }
 
 pub(crate) fn void_or_error(alternatives: &[Type]) -> bool {
