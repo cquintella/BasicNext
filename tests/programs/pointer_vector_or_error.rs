@@ -187,3 +187,44 @@ fn pointer_region_field_store_matches_all_backends() {
 ",
     );
 }
+
+const NULLABLE_POINTER_REGION_WIDENING_PROGRAM: &str = r#"FUNCTION Start() AS VOID
+    LET present AS POINTER TO INTEGER[] OR NULL = NEW INTEGER[2]
+    present[0] = 5
+    present[1] = 6
+    LET widened AS POINTER TO INTEGER[] OR NULL OR Error = present
+    PRINT widened IS POINTER TO INTEGER[], widened IS POINTER TO INTEGER[2], widened IS POINTER TO INTEGER[3]
+    PRINT widened IS NULL, widened IS Error
+    IF widened IS POINTER TO INTEGER[] AS p THEN
+        PRINT LEN(p), p[0], p[1]
+    END IF
+
+    LET missing AS POINTER TO INTEGER[] OR NULL = NULL
+    LET widenedNull AS POINTER TO INTEGER[] OR NULL OR Error = missing
+    PRINT widenedNull IS POINTER TO INTEGER[], widenedNull IS NULL, widenedNull IS Error
+
+    LET three AS POINTER TO INTEGER[] OR NULL = NEW INTEGER[3]
+    three[2] = 9
+    LET widenedThree AS POINTER TO INTEGER[] OR NULL OR Error = three
+    PRINT widenedThree IS POINTER TO INTEGER[2], widenedThree IS POINTER TO INTEGER[3]
+    IF widenedThree IS POINTER TO INTEGER[] AS q THEN
+        PRINT LEN(q), q[2]
+    END IF
+END FUNCTION
+"#;
+
+#[test]
+fn nullable_pointer_region_widening_matches_all_backends() {
+    support::assert_all_print(
+        "nullable-pointer-region-widening",
+        NULLABLE_POINTER_REGION_WIDENING_PROGRAM,
+        "\
+TRUE TRUE FALSE
+FALSE FALSE
+2 5 6
+FALSE TRUE FALSE
+FALSE TRUE
+3 9
+",
+    );
+}

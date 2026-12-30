@@ -302,6 +302,85 @@ fn widen_dedicated(
         );
         return LlvmOperand::reg(name);
     }
+    if source == crate::layout::vector_ty() {
+        // `POINTER TO T[] OR NULL` (`{ ptr, i32 }`): a null pointer means
+        // `NULL`; otherwise the region member holds the pointer and its length.
+        let pointer_member = members
+            .iter()
+            .find(|member| region_member(member))
+            .expect("a general alternative widened from a region has its pointer member");
+        let unit = members
+            .iter()
+            .find(|member| **member == Type::Null)
+            .expect("a nullable region widens to an alternative with NULL");
+        text.assign(
+            reg("pointer"),
+            LlvmInst::extract(source.clone(), operand.clone(), 0),
+        );
+        text.assign(reg("length"), LlvmInst::extract(source, operand, 1));
+        text.assign(
+            reg("null"),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                Ptr,
+                LlvmOperand::reg(reg("pointer")),
+                LlvmOperand::null(),
+            ),
+        );
+        text.assign(
+            reg("tag"),
+            LlvmInst::select(
+                LlvmOperand::reg(reg("null")),
+                I32,
+                tag(unit),
+                tag(pointer_member),
+            ),
+        );
+        text.assign(
+            reg("length64"),
+            LlvmInst::cast(CastOp::ZExt, I32, LlvmOperand::reg(reg("length")), I64),
+        );
+        text.assign(
+            reg("payload"),
+            LlvmInst::select(
+                LlvmOperand::reg(reg("null")),
+                I64,
+                LlvmOperand::int(0),
+                LlvmOperand::reg(reg("length64")),
+            ),
+        );
+        text.assign(
+            reg("withtag"),
+            LlvmInst::insert(
+                layout(),
+                LlvmOperand::undef(),
+                I32,
+                LlvmOperand::reg(reg("tag")),
+                0,
+            ),
+        );
+        text.assign(
+            reg("withptr"),
+            LlvmInst::insert(
+                layout(),
+                LlvmOperand::reg(reg("withtag")),
+                Ptr,
+                LlvmOperand::reg(reg("pointer")),
+                1,
+            ),
+        );
+        text.assign(
+            name,
+            LlvmInst::insert(
+                layout(),
+                LlvmOperand::reg(reg("withptr")),
+                I64,
+                LlvmOperand::reg(reg("payload")),
+                2,
+            ),
+        );
+        return LlvmOperand::reg(name);
+    }
     assert_eq!(
         source,
         LlvmType::struct_of([I1, Ptr, I64]),
