@@ -748,14 +748,15 @@ pub extern "C" fn bn_rt_callback_copy_leave(token: *mut c_void) {
         return;
     }
     crate::ffi_boundary_abi::guarded((), || {
-        // SAFETY: `token` came from `bn_rt_callback_copy_enter` on this
-        // thread, and its trampoline ends it once.
         let CallbackCopy {
             library,
             copy,
             shares,
             ..
-        } = *unsafe { Box::from_raw(token) };
+        } =
+            // SAFETY: `token` came from `bn_rt_callback_copy_enter` on this
+            // thread, and its trampoline ends it once.
+            *unsafe { Box::from_raw(token) };
         drop(copy);
         // Last: this may be the last holder, whose destructor runs in the
         // caller's copy.
