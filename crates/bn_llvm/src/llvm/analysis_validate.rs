@@ -51,6 +51,9 @@ pub(crate) fn validate_instruction(
         } => {
             (dimensions.is_empty() && dynamic_dimensions.is_empty() && llvm_type(ty).is_some())
                 || vectors::nested_default(ty, dimensions, dynamic_dimensions)
+                || (struct_elements::mixed_row_type(module, ty).is_some()
+                    && dynamic_dimensions.len() == 1
+                    && llvm_type(ty).is_some())
                 || (matches!(ty, Type::Vector { element, dimensions: ty_dimensions, .. }
                 if ty_dimensions.len() == 1
                     && dimensions.len() == 1
@@ -694,7 +697,12 @@ fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool
         return false;
     };
     let fixed = dimensions.iter().all(|dimension| *dimension != u64::MAX);
-    if count == 0 || !(fixed || dimensions.len() == 1) {
+    let mixed = dimensions.len() >= 2
+        && dimensions[0] == u64::MAX
+        && dimensions[1..]
+            .iter()
+            .all(|dimension| *dimension != u64::MAX);
+    if count == 0 || !(fixed || dimensions.len() == 1 || mixed) {
         return false;
     }
     if count == dimensions.len() {

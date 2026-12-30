@@ -718,3 +718,61 @@ fn dynamic_struct_vector_negative_bounds_and_overflow() {
         }
     }
 }
+
+const DYNAMIC_MULTIDIMENSIONAL_STRUCT_VECTOR_PROGRAM: &str = r"STRUCT Pair
+    a AS INTEGER = 1
+    b AS INTEGER = 2
+END STRUCT
+
+FUNCTION Start() AS VOID
+    LET n AS INTEGER = 2
+    LET grid AS Pair[n][2]
+    PRINT LEN(grid), grid[0][0].a, grid[1][1].b
+    PRINT grid
+
+    grid[1][0].a = 9
+    PRINT grid[1][0].a, grid[0][0].a
+
+    LET row AS Pair[2] = grid[1]
+    row[0].a = 7
+    grid[1] = row
+    PRINT grid[1][0].a, row[0].a
+
+    LET m AS INTEGER = 3
+    LET wide AS Pair[m][2]
+    PRINT LEN(wide), wide[2][1].b, wide[0][1].a
+    wide[2][1].b = 8
+    PRINT wide[2][1].b, wide[1][0].a
+END FUNCTION
+";
+
+#[test]
+fn dynamic_multidimensional_struct_vector_matches_all_backends() {
+    let label = "dynamic-multidimensional-struct-vector";
+    let expected = "\
+2 1 2
+[[Pair, Pair], [Pair, Pair]]
+9 1
+7 7
+3 2 1
+8 1
+";
+    support::assert_all_print(
+        label,
+        DYNAMIC_MULTIDIMENSIONAL_STRUCT_VECTOR_PROGRAM,
+        expected,
+    );
+    #[cfg(unix)]
+    {
+        use support::matrix::{Cell, leak_failures};
+        let failures = leak_failures(
+            &[Cell {
+                name: label.to_owned(),
+                source: DYNAMIC_MULTIDIMENSIONAL_STRUCT_VECTOR_PROGRAM.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            label,
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

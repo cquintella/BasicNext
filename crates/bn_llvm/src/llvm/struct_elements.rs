@@ -71,6 +71,151 @@ pub(crate) fn storage_of(module: &Module, ty: &Type) -> Option<(T, u64)> {
     Some((storage, count))
 }
 
+/// The fixed row type of a mixed vector whose outer dimension is runtime:
+/// `Pair[n][2]` has row type `Pair[2]`, whose element is a `STRUCT`.
+pub(crate) fn mixed_row_type(module: &Module, ty: &Type) -> Option<Type> {
+    let Type::Vector {
+        element,
+        dimensions,
+    } = ty
+    else {
+        return None;
+    };
+    if dimensions.len() < 2 || dimensions[0] != u64::MAX || dimensions[1..].contains(&u64::MAX) {
+        return None;
+    }
+    layout::struct_owner(module, element)?;
+    Some(Type::Vector {
+        element: element.clone(),
+        dimensions: dimensions[1..].to_vec(),
+    })
+}
+
+/// Initializes `count` rows of a mixed `STRUCT` vector at `buffer`: each row
+/// is an `Elements::storage` block linked to its own bytes and defaulted, and
+/// the row table at `buffer` holds its fat pointer.
+pub(crate) fn emit_mixed_default_rows(
+    text: &mut LlvmModule,
+    module: &Module,
+    ty: &Type,
+    buffer: &O,
+    count: &O,
+    state: &mut EmissionState,
+) {
+    let Some(row_ty) = mixed_row_type(module, ty) else {
+        return;
+    };
+    let Some(row_elements) = elements(module, &row_ty) else {
+        return;
+    };
+    let row_storage = row_elements.storage();
+    let row_len = match &row_ty {
+        Type::Vector { dimensions, .. } => dimensions.first().copied().unwrap_or(0),
+        _ => 0,
+    };
+    let entry_size = vectors::emit_size(text, &vector_ty());
+    let table_size = format!("mixtable{}", text.fresh_tag());
+    text.assign(
+        &table_size,
+        I::binary(BinaryOp::Mul, T::I64, count.clone(), entry_size),
+    );
+    let blocks_base = format!("mixblocks{}", text.fresh_tag());
+    text.assign(
+        &blocks_base,
+        I::gep(T::I8, buffer.clone(), vec![(T::I64, O::reg(&table_size))]),
+    );
+    let blocks = O::reg(&blocks_base);
+    let tag = format!("mixdef{}", text.fresh_tag());
+    counted_loop::emit_loop_to(text, state, &tag, count, |text, state, at| {
+        let row_block_ptr = format!("{tag}_block");
+        text.assign(
+            &row_block_ptr,
+            I::gep(
+                row_storage.clone(),
+                blocks.clone(),
+                vec![(T::I64, at.clone())],
+            ),
+        );
+        let row_block = O::reg(&row_block_ptr);
+        row_elements.emit_default_at(text, module, &row_block, state);
+        let row_head = format!("{tag}_row0");
+        text.assign(
+            &row_head,
+            I::insert(vector_ty(), O::undef(), T::Ptr, row_block, 0),
+        );
+        let row_value = format!("{tag}_row");
+        text.assign(
+            &row_value,
+            I::insert(vector_ty(), O::reg(&row_head), T::I32, O::uint(row_len), 1),
+        );
+        let row_slot = format!("{tag}_slot");
+        text.assign(
+            &row_slot,
+            I::gep(vector_ty(), buffer.clone(), vec![(T::I64, at.clone())]),
+        );
+        text.emit(I::store(vector_ty(), O::reg(&row_value), O::reg(&row_slot)));
+    });
+}
+
+/// Ends the rows of a mixed `STRUCT` vector and frees its buffer (`null` is a
+/// no-op).
+pub(crate) fn emit_mixed_free(
+    text: &mut LlvmModule,
+    module: &Module,
+    ty: &Type,
+    buffer: &O,
+    count: &O,
+    state: &mut EmissionState,
+) {
+    let Some(row_ty) = mixed_row_type(module, ty) else {
+        return;
+    };
+    let Some(row_elements) = elements(module, &row_ty) else {
+        return;
+    };
+    let row_storage = row_elements.storage();
+    let tag = format!("mixfree{}", text.fresh_tag());
+    let done = format!("{tag}_done");
+    let live = format!("{tag}_live");
+    text.assign(
+        format!("{tag}_null"),
+        I::icmp(ICmpCond::Eq, T::Ptr, buffer.clone(), O::null()),
+    );
+    text.emit(I::CondBr {
+        cond: O::reg(format!("{tag}_null")),
+        true_dest: done.clone(),
+        false_dest: live.clone(),
+    });
+    state.control_flow.label(text, live);
+    let entry_size = vectors::emit_size(text, &vector_ty());
+    let table_bytes = format!("{tag}_tablebytes");
+    text.assign(
+        &table_bytes,
+        I::binary(BinaryOp::Mul, T::I64, count.clone(), entry_size),
+    );
+    let blocks_base = format!("{tag}_blocks");
+    text.assign(
+        &blocks_base,
+        I::gep(T::I8, buffer.clone(), vec![(T::I64, O::reg(&table_bytes))]),
+    );
+    let blocks = O::reg(&blocks_base);
+    counted_loop::emit_loop_to(text, state, &tag, count, |text, _, at| {
+        let row_block_ptr = format!("{tag}_block");
+        text.assign(
+            &row_block_ptr,
+            I::gep(
+                row_storage.clone(),
+                blocks.clone(),
+                vec![(T::I64, at.clone())],
+            ),
+        );
+        row_elements.emit_end(text, &O::reg(&row_block_ptr));
+    });
+    text.emit(I::call(T::Void, "free", vec![(T::Ptr, buffer.clone())]));
+    text.emit(I::Br { dest: done.clone() });
+    state.control_flow.label(text, done);
+}
+
 /// Zeroes and links the storage at `storage` of a fixed vector of any element.
 pub(crate) fn emit_new(text: &mut LlvmModule, module: &Module, ty: &Type, storage: &O) {
     if let Some(elements) = elements(module, ty) {
@@ -219,6 +364,22 @@ impl Elements<'_> {
         text.assign(&bytes, I::gep(ty, storage.clone(), part));
         let args = vec![(T::Ptr, leaves), (T::Ptr, O::reg(bytes))];
         self.call(text, Action::Link, args);
+    }
+
+    /// Initializes a fresh storage block at `storage` with the defaults of all
+    /// its elements.
+    pub(crate) fn emit_default_at(
+        &self,
+        text: &mut LlvmModule,
+        module: &Module,
+        storage: &O,
+        state: &mut EmissionState,
+    ) {
+        self.emit_new(text, storage);
+        let leaves = self.leaves(text, storage);
+        let count = O::uint(self.count);
+        let name = format!("mixrow{}", text.fresh_tag());
+        emit_default_elements(text, module, &self.owner, &name, &leaves, &count, state);
     }
 
     /// Copies the elements of the vector that starts at `source` (null: none)

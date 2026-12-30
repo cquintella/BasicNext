@@ -210,11 +210,13 @@ pub(crate) fn type_from_atom(atom: &crate::ast::TypeAtom) -> Type {
         },
         BracketDimensions::Expression => {
             let dimensions = atom
-                .parts
-                .windows(3)
-                .filter(|parts| parts[0] == "LeftBracket" && parts[2] == "RightBracket")
-                .filter_map(|parts| {
-                    parse_integer(&parts[1]).and_then(|value| u64::try_from(value).ok())
+                .dimensions
+                .iter()
+                .map(|dimension| match dimension {
+                    crate::ast::VectorDimension::Literal { value, .. } => {
+                        value.parse::<u64>().unwrap_or(u64::MAX)
+                    }
+                    crate::ast::VectorDimension::Expression(_) => u64::MAX,
                 })
                 .collect::<Vec<_>>();
             Type::Vector {

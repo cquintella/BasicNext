@@ -560,7 +560,12 @@ pub(crate) fn is_native_vector(ty: &Type) -> bool {
         ty,
         Type::Vector { element, dimensions }
             if !dimensions.is_empty()
-                && (dimensions.iter().all(|dimension| *dimension != u64::MAX) || dimensions.len() == 1)
+                && (dimensions.iter().all(|dimension| *dimension != u64::MAX)
+                    || dimensions.len() == 1
+                    || (dimensions[0] == u64::MAX
+                        && dimensions[1..]
+                            .iter()
+                            .all(|dimension| *dimension != u64::MAX)))
                 && llvm_type(element).is_some()
     )
 }

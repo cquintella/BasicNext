@@ -207,7 +207,9 @@ pub(crate) fn analyze_function<'a>(
                             && dimensions.is_empty()
                             && dynamic_dimensions.len() == 1
                             && llvm_type(element).is_some()))
-                    || vectors::nested_default(ty, dimensions, dynamic_dimensions) =>
+                    || vectors::nested_default(ty, dimensions, dynamic_dimensions)
+                    || (struct_elements::mixed_row_type(module, ty).is_some()
+                        && dynamic_dimensions.len() == 1) =>
                 {
                     if !dynamic_dimensions.is_empty() {
                         uses_heap = true;
