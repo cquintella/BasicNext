@@ -357,3 +357,29 @@ END FUNCTION
         }
     }
 }
+
+const ERROR_POINTER_FIELD_INDEX_PROGRAM: &str = r"CLASS Box
+    PUBLIC cells AS POINTER TO INTEGER[] OR Error = NEW INTEGER[2]
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET box AS Box = NEW Box()
+    IF box.cells IS POINTER TO INTEGER[] THEN
+        box.cells[0] = 4
+        box.cells[1] = 5
+        PRINT box.cells[0], box.cells[1]
+    END IF
+END FUNCTION
+";
+
+#[test]
+fn error_pointer_field_index_matches_all_backends() {
+    support::assert_all_print(
+        "error-pointer-field-index",
+        ERROR_POINTER_FIELD_INDEX_PROGRAM,
+        "4 5\n",
+    );
+}

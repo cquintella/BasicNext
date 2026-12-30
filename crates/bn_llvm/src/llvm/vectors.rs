@@ -673,7 +673,7 @@ pub(crate) fn emit_vector_index(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
     destination: ValueId,
-    object: ValueId,
+    object: O,
     index: ValueId,
     index_ty: &Type,
     ty: &Type,
@@ -687,12 +687,9 @@ pub(crate) fn emit_vector_index(
     let index = lower_index(text, index, index_ty);
     text.assign(
         format!("vecptr{dest}"),
-        I::extract(vector_ty(), v(object), 0),
+        I::extract(vector_ty(), object.clone(), 0),
     );
-    text.assign(
-        format!("veclen{dest}"),
-        I::extract(vector_ty(), v(object), 1),
-    );
+    text.assign(format!("veclen{dest}"), I::extract(vector_ty(), object, 1));
     if context == "region" {
         emit_null_region_check(text, block_id, state, &r("ptr"));
     }

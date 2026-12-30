@@ -9,18 +9,14 @@ use bn_types::Type;
 
 use super::upcast::types_compatible;
 
-/// The element of `POINTER TO T OR NULL`, when `result` is that element.
-fn nullable_pointer_element(members: &[Type], result: &Type) -> bool {
-    if members.len() != 2 || !members.iter().any(|member| matches!(member, Type::Null)) {
-        return false;
-    }
-    let Some(Type::Pointer { element, .. }) = members
-        .iter()
-        .find(|member| matches!(member, Type::Pointer { .. }))
-    else {
-        return false;
-    };
-    types_compatible(element, result)
+/// Whether an alternative holds a pointer region whose element matches
+/// `result`: `POINTER TO T OR NULL` and a general alternative with a
+/// `POINTER TO T` member (`POINTER TO T[] OR Error`, the region fat pointer).
+fn alternative_pointer_element(members: &[Type], result: &Type) -> bool {
+    members.iter().any(|member| match member {
+        Type::Pointer { element, .. } => types_compatible(element, result),
+        _ => false,
+    })
 }
 
 pub(super) fn index_result_matches(object: &Type, result: &Type) -> bool {
@@ -40,10 +36,10 @@ pub(super) fn index_result_matches(object: &Type, result: &Type) -> bool {
             types_compatible(&expected, result)
         }
         Type::Pointer { element, .. } => types_compatible(element, result),
-        // `POINTER TO T OR NULL` indexes as its pointer element. A value typed
-        // exactly `NULL` falls through and is not indexable; the null
+        // A pointer-region alternative indexes as its pointer element. A value
+        // typed exactly `NULL` falls through and is not indexable; the null
         // alternative is a runtime trap, not this type.
-        Type::Alternative(members) => nullable_pointer_element(members, result),
+        Type::Alternative(members) => alternative_pointer_element(members, result),
         Type::String | Type::HostArgs => matches!(result, Type::String),
         // Lowering may preserve an unresolved synthesized value. Its concrete
         // index contract is checked once the producer's type is known.

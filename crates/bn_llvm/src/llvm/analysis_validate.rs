@@ -202,7 +202,10 @@ pub(crate) fn validate_instruction(
             (matches!(values.get(object), Some(Type::HostArgs | Type::String))
                 || values.get(object).is_some_and(is_native_vector)
                 || values.get(object).is_some_and(is_native_pointer)
-                || values.get(object).is_some_and(is_region_alternative))
+                || values.get(object).is_some_and(is_region_alternative)
+                || values
+                    .get(object)
+                    .is_some_and(|ty| crate::layout::general_region_member(ty).is_some()))
                 && values.get(index).and_then(llvm_type).is_some()
                 && llvm_type(ty).is_some()
         }

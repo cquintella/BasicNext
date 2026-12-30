@@ -186,7 +186,10 @@ pub(crate) fn lower_access_emission(
             ty,
             ..
         } if analysis.values.get(object).is_some_and(|ty| {
-            is_native_vector(ty) || is_native_pointer(ty) || is_region_alternative(ty)
+            is_native_vector(ty)
+                || is_native_pointer(ty)
+                || is_region_alternative(ty)
+                || crate::layout::general_region_member(ty).is_some()
         }) =>
         {
             block_state.constants.remove(destination);
@@ -194,20 +197,36 @@ pub(crate) fn lower_access_emission(
                 .values
                 .get(index)
                 .expect("validated vector index type");
-            let context = if analysis
+            let object_ty = analysis
                 .values
                 .get(object)
-                .is_some_and(|ty| is_native_pointer(ty) || is_region_alternative(ty))
+                .expect("validated indexed object type");
+            let general_member = crate::layout::general_region_member(object_ty).cloned();
+            let context = if general_member.is_some()
+                || is_native_pointer(object_ty)
+                || is_region_alternative(object_ty)
             {
                 "region"
             } else {
                 "vector"
             };
+            let fat_pointer = if let Some(member) = &general_member {
+                let name = format!("genidx{}", destination.0);
+                crate::general_alternative::extract(
+                    text,
+                    &name,
+                    &O::reg(format!("v{}", object.0)),
+                    member,
+                );
+                O::reg(name)
+            } else {
+                O::reg(format!("v{}", object.0))
+            };
             emit_vector_index(
                 text,
                 block_id,
                 *destination,
-                *object,
+                fat_pointer,
                 *index,
                 index_ty,
                 ty,
