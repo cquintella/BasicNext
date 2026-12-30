@@ -128,7 +128,25 @@ fn binary(
         let order = || left.as_bytes().cmp(right.as_bytes());
         return match operator {
             BinaryOp::Plus => {
-                let mut joined = String::with_capacity(left.len() + right.len());
+                let Some(total) = left
+                    .len()
+                    .checked_add(right.len())
+                    .filter(|total| *total <= bn_rt::string::MAX_STRING_BYTES)
+                else {
+                    return Err(runtime_error(
+                        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+                        bn_rt::string::string_limit_exceeded(),
+                        span,
+                    ));
+                };
+                let mut joined = String::new();
+                if joined.try_reserve_exact(total).is_err() {
+                    return Err(runtime_error(
+                        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+                        bn_rt::string::string_limit_exceeded(),
+                        span,
+                    ));
+                }
                 joined.push_str(left);
                 joined.push_str(right);
                 Ok(Value::String(shared_string(joined)))

@@ -15,184 +15,24 @@
 //! no reader may rely on it.
 //! `ref_count == u64::MAX` is immortal (a static literal).
 
-use std::collections::HashSet;
 use std::ffi::{CStr, c_char};
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::{LibcStdout, trap_abi};
 
-static TRACKED_CAPACITIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[path = "string_registry.rs"]
+mod string_registry;
 
-/// Capacity table for uniquely owned heap strings grown by `bn_rt_str_concat`.
-/// Tracks `(payload_address -> payload_capacity_bytes)` without changing the
-/// 16-byte `[ref_count u64][len u64]` header ABI.
-fn string_capacities() -> &'static Mutex<std::collections::HashMap<usize, usize>> {
-    static CAPACITIES: OnceLock<Mutex<std::collections::HashMap<usize, usize>>> = OnceLock::new();
-    CAPACITIES.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
-}
-
-fn record_string_capacity(ptr: *const c_char, capacity: usize) {
-    let inserted = string_capacities()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(ptr.expose_provenance(), capacity)
-        .is_none();
-    if inserted {
-        TRACKED_CAPACITIES.fetch_add(1, Ordering::Release);
-    }
-}
-
-fn take_string_capacity(ptr: *const c_char) -> Option<usize> {
-    if TRACKED_CAPACITIES.load(Ordering::Acquire) == 0 {
-        return None;
-    }
-    let removed = string_capacities()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&ptr.expose_provenance());
-    if removed.is_some() {
-        TRACKED_CAPACITIES.fetch_sub(1, Ordering::Release);
-    }
-    removed
-}
-
-fn clear_string_capacity(ptr: *const c_char) {
-    if TRACKED_CAPACITIES.load(Ordering::Acquire) == 0 {
-        return;
-    }
-    if string_capacities()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&ptr.expose_provenance())
-        .is_some()
-    {
-        TRACKED_CAPACITIES.fetch_sub(1, Ordering::Release);
-    }
-}
-
+pub use string_registry::live_error_record_count;
+pub(crate) use string_registry::register_error_record;
+use string_registry::{
+    LIVE_ERROR_RECORDS, clear_freed_error_record, clear_string_capacity,
+    is_registered_error_record, record_string_capacity, take_string_capacity,
+    unregister_error_record, was_freed_error_record,
+};
 #[cfg(debug_assertions)]
-fn live_heap_strings() -> &'static Mutex<HashSet<usize>> {
-    static REGISTRY: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
-    REGISTRY.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-#[cfg(debug_assertions)]
-fn register_heap_string(ptr: *const c_char) {
-    let addr = ptr.expose_provenance();
-    live_heap_strings()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(addr);
-}
-
-#[cfg(debug_assertions)]
-fn unregister_heap_string(ptr: *const c_char) -> bool {
-    live_heap_strings()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(&ptr.expose_provenance())
-}
-
-#[cfg(debug_assertions)]
-fn is_registered_heap_string(ptr: *const c_char) -> bool {
-    live_heap_strings()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .contains(&ptr.expose_provenance())
-}
-
-const MAX_FREED_ERROR_RECORDS: usize = 65_536;
-
-struct ErrorRecordRegistry {
-    live: HashSet<usize>,
-    freed: HashSet<usize>,
-}
-
-fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
-    static REGISTRY: OnceLock<Mutex<ErrorRecordRegistry>> = OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        Mutex::new(ErrorRecordRegistry {
-            live: HashSet::new(),
-            freed: HashSet::new(),
-        })
-    })
-}
-
-/// Live `TaggedErrorRecord` allocations. Tests read it; not a HOST surface.
-static LIVE_ERROR_RECORDS: AtomicU64 = AtomicU64::new(0);
-/// Count of `TaggedErrorRecord` allocations ever created in this process.
-/// Allows the `STRING` release fast path to skip the error-record registry lock
-/// when no error record has been created.
-static TOTAL_ERROR_RECORDS_CREATED: AtomicU64 = AtomicU64::new(0);
-
-/// How many heap `TaggedErrorRecord`s have not been freed yet.
-#[must_use]
-pub fn live_error_record_count() -> u64 {
-    LIVE_ERROR_RECORDS.load(Ordering::Acquire)
-}
-
-pub(crate) fn register_error_record(ptr: *const c_char) {
-    let addr = ptr.expose_provenance();
-    let mut guard = error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    guard.freed.remove(&addr);
-    guard.live.insert(addr);
-    drop(guard);
-    TOTAL_ERROR_RECORDS_CREATED.fetch_add(1, Ordering::Release);
-    LIVE_ERROR_RECORDS.fetch_add(1, Ordering::Release);
-}
-
-fn clear_freed_error_record(ptr: *const c_char) {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
-        return;
-    }
-    let addr = ptr.expose_provenance();
-    error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .freed
-        .remove(&addr);
-}
-
-fn unregister_error_record(ptr: *const c_char) -> bool {
-    let addr = ptr.expose_provenance();
-    let mut guard = error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    let removed = guard.live.remove(&addr);
-    if removed {
-        if guard.freed.len() >= MAX_FREED_ERROR_RECORDS {
-            guard.freed.clear();
-        }
-        guard.freed.insert(addr);
-    }
-    removed
-}
-
-fn is_registered_error_record(ptr: *const c_char) -> bool {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .live
-        .contains(&ptr.expose_provenance())
-}
-
-fn was_freed_error_record(ptr: *const c_char) -> bool {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    error_record_registry()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .freed
-        .contains(&ptr.expose_provenance())
-}
+use string_registry::{is_registered_heap_string, register_heap_string, unregister_heap_string};
 
 /// Sentinel reference count of a static literal. Retain and release leave it.
 pub(crate) const IMMORTAL_REF_COUNT: u64 = u64::MAX;
@@ -402,56 +242,96 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
     }
 }
 
+/// Maximum UTF-8 byte length of a `STRING` (matches `INTEGER` `LEN` ceiling).
+pub const MAX_STRING_BYTES: usize = i32::MAX as usize;
+
 /// Catalog entry `string` / `msg.string_size_fits_address_space`.
 #[must_use]
 pub fn string_size_fits_address_space() -> &'static str {
     bn_catalog::text("string", "msg.string_size_fits_address_space")
 }
 
-/// Allocates one heap STRING of `len` payload bytes with `capacity >= len` and a trailing NUL.
-/// The caller initializes the `len` payload bytes via `write_payload`.
-#[allow(unsafe_code)]
-#[allow(clippy::cast_ptr_alignment)]
-fn allocate_string_with_capacity(
+/// Catalog entry `string` / `string.limit_exceeded`.
+#[must_use]
+pub fn string_limit_exceeded() -> &'static str {
+    bn_catalog::text("string", "string.limit_exceeded")
+}
+
+fn record_string_limit_failure() {
+    trap_abi::record_failure(trap_abi::RuntimeFailure {
+        code: bn_catalog::text("memory", "allocation.too_large_code"),
+        facts: vec![("detail", string_limit_exceeded().to_owned())],
+    });
+}
+
+#[expect(
+    clippy::exit,
+    reason = "an allocation failure trap ends the program with ALLOCATION_TOO_LARGE"
+)]
+fn trap_string_limit() -> ! {
+    trap_abi::mark_trapped();
+    record_string_limit_failure();
+    trap_abi::bn_rt_trap_report_failure(std::ptr::null());
+    std::process::exit(1);
+}
+
+/// Allocates one heap STRING of `len` payload bytes with `capacity >= len` and a trailing NUL,
+/// returning `None` after recording `ALLOCATION_TOO_LARGE` when the limit or heap is exceeded.
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+fn try_allocate_string_with_capacity(
     len: usize,
     capacity: usize,
     write_payload: impl FnOnce(*mut u8),
-) -> *mut c_char {
-    if len > i32::MAX as usize {
-        trap_count("msg.string_size_fits_address_space");
+) -> Option<*mut c_char> {
+    if len > MAX_STRING_BYTES {
+        record_string_limit_failure();
+        return None;
     }
-    let cap = capacity.max(len).min(i32::MAX as usize);
+    let Ok(len_u64) = u64::try_from(len) else {
+        record_string_limit_failure();
+        return None;
+    };
+    let mut cap = capacity.clamp(len, MAX_STRING_BYTES);
     let Some(total_alloc) = HEADER_SIZE
         .checked_add(cap)
         .and_then(|size| size.checked_add(1))
     else {
-        trap_count("msg.string_size_fits_address_space");
+        record_string_limit_failure();
+        return None;
     };
-
     // SAFETY: the size is header + capacity + NUL, and malloc returns that many
     // bytes or null.
-    let base = unsafe { libc::malloc(total_alloc) }.cast::<u8>();
-    if base.is_null() {
-        trap_count("msg.string_size_fits_address_space");
+    let mut base = unsafe { libc::malloc(total_alloc) }.cast::<u8>();
+    if base.is_null() && cap > len {
+        cap = len;
+        let Some(exact_alloc) = HEADER_SIZE
+            .checked_add(cap)
+            .and_then(|size| size.checked_add(1))
+        else {
+            record_string_limit_failure();
+            return None;
+        };
+        // SAFETY: `exact_alloc` is header + len + NUL, and malloc returns that
+        // many bytes or null.
+        base = unsafe { libc::malloc(exact_alloc) }.cast::<u8>();
     }
-    let Ok(len_u64) = u64::try_from(len) else {
-        trap_count("msg.string_length_fits_u64");
-    };
-    // The block is `HEADER_SIZE + cap + 1` bytes from `malloc`, aligned for any
-    // type: the header, then the payload, then a NUL.
-    // SAFETY: the header fits at the start of the block, which is aligned.
+    if base.is_null() {
+        record_string_limit_failure();
+        return None;
+    }
+    // SAFETY: the header fits at the start of the aligned malloc block.
     unsafe {
         base.cast::<StringHeader>().write(StringHeader {
             ref_count: AtomicU64::new(INITIAL_REF_COUNT),
             len: len_u64,
         });
     }
-    // SAFETY: `HEADER_SIZE` is inside the block.
+    // SAFETY: `HEADER_SIZE` is inside the allocated block.
     let data_ptr = unsafe { base.add(HEADER_SIZE) };
     write_payload(data_ptr);
     // SAFETY: the NUL byte at `len` is inside the block (`len <= cap`).
     let terminator = unsafe { data_ptr.add(len) };
-    // SAFETY: `terminator` is inside the block.
+    // SAFETY: `terminator` is inside the allocated block.
     unsafe { terminator.write(0) };
     let payload = data_ptr.cast::<c_char>();
     clear_freed_error_record(payload);
@@ -461,7 +341,17 @@ fn allocate_string_with_capacity(
         record_string_capacity(payload, cap);
     }
     LIVE_STRINGS.fetch_add(1, Ordering::Release);
-    payload
+    Some(payload)
+}
+
+/// Allocates one heap STRING of `len` payload bytes with `capacity >= len` and a trailing NUL.
+fn allocate_string_with_capacity(
+    len: usize,
+    capacity: usize,
+    write_payload: impl FnOnce(*mut u8),
+) -> *mut c_char {
+    try_allocate_string_with_capacity(len, capacity, write_payload)
+        .unwrap_or_else(|| trap_string_limit())
 }
 
 /// Allocates one heap STRING of `len` payload bytes with a trailing NUL.
@@ -596,11 +486,13 @@ pub extern "C" fn bn_rt_str_concat(
     right_ptr: *const c_char,
     _right_len: i64,
 ) -> *mut c_char {
-    string_concat(left_ptr, right_ptr, false)
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        string_concat(left_ptr, right_ptr, false)
+    })
 }
 
 /// Concatenates two strings, appending in place when `left_ptr` is uniquely
-/// consumed (`ref_count == 1` with tracked spare capacity in [`string_capacities`])
+/// consumed (`ref_count == 1` with tracked spare capacity)
 /// and `left_ptr != right_ptr`. The in-place result is `left_ptr` itself with
 /// `ref_count` raised `1 -> 2`, so the caller's single release of `left_ptr`
 /// balances ownership in amortized O(1) time.
@@ -612,7 +504,9 @@ pub extern "C" fn bn_rt_str_concat_owned(
     right_ptr: *const c_char,
     _right_len: i64,
 ) -> *mut c_char {
-    string_concat(left_ptr, right_ptr, true)
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        string_concat(left_ptr, right_ptr, true)
+    })
 }
 
 #[allow(unsafe_code, clippy::cast_ptr_alignment)]
@@ -626,9 +520,10 @@ fn string_concat(
     let right_len = right.len();
     let Some(total_len) = left_len
         .checked_add(right_len)
-        .filter(|total| i32::try_from(*total).is_ok())
+        .filter(|total| *total <= MAX_STRING_BYTES)
     else {
-        trap_count("msg.string_size_fits_address_space");
+        record_string_limit_failure();
+        return std::ptr::null_mut();
     };
 
     let left_rc = header_mut(left_ptr.cast_mut()).map(|h| h.ref_count.load(Ordering::Acquire));
@@ -666,26 +561,26 @@ fn string_concat(
         // Not enough spare capacity: allocate geometric growth (`max(total_len, cap * 2)`).
         let grown_cap = total_len
             .max(cap.saturating_mul(2))
-            .max(64)
-            .min(i32::MAX as usize);
+            .clamp(64, MAX_STRING_BYTES);
         let left_bytes = slice_from_raw(left_ptr).unwrap_or(&[]);
-        return allocate_string_with_capacity(total_len, grown_cap, |data_ptr| {
+        return try_allocate_string_with_capacity(total_len, grown_cap, |data_ptr| {
             // SAFETY: `data_ptr` has `grown_cap >= total_len` writable bytes.
             unsafe { std::ptr::copy_nonoverlapping(left_bytes.as_ptr(), data_ptr, left_len) };
             // SAFETY: `left_len <= total_len`.
             let tail_ptr = unsafe { data_ptr.add(left_len) };
             // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
             unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
-        });
+        })
+        .unwrap_or(std::ptr::null_mut());
     }
 
     let left_bytes = slice_from_raw(left_ptr).unwrap_or(&[]);
     let initial_cap = if left_len > 0 && right_len > 0 && left_rc == Some(1) {
-        total_len.saturating_mul(2).max(64).min(i32::MAX as usize)
+        total_len.saturating_mul(2).clamp(64, MAX_STRING_BYTES)
     } else {
         total_len
     };
-    allocate_string_with_capacity(total_len, initial_cap, |data_ptr| {
+    try_allocate_string_with_capacity(total_len, initial_cap, |data_ptr| {
         // SAFETY: `data_ptr` has `initial_cap >= total_len` writable bytes and is freshly allocated.
         unsafe { std::ptr::copy_nonoverlapping(left_bytes.as_ptr(), data_ptr, left_len) };
         // SAFETY: `left_len <= total_len`.
@@ -693,6 +588,7 @@ fn string_concat(
         // SAFETY: `tail_ptr` has at least `right_len` writable bytes.
         unsafe { std::ptr::copy_nonoverlapping(right.as_ptr(), tail_ptr, right_len) };
     })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 /// Orders two strings by Unicode scalar (`-1`, `0`, `1`). Valid UTF-8 byte

@@ -740,3 +740,80 @@ fn keyboard_kitty_probe_answer_is_scanned() {
         }
     );
 }
+
+#[test]
+fn string_limit_diagnostic_matches_between_bni_and_bnc() {
+    let dir = TestDir::new("string-limit-diagnostic").expect("create test directory");
+    let source = dir.join("main.bn");
+    fs::write(
+        &source,
+        r#"FUNCTION Start() AS VOID
+    LET s AS STRING = "0123456789abcdef"
+    FOR i AS INTEGER = 1 TO 27
+        s = s + s
+    END FOR
+    PRINT LEN(s)
+END FUNCTION
+"#,
+    )
+    .expect("write main.bn");
+
+    let mut bni_out = run(bni().arg("run").arg(&source), None, TOOL_TIMEOUT).expect("run bni");
+    bni_out.accept_expected_status();
+    assert_eq!(bni_out.status.code(), Some(1), "bni must exit 1");
+    let bni_err = String::from_utf8_lossy(&bni_out.stderr).replace("\r\n", "\n");
+    assert!(
+        bni_err.contains(
+            "error[ALLOCATION_TOO_LARGE]: Allocation too large: the string length does not fit INTEGER, the type of its LEN"
+        ),
+        "bni stderr missing ALLOCATION_TOO_LARGE headline:\n{bni_err}"
+    );
+    assert!(
+        bni_err.contains("main.bn:4:13"),
+        "bni stderr must point to `s + s` at line 4 col 13:\n{bni_err}"
+    );
+    assert!(
+        bni_err.contains("= cause:") && bni_err.contains("= help:"),
+        "bni stderr missing cause/help:\n{bni_err}"
+    );
+    assert!(
+        !bni_err.contains("string size fits address space"),
+        "bni stderr must not print internal catalog text:\n{bni_err}"
+    );
+
+    for options in [&[][..], &["--dynamic-libraries"]] {
+        let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let build = run(
+            support::bnc()
+                .args(options)
+                .arg(&source)
+                .arg("-o")
+                .arg(&exe),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run bnc");
+        assert!(
+            build.status.success(),
+            "bnc {options:?} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let mut nat_out =
+            run(&mut std::process::Command::new(&exe), None, TOOL_TIMEOUT).expect("run native");
+        nat_out.accept_expected_status();
+        assert_eq!(
+            nat_out.status.code(),
+            Some(1),
+            "native {options:?} must exit 1"
+        );
+        let nat_err = String::from_utf8_lossy(&nat_out.stderr).replace("\r\n", "\n");
+        assert!(
+            !nat_err.contains("string size fits address space"),
+            "native {options:?} printed raw internal catalog text:\n{nat_err}"
+        );
+        assert_eq!(
+            nat_err, bni_err,
+            "native {options:?} diagnostic must match bni exactly"
+        );
+    }
+}

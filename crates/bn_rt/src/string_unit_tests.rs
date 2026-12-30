@@ -270,3 +270,18 @@ fn uniquely_owned_concat_appends_in_place_and_preserves_shared_snapshots() {
     assert_eq!(bn_rt_str_release(acc), 0);
     assert_eq!(bn_rt_str_release(chunk), 0);
 }
+
+#[test]
+fn string_allocation_above_limit_records_allocation_too_large_and_returns_none() {
+    for oversized in [MAX_STRING_BYTES + 1, usize::MAX] {
+        let mut called = false;
+        let allocated = try_allocate_string_with_capacity(oversized, oversized, |_| {
+            called = true;
+        });
+        assert!(
+            allocated.is_none(),
+            "oversized string ({oversized}) must not allocate"
+        );
+        assert!(!called, "oversized string must not invoke payload writer");
+    }
+}

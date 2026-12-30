@@ -5,6 +5,7 @@ release-of-zero = string buffer was released after its count reached zero
 # Messages moved out of Rust source (text-literal gate).
 msg.string_length_fits_u64 = string length fits u64
 msg.string_size_fits_address_space = string size fits address space
+string.limit_exceeded = the string length does not fit INTEGER, the type of its LEN
 
 # ASC and CHAR failures (error.md): Operation names and Causes, shared by
 # the interpreter and the native runtime through bn_core_text::builtin.
