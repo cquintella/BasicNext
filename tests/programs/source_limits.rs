@@ -151,49 +151,53 @@ fn invalid_utf8_is_a_lexical_error_in_the_file_that_contains_it() {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn a_fifo_source_answers_at_once() {
-    let directory = TestDir::new("source-fifo").expect("directory");
-    let fifo = directory.join("entry.bn");
-    let status = Command::new("mkfifo")
-        .arg(&fifo)
-        .status()
-        .expect("run mkfifo");
-    assert!(status.success(), "mkfifo failed");
-    let artifact = directory.join("program");
-    let imports = TestDir::new("source-fifo-import").expect("directory");
-    let module = imports.join("Big.bn");
-    let status = Command::new("mkfifo")
-        .arg(&module)
-        .status()
-        .expect("run mkfifo");
-    assert!(status.success(), "mkfifo failed");
-    let importer = write(&imports, "main.bn", IMPORTER);
-    let imported_artifact = imports.join("program");
-    let mut commands = Vec::new();
-    let mut check = bni();
-    check.arg("check").arg(&fifo);
-    commands.push(("bni check", check));
-    let mut interpret = bni();
-    interpret.arg("run").arg(&fifo);
-    commands.push(("bni run", interpret));
-    let mut compile = bnc();
-    compile.arg(&fifo).arg("-o").arg(&artifact);
-    commands.push(("bnc", compile));
-    let mut check_import = bni();
-    check_import.arg("check").arg(&importer);
-    commands.push(("bni check imported", check_import));
-    let mut compile_import = bnc();
-    compile_import
-        .arg(&importer)
-        .arg("-o")
-        .arg(&imported_artifact);
-    commands.push(("bnc imported", compile_import));
-    for (label, mut command) in commands {
-        let mut result = run(&mut command, None, Duration::from_secs(10)).expect("run CLI");
-        assert!(!result.timed_out, "{label} blocked on the FIFO");
-        result.accept_expected_status();
-        assert!(!result.status.success(), "{label} must refuse the FIFO");
+    #[cfg(not(unix))]
+    return;
+    #[cfg(unix)]
+    {
+        let directory = TestDir::new("source-fifo").expect("directory");
+        let fifo = directory.join("entry.bn");
+        let status = Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        let artifact = directory.join("program");
+        let imports = TestDir::new("source-fifo-import").expect("directory");
+        let module = imports.join("Big.bn");
+        let status = Command::new("mkfifo")
+            .arg(&module)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        let importer = write(&imports, "main.bn", IMPORTER);
+        let imported_artifact = imports.join("program");
+        let mut commands = Vec::new();
+        let mut check = bni();
+        check.arg("check").arg(&fifo);
+        commands.push(("bni check", check));
+        let mut interpret = bni();
+        interpret.arg("run").arg(&fifo);
+        commands.push(("bni run", interpret));
+        let mut compile = bnc();
+        compile.arg(&fifo).arg("-o").arg(&artifact);
+        commands.push(("bnc", compile));
+        let mut check_import = bni();
+        check_import.arg("check").arg(&importer);
+        commands.push(("bni check imported", check_import));
+        let mut compile_import = bnc();
+        compile_import
+            .arg(&importer)
+            .arg("-o")
+            .arg(&imported_artifact);
+        commands.push(("bnc imported", compile_import));
+        for (label, mut command) in commands {
+            let mut result = run(&mut command, None, Duration::from_secs(10)).expect("run CLI");
+            assert!(!result.timed_out, "{label} blocked on the FIFO");
+            result.accept_expected_status();
+            assert!(!result.status.success(), "{label} must refuse the FIFO");
+        }
     }
 }
