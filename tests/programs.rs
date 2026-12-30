@@ -110,6 +110,8 @@ mod parity;
 mod parity_regressions;
 #[path = "programs/pointer_vector_or_error.rs"]
 mod pointer_vector_or_error;
+#[path = "programs/print_vectors.rs"]
+mod print_vectors;
 #[path = "programs/runtime_locks.rs"]
 mod runtime_locks;
 #[path = "programs/signed_zero.rs"]

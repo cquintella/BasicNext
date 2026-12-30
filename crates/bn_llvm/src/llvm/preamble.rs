@@ -338,10 +338,15 @@ fn prints_null(function: &Function, analysis: &LoweringAnalysis<'_>) -> bool {
         .any(|instruction| {
             matches!(instruction, Instruction::Print { values, .. }
             if values.iter().any(|value| {
-                analysis.values.get(value).is_some_and(|ty| {
-                    *ty == Type::Null
-                        || matches!(ty, Type::Alternative(types) if types.contains(&Type::Null))
-                })
+                fn has_null(ty: &Type) -> bool {
+                    match ty {
+                        Type::Null => true,
+                        Type::Vector { element, .. } => has_null(element),
+                        Type::Alternative(types) => types.iter().any(has_null),
+                        _ => false,
+                    }
+                }
+                analysis.values.get(value).is_some_and(has_null)
             }))
         })
 }

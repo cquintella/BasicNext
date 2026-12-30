@@ -529,27 +529,29 @@ pub(crate) fn validate_instruction(
 }
 
 pub(crate) fn printable_type(ty: &Type) -> bool {
-    (matches!(
-        ty,
+    match ty {
+        Type::Vector {
+            element,
+            dimensions,
+        } => !dimensions.is_empty() && llvm_type(ty).is_some() && printable_type(element),
+        Type::Alternative(members) => {
+            llvm_type(ty).is_some()
+                && (general_alternative(ty).is_none() || members.iter().all(printable_type))
+        }
         Type::Boolean
-            | Type::String
-            | Type::Integer(_)
-            | Type::IntegerLiteral(_)
-            | Type::Float(_)
-            | Type::FloatLiteral
-            | Type::Named(_)
-            | Type::ImportedNamed { .. }
-            | Type::NotAvailable
-            | Type::EndOfFile
-            | Type::Null
-            | Type::Alternative(_)
-    ) && llvm_type(ty).is_some())
-        || matches!(
-            ty,
-            Type::Vector { element, dimensions }
-                if dimensions.len() == 1
-                    && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
-        )
+        | Type::String
+        | Type::Integer(_)
+        | Type::IntegerLiteral(_)
+        | Type::Float(_)
+        | Type::FloatLiteral
+        | Type::Named(_)
+        | Type::ImportedNamed { .. }
+        | Type::NotAvailable
+        | Type::EndOfFile
+        | Type::Null
+        | Type::Pointer { .. } => llvm_type(ty).is_some(),
+        _ => false,
+    }
 }
 
 pub(crate) fn unary_supported(operator: &str, operand: Option<&Type>, ty: &Type) -> bool {

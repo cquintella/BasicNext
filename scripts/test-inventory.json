@@ -7,6 +7,8 @@
   "retained": "Crate-local identity retained unchanged; oracle not audited by this inventory.",
   "added": "Added after the S0 baseline; not part of the timed baseline.",
   "added_tests": [
+    "bn::test/programs::print_vectors::print_vectors_declares_runtime_helpers_for_standalone_vector_prints",
+    "bn::test/programs::print_vectors::print_vectors_matches_spec_across_all_types_and_dimensions",
     "bn::test/programs::pointer_vector_or_error::pointer_vector_or_error_values_and_interface_methods",
     "bn_frontend::lib/bn_frontend::lexer::tests::lexical_ergonomics_accepts_separators_exponents_upper_radices_and_escapes",
     "bn_frontend::lib/bn_frontend::lexer::tests::newlines_inside_parentheses_and_brackets_are_suppressed_preserving_spans",

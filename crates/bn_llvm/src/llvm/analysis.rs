@@ -382,26 +382,44 @@ pub(crate) fn analyze_function<'a>(
                 Instruction::Print {
                     values: printed, ..
                 } => {
-                    if printed.iter().any(|value| {
-                        matches!(
-                            values.get(value),
-                            Some(
-                                Type::Float(_)
-                                    | Type::FloatLiteral
-                                    | Type::NotAvailable
-                                    | Type::Alternative(_)
-                            )
-                        )
-                    }) {
+                    fn type_contains(ty: &Type, pred: &impl Fn(&Type) -> bool) -> bool {
+                        if pred(ty) {
+                            return true;
+                        }
+                        match ty {
+                            Type::Vector { element, .. } => type_contains(element, pred),
+                            Type::Alternative(members) => {
+                                members.iter().any(|member| type_contains(member, pred))
+                            }
+                            _ => false,
+                        }
+                    }
+                    if printed
+                        .iter()
+                        .filter_map(|value| values.get(value))
+                        .any(|ty| {
+                            type_contains(ty, &|member| {
+                                matches!(
+                                    member,
+                                    Type::Float(_)
+                                        | Type::FloatLiteral
+                                        | Type::NotAvailable
+                                        | Type::Alternative(_)
+                                )
+                            })
+                        })
+                    {
                         uses_float_print = true;
                     }
-                    if printed.iter().filter_map(|value| values.get(value)).any(|ty| {
-                        let prints_temporal = |member: &Type| {
-                            matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
-                        };
-                        prints_temporal(ty)
-                            || general_alternative(ty).is_some_and(|members| members.iter().any(prints_temporal))
-                    }) {
+                    if printed
+                        .iter()
+                        .filter_map(|value| values.get(value))
+                        .any(|ty| {
+                            type_contains(ty, &|member| {
+                                matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
+                            })
+                        })
+                    {
                         uses_temporal_print = true;
                     }
                 }

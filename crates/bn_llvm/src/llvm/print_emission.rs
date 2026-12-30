@@ -505,10 +505,9 @@ pub(crate) fn lower_print_value(
         element,
         dimensions,
     } = ty
-        && dimensions.len() == 1
-        && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
+        && !dimensions.is_empty()
     {
-        lower_print_int32_vector(text, value, dimensions[0], state);
+        lower_print_vector(text, value, element, dimensions, state);
         return;
     }
     for (name, runtime) in [("DATE", "bn_rt_print_date"), ("TIME", "bn_rt_print_time")] {
@@ -757,23 +756,47 @@ pub(crate) fn lower_print_value(
     state.print_count += 1;
 }
 
-fn lower_print_int32_vector(
+fn lower_print_vector(
     text: &mut crate::ir::LlvmModule,
     value: ValueId,
-    length: u64,
+    element: &Type,
+    dimensions: &[u64],
     state: &mut EmissionState,
 ) {
     let reg = LlvmOperand::reg;
     let vector = state.print_count;
     print_byte(text, format!("vecopen{vector}"), 91);
-    let fat = LlvmType::struct_of([LlvmType::Ptr, LlvmType::I32]);
+    let fat = crate::layout::vector_ty();
+    let source = reg(format!("v{}", value.0));
     text.assign(
         format!("vecprintdata{vector}"),
-        LlvmInst::extract(fat, reg(format!("v{}", value.0)), 0),
+        LlvmInst::extract(fat.clone(), source.clone(), 0),
     );
+    text.assign(
+        format!("vecprintlen32_{vector}"),
+        LlvmInst::extract(fat, source, 1),
+    );
+    text.assign(
+        format!("vecprintlen{vector}"),
+        LlvmInst::cast(
+            CastOp::ZExt,
+            LlvmType::I32,
+            reg(format!("vecprintlen32_{vector}")),
+            LlvmType::I64,
+        ),
+    );
+    let item_ty = if dimensions.len() > 1 {
+        Type::Vector {
+            element: Box::new(element.clone()),
+            dimensions: dimensions[1..].to_vec(),
+        }
+    } else {
+        element.clone()
+    };
+    let item_llvm = llvm_type(&item_ty).expect("validated printable vector element type");
     state.print_count += 1;
     let tag = format!("vecprintloop{vector}");
-    let length = LlvmOperand::uint(length);
+    let length = reg(format!("vecprintlen{vector}"));
     crate::counted_loop::emit_loop_to(text, state, &tag, &length, |text, state, at| {
         let item = state.print_count;
         let (first, next, own) = (
@@ -794,25 +817,15 @@ fn lower_print_int32_vector(
         let at = vec![(LlvmType::I64, at.clone())];
         text.assign(
             format!("vecitemptr{item}"),
-            LlvmInst::gep(LlvmType::I32, reg(format!("vecprintdata{vector}")), at),
+            LlvmInst::gep(item_llvm.clone(), reg(format!("vecprintdata{vector}")), at),
         );
+        let held = state.fresh_value();
         text.assign(
-            format!("vecitem{item}"),
-            LlvmInst::load(LlvmType::I32, reg(format!("vecitemptr{item}"))),
+            format!("v{}", held.0),
+            LlvmInst::load(item_llvm.clone(), reg(format!("vecitemptr{item}"))),
         );
-        let wide = LlvmInst::cast(
-            CastOp::SExt,
-            LlvmType::I32,
-            reg(format!("vecitem{item}")),
-            LlvmType::I64,
-        );
-        text.assign(format!("vecitem64_{item}"), wide);
-        let args = vec![
-            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_int")),
-            (LlvmType::I64, reg(format!("vecitem64_{item}"))),
-        ];
-        print_text_call(text, format!("vecprint{item}"), args);
         state.print_count += 1;
+        lower_print_value(text, held, &item_ty, state);
     });
     let close = state.print_count;
     print_byte(text, format!("vecclose{close}"), 93);
