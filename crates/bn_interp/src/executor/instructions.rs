@@ -102,75 +102,48 @@ impl Executor<'_, '_> {
                 dynamic_dimensions,
                 span,
             } => {
+                let evaluate = |dimension: Option<ValueId>| -> Result<usize, Diagnostic> {
+                    let value = match dimension.and_then(|id| values.get(id)) {
+                        Some(value) => integer(value, *span)?.0,
+                        None => {
+                            return Err(runtime_error(
+                                bn_diag::DiagId::UNINITIALIZED_VALUE,
+                                "vector dimension is unavailable",
+                                *span,
+                            ));
+                        }
+                    };
+                    let dimension = u64::try_from(value).map_err(|_| {
+                        runtime_error(
+                            if value < 0 {
+                                bn_diag::DiagId::INVALID_VECTOR_DIMENSION
+                            } else {
+                                bn_diag::DiagId::NUMERIC_OVERFLOW
+                            },
+                            "vector dimension must be a non-negative size",
+                            *span,
+                        )
+                    })?;
+                    super::overflow::vector_length(dimension, *span)
+                };
                 let mut evaluated = Vec::new();
-                let mut dynamics = dynamic_dimensions.iter();
                 if let Type::Vector {
                     dimensions: declared,
                     ..
                 } = ty
                 {
+                    let mut dynamics = dynamic_dimensions.iter();
                     for dimension in declared {
-                        if *dimension != u64::MAX {
+                        if *dimension == u64::MAX {
+                            evaluated.push(evaluate(dynamics.next().copied())?);
+                        } else {
                             evaluated.push(super::overflow::vector_length(*dimension, *span)?);
-                            continue;
                         }
-                        let dynamic = dynamics.next().ok_or_else(|| {
-                            runtime_error(
-                                bn_diag::DiagId::UNINITIALIZED_VALUE,
-                                "vector dimension is unavailable",
-                                *span,
-                            )
-                        })?;
-                        let value = integer(
-                            values.get(*dynamic).ok_or_else(|| {
-                                runtime_error(
-                                    bn_diag::DiagId::UNINITIALIZED_VALUE,
-                                    "vector dimension is unavailable",
-                                    *span,
-                                )
-                            })?,
-                            *span,
-                        )?
-                        .0;
-                        let dimension = u64::try_from(value).map_err(|_| {
-                            runtime_error(
-                                if value < 0 {
-                                    bn_diag::DiagId::INVALID_VECTOR_DIMENSION
-                                } else {
-                                    bn_diag::DiagId::NUMERIC_OVERFLOW
-                                },
-                                "vector dimension must be a non-negative size",
-                                *span,
-                            )
-                        })?;
-                        evaluated.push(super::overflow::vector_length(dimension, *span)?);
                     }
                 } else {
                     evaluated = dimensions.to_vec();
                     for dimension in dynamic_dimensions {
-                        let value = integer(
-                            values.get(*dimension).ok_or_else(|| {
-                                runtime_error(
-                                    bn_diag::DiagId::UNINITIALIZED_VALUE,
-                                    "vector dimension is unavailable",
-                                    *span,
-                                )
-                            })?,
-                            *span,
-                        )?
-                        .0;
-                        let dimension = u64::try_from(value).map_err(|_| {
-                            runtime_error(
-                                if value < 0 {
-                                    bn_diag::DiagId::INVALID_VECTOR_DIMENSION
-                                } else {
-                                    bn_diag::DiagId::NUMERIC_OVERFLOW
-                                },
-                                "vector dimension must be a non-negative size",
-                                *span,
-                            )
-                        })?;
-                        evaluated.push(super::overflow::vector_length(dimension, *span)?);
+                        evaluated.push(evaluate(Some(*dimension))?);
                     }
                 }
                 set(

@@ -141,13 +141,11 @@ pub(crate) fn lower_scalar_instruction(
         Instruction::Default {
             destination, ty, ..
         } if vectors::nest(ty).is_some() => {
-            let Type::Vector { element, .. } = ty else {
-                unreachable!("validated nested vector default type");
-            };
-            let Some(nest) = vectors::nest(ty) else {
-                unreachable!()
-            };
-            nest.emit_default(text, destination.0, element, state);
+            if let Type::Vector { element, .. } = ty
+                && let Some(nest) = vectors::nest(ty)
+            {
+                nest.emit_default(text, destination.0, element, state);
+            }
         }
         Instruction::Default {
             destination,
