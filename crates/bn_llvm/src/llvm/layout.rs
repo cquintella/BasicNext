@@ -402,10 +402,10 @@ impl AlternativeLayout {
             }
         } else if late_status {
             Self::Status
-        } else if general_members(members) {
-            Self::General
         } else if region {
             Self::Region
+        } else if general_members(members) {
+            Self::General
         } else {
             return None;
         })
@@ -571,7 +571,10 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
     distinct
         && !input_result
         && members.iter().all(|member| {
-            stage_one_member(member) || pointer_payload_member(member) || vector_member(member)
+            stage_one_member(member)
+                || pointer_payload_member(member)
+                || vector_member(member)
+                || region_member(member)
         })
 }
 
@@ -582,6 +585,21 @@ pub(crate) fn pointer_payload_member(member: &Type) -> bool {
 
 pub(crate) fn vector_member(member: &Type) -> bool {
     matches!(member, Type::Vector { .. }) && llvm_type(member) == Some(vector_ty())
+}
+
+pub(crate) fn region_member(member: &Type) -> bool {
+    matches!(member, Type::Pointer { .. }) && llvm_type(member) == Some(vector_ty())
+}
+
+/// The `POINTER TO T[]` member of a general alternative (`{ i32, ptr, i64 }`),
+/// when a narrowed local is mutated by `SetIndex`.
+pub(crate) fn general_region_member(ty: &Type) -> Option<&Type> {
+    let Type::Alternative(members) = ty else {
+        return None;
+    };
+    (AlternativeLayout::of(members) == Some(AlternativeLayout::General))
+        .then(|| members.iter().find(|member| region_member(member)))
+        .flatten()
 }
 
 /// A class or interface instance member (a `ptr` to an object or boxed

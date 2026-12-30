@@ -17,7 +17,7 @@ use crate::ir::{
     LlvmType::{self, Double, Float, I1, I32, I64, Ptr},
 };
 use crate::layout::pointer_payload_member;
-pub(crate) use crate::layout::{general_layout as layout, vector_member};
+pub(crate) use crate::layout::{general_layout as layout, region_member, vector_member};
 use bn_types::alternatives::member_code;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
@@ -81,7 +81,7 @@ pub(crate) fn wrap(
         Type::String => (operand, LlvmOperand::int(0)),
         Type::Function { .. } => (operand, function_signature_operand(member)),
         _ if pointer_payload_member(member) => (operand, LlvmOperand::int(0)),
-        _ if vector_member(member) => {
+        _ if vector_member(member) || region_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
                 reg("vecptr"),
@@ -483,7 +483,7 @@ pub(crate) fn extract(
         _ if pointer_payload_member(member) => {
             text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1));
         }
-        _ if vector_member(member) => {
+        _ if vector_member(member) || region_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
                 reg("vecptr"),
@@ -687,6 +687,88 @@ pub(crate) fn emit_is(
                 held,
                 LlvmOperand::reg(reg("value")),
             ),
+        );
+        return;
+    }
+    if let Some(spec) = bn_types::pointers::parse_pointer_is(test_name) {
+        if spec.void {
+            let mut held = LlvmOperand::bool(false);
+            for (index, member) in members
+                .iter()
+                .filter(|member| matches!(member, Type::Pointer { .. }))
+                .enumerate()
+            {
+                text.assign(
+                    reg(&format!("ptr{index}")),
+                    LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+                );
+                text.assign(
+                    reg(&format!("anyptr{index}")),
+                    LlvmInst::binary(
+                        crate::ir::BinaryOp::Or,
+                        I1,
+                        held,
+                        LlvmOperand::reg(reg(&format!("ptr{index}"))),
+                    ),
+                );
+                held = LlvmOperand::reg(reg(&format!("anyptr{index}")));
+            }
+            text.assign(
+                format!("v{id}"),
+                LlvmInst::binary(crate::ir::BinaryOp::Or, I1, LlvmOperand::bool(false), held),
+            );
+            return;
+        }
+        let Some(member) = members.iter().find(|member| {
+            matches!(member, Type::Pointer { .. })
+                && bn_types::pointers::pointer_element_matches(member, test_name)
+        }) else {
+            text.assign(
+                format!("v{id}"),
+                LlvmInst::icmp(
+                    ICmpCond::Eq,
+                    I32,
+                    LlvmOperand::reg(reg("tag")),
+                    LlvmOperand::int(-1),
+                ),
+            );
+            return;
+        };
+        let expected_length = match spec.length {
+            bn_types::PointerLength::Fixed(length) => Some(length),
+            bn_types::PointerLength::One => Some(1),
+            bn_types::PointerLength::Dynamic => None,
+        };
+        if let Some(length) = expected_length {
+            text.assign(
+                reg("tagmatch"),
+                LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+            );
+            text.assign(reg("len"), LlvmInst::extract(layout(), value_reg(left), 2));
+            let wide = i64::try_from(length).unwrap_or(i64::MAX);
+            text.assign(
+                reg("lenmatch"),
+                LlvmInst::icmp(
+                    ICmpCond::Eq,
+                    I64,
+                    LlvmOperand::reg(reg("len")),
+                    LlvmOperand::int(wide),
+                ),
+            );
+            text.assign(
+                format!("v{id}"),
+                LlvmInst::binary(
+                    crate::ir::BinaryOp::And,
+                    I1,
+                    LlvmOperand::reg(reg("tagmatch")),
+                    LlvmOperand::reg(reg("lenmatch")),
+                ),
+            );
+            return;
+        }
+        text.assign(
+            format!("v{id}"),
+            LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
         );
         return;
     }

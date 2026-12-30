@@ -1,0 +1,134 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+use crate::support;
+
+const POINTER_VECTOR_OR_ERROR_PROGRAM: &str = r#"INTERFACE Allocator
+    FUNCTION Make(n AS INTEGER) AS POINTER TO FLOAT[] OR Error
+END INTERFACE
+
+CLASS FloatPool IMPLEMENTS Allocator
+    PUBLIC held AS POINTER TO FLOAT[] OR Error = NEW Error("INIT", 1, "init", "empty", "initial")
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Make(n AS INTEGER) AS POINTER TO FLOAT[] OR Error
+        IF n <= 0 THEN
+            RETURN NEW Error("BAD_SIZE", 42, "Make", "size must be positive", "non-positive")
+        END IF
+        LET buf AS POINTER TO FLOAT[] = NEW FLOAT[n]
+        FOR i AS INTEGER = 0 TO n - 1
+            buf[i] = ((i + 1) AS FLOAT) * 1.5
+        END FOR
+        RETURN buf
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeFloats(n AS INTEGER) AS POINTER TO FLOAT[] OR Error
+    IF n <= 0 THEN
+        RETURN NEW Error("BAD_SIZE", 7, "MakeFloats", "invalid length", "non-positive")
+    END IF
+    LET buf AS POINTER TO FLOAT[] = NEW FLOAT[n]
+    FOR i AS INTEGER = 0 TO n - 1
+        buf[i] = ((i + 1) AS FLOAT) * 2.0
+    END FOR
+    RETURN buf
+END FUNCTION
+
+FUNCTION MakeInts(n AS INTEGER) AS POINTER TO INTEGER[] OR Error
+    IF n <= 0 THEN
+        RETURN NEW Error("BAD_INTS", 9, "MakeInts", "invalid length", "non-positive")
+    END IF
+    LET nums AS POINTER TO INTEGER[] = NEW INTEGER[n]
+    FOR i AS INTEGER = 0 TO n - 1
+        nums[i] = (i + 1) * 10
+    END FOR
+    RETURN nums
+END FUNCTION
+
+FUNCTION PassPointerResult(value AS POINTER TO FLOAT[] OR Error) AS POINTER TO FLOAT[] OR Error
+    RETURN value
+END FUNCTION
+
+FUNCTION Describe(value AS POINTER TO FLOAT[] OR Error) AS STRING
+    IF value IS Error THEN
+        RETURN "err:" + STR(value.Code)
+    END IF
+    RETURN "ok:" + STR(LEN(value)) + ":" + STR(value[0])
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET ok AS POINTER TO FLOAT[] OR Error = MakeFloats(3)
+    PRINT ok IS Error, ok IS POINTER TO FLOAT[], ok IS POINTER TO FLOAT[3], ok IS POINTER TO FLOAT[2]
+    IF ok IS Error THEN
+        STOP 1
+    END IF
+    PRINT LEN(ok), ok[0], ok[1], ok[2]
+    ok[1] = 9.5
+    PRINT ok[1]
+
+    LET fail AS POINTER TO FLOAT[] OR Error = MakeFloats(0)
+    PRINT fail IS Error, fail IS POINTER TO FLOAT[]
+    IF fail IS Error THEN
+        PRINT fail.Code
+    END IF
+
+    LET pool AS FloatPool = NEW FloatPool()
+    LET iface AS Allocator = pool
+    LET viaIface AS POINTER TO FLOAT[] OR Error = iface.Make(3)
+    PRINT Describe(viaIface)
+    PRINT Describe(iface.Make(0))
+
+    pool.held = PassPointerResult(viaIface)
+    LET stored AS POINTER TO FLOAT[] OR Error = pool.held
+    IF stored IS POINTER TO FLOAT[] THEN
+        PRINT LEN(stored), stored[2]
+    END IF
+    pool.held = MakeFloats(-1)
+    PRINT Describe(pool.held)
+
+    LET nums AS POINTER TO INTEGER[] OR Error = MakeInts(2)
+    IF nums IS POINTER TO INTEGER[] THEN
+        PRINT LEN(nums), nums[0], nums[1]
+    END IF
+    LET numsErr AS POINTER TO INTEGER[] OR Error = MakeInts(0)
+    IF numsErr IS Error THEN
+        PRINT numsErr.Code
+    END IF
+END FUNCTION
+"#;
+
+#[test]
+fn pointer_vector_or_error_values_and_interface_methods() {
+    let label = "pointer-vector-or-error";
+    let expected = "\
+FALSE TRUE TRUE FALSE
+3 2.0 4.0 6.0
+9.5
+TRUE FALSE
+7
+ok:3:1.5
+err:42
+3 4.5
+err:7
+2 10 20
+9
+";
+    support::assert_all_print(label, POINTER_VECTOR_OR_ERROR_PROGRAM, expected);
+    #[cfg(unix)]
+    {
+        use crate::support::matrix::{Cell, leak_failures};
+        let failures = leak_failures(
+            &[Cell {
+                name: label.to_owned(),
+                source: POINTER_VECTOR_OR_ERROR_PROGRAM.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            "pointer-vector-or-error-asan",
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

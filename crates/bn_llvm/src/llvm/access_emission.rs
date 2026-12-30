@@ -139,22 +139,24 @@ pub(crate) fn lower_access_emission(
                     .values
                     .get(&index)
                     .expect("validated setindex index type");
+                let slot_ty = analysis.symbols.get(symbol);
                 emit_pointer_set_index(
                     text,
                     module,
                     block_id,
                     symbols[symbol],
+                    slot_ty,
                     index,
                     index_ty,
                     *value,
                     value_ty,
                     ty,
                     *previous,
-                    if analysis
-                        .symbols
-                        .get(symbol)
-                        .is_some_and(|ty| is_native_pointer(ty) || is_region_alternative(ty))
-                    {
+                    if slot_ty.is_some_and(|ty| {
+                        is_native_pointer(ty)
+                            || is_region_alternative(ty)
+                            || crate::layout::general_region_member(ty).is_some()
+                    }) {
                         "region"
                     } else {
                         "vector"

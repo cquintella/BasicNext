@@ -213,6 +213,7 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
                 .collect::<Result<Vec<_>, _>>();
             tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
         }),
+        Type::Pointer { .. } => bn_types::pointers::pointer_member_matches(value_ty, test),
         Type::Function {
             parameters,
             return_type,

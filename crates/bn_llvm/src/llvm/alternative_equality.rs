@@ -180,7 +180,11 @@ fn emit_member_equal(
         if has_value {
             extract(text, &name, operand, member);
         } else {
-            let field = if pointer_payload_member(member) { 1 } else { 2 };
+            let field = if pointer_payload_member(member) || crate::layout::region_member(member) {
+                1
+            } else {
+                2
+            };
             text.assign(
                 name.clone(),
                 LlvmInst::extract(layout(), operand.clone(), field),
@@ -206,7 +210,7 @@ fn emit_member_equal(
     } else {
         // An object is its address; an integer, `BOOLEAN`, `DATE` or `TIME`
         // its bits.
-        let ty = if pointer_payload_member(member) {
+        let ty = if pointer_payload_member(member) || crate::layout::region_member(member) {
             Ptr
         } else {
             I64

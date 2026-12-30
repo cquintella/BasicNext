@@ -278,7 +278,9 @@ pub(crate) fn validate_instruction(
                     Type::Vector { .. } => vector_store_supported(container, indices.len(), ty),
                     _ => {
                         indices.len() == 1
-                            && (is_native_pointer(container) || is_region_alternative(container))
+                            && (is_native_pointer(container)
+                                || is_region_alternative(container)
+                                || crate::layout::general_region_member(container).is_some())
                     }
                 })
                 && indices

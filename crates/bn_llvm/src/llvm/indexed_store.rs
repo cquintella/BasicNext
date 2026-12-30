@@ -9,6 +9,7 @@ pub(crate) fn emit_pointer_set_index(
     module: &Module,
     block_id: BlockId,
     symbol_slot: usize,
+    slot_ty: Option<&Type>,
     index: ValueId,
     index_ty: &Type,
     value: ValueId,
@@ -24,7 +25,13 @@ pub(crate) fn emit_pointer_set_index(
     let ok = take_continuation(block_id, state);
     let llvm_elem = llvm_type(elem_ty).expect("validated indexed-store element");
     let slot = O::reg(format!("s{symbol_slot}"));
-    text.assign(format!("setfat{tag}"), I::load(vector_ty(), slot));
+    if let Some(member) = slot_ty.and_then(crate::layout::general_region_member) {
+        let raw = format!("setgen{tag}");
+        text.assign(&raw, I::load(crate::general_alternative::layout(), slot));
+        crate::general_alternative::extract(text, &format!("setfat{tag}"), &O::reg(raw), member);
+    } else {
+        text.assign(format!("setfat{tag}"), I::load(vector_ty(), slot));
+    }
     emit_fat_pointer_store(
         text,
         module,
