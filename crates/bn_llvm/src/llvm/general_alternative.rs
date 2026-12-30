@@ -13,7 +13,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::ir::{
-    CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
+    BinaryOp, CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, Double, Float, I1, I32, I64, Ptr},
 };
 use crate::layout::pointer_payload_member;
@@ -57,6 +57,184 @@ pub(crate) fn stored_member<'a>(from: &'a Type, members: &'a [Type]) -> &'a Type
     })
 }
 
+/// The payload of a general alternative holding `POINTER TO VOID`: the
+/// length in the low 32 bits and the allocation's element code above it.
+const REGION_PAYLOAD_CODE_SHIFT: i64 = 32;
+
+fn pack_region_payload(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    length: LlvmOperand,
+    code: LlvmOperand,
+) -> LlvmOperand {
+    let length64 = format!("{name}_length64");
+    text.assign(&length64, LlvmInst::cast(CastOp::ZExt, I32, length, I64));
+    let code64 = format!("{name}_code64");
+    text.assign(&code64, LlvmInst::cast(CastOp::ZExt, I32, code, I64));
+    let code_high = format!("{name}_codehigh");
+    text.assign(
+        &code_high,
+        LlvmInst::binary(
+            BinaryOp::Shl,
+            I64,
+            LlvmOperand::reg(&code64),
+            LlvmOperand::int(REGION_PAYLOAD_CODE_SHIFT),
+        ),
+    );
+    let packed = format!("{name}_packed");
+    text.assign(
+        &packed,
+        LlvmInst::binary(
+            BinaryOp::Or,
+            I64,
+            LlvmOperand::reg(&length64),
+            LlvmOperand::reg(&code_high),
+        ),
+    );
+    LlvmOperand::reg(&packed)
+}
+
+fn opaque_length(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    payload: &LlvmOperand,
+) -> LlvmOperand {
+    let truncated = format!("{name}_len");
+    text.assign(
+        &truncated,
+        LlvmInst::cast(CastOp::Trunc, I64, payload.clone(), I32),
+    );
+    LlvmOperand::reg(&truncated)
+}
+
+fn opaque_code(text: &mut crate::ir::LlvmModule, name: &str, payload: &LlvmOperand) -> LlvmOperand {
+    let shifted = format!("{name}_shift");
+    text.assign(
+        &shifted,
+        LlvmInst::binary(
+            BinaryOp::LShr,
+            I64,
+            payload.clone(),
+            LlvmOperand::int(REGION_PAYLOAD_CODE_SHIFT),
+        ),
+    );
+    let code = format!("{name}_code");
+    text.assign(
+        &code,
+        LlvmInst::cast(CastOp::Trunc, I64, LlvmOperand::reg(&shifted), I32),
+    );
+    LlvmOperand::reg(&code)
+}
+
+/// The member of `to` that holds `from`: the same member, the numeric member
+/// a literal takes, or the opaque pointer a typed pointer widens to.
+fn target_member(from: &Type, to: &[Type]) -> Type {
+    let stored = stored_member(from, to);
+    if to.contains(stored) {
+        return stored.clone();
+    }
+    if matches!(from, Type::Pointer { .. })
+        && let Some(opaque) = to
+            .iter()
+            .find(|member| crate::layout::opaque_pointer_member(member))
+    {
+        return opaque.clone();
+    }
+    stored.clone()
+}
+
+/// One general alternative widens into another unchanged when every member
+/// code is kept. A typed pointer region that becomes `POINTER TO VOID` instead
+/// rewrites its tag and packs the element code with the length.
+fn widen_general_general(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    operand: LlvmOperand,
+    from: &[Type],
+    to: &[Type],
+) -> LlvmOperand {
+    let reg = |suffix: &str| format!("{name}_{suffix}");
+    let (Some(source_pointer), Some(opaque_target)) = (
+        from.iter()
+            .find(|member| matches!(member, Type::Pointer { .. })),
+        to.iter()
+            .find(|member| crate::layout::opaque_pointer_member(member)),
+    ) else {
+        return operand;
+    };
+    if crate::layout::opaque_pointer_member(source_pointer) {
+        return operand;
+    }
+    let source_code = match source_pointer {
+        Type::Pointer { element, .. } => member_code(element).unwrap_or(0),
+        _ => 0,
+    };
+    text.assign(reg("tag"), LlvmInst::extract(layout(), operand.clone(), 0));
+    text.assign(reg("ptr"), LlvmInst::extract(layout(), operand.clone(), 1));
+    text.assign(reg("payload"), LlvmInst::extract(layout(), operand, 2));
+    text.assign(
+        reg("source"),
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            I32,
+            LlvmOperand::reg(reg("tag")),
+            tag(source_pointer),
+        ),
+    );
+    let source_payload = LlvmOperand::reg(reg("payload"));
+    let source_length = opaque_length(text, &reg("region"), &source_payload);
+    let packed = pack_region_payload(
+        text,
+        &reg("region"),
+        source_length,
+        LlvmOperand::int(i64::from(source_code)),
+    );
+    text.assign(
+        reg("newtag"),
+        LlvmInst::select(
+            LlvmOperand::reg(reg("source")),
+            I32,
+            tag(opaque_target),
+            LlvmOperand::reg(reg("tag")),
+        ),
+    );
+    text.assign(
+        reg("newpayload"),
+        LlvmInst::select(LlvmOperand::reg(reg("source")), I64, packed, source_payload),
+    );
+    text.assign(
+        reg("withtag"),
+        LlvmInst::insert(
+            layout(),
+            LlvmOperand::undef(),
+            I32,
+            LlvmOperand::reg(reg("newtag")),
+            0,
+        ),
+    );
+    text.assign(
+        reg("withptr"),
+        LlvmInst::insert(
+            layout(),
+            LlvmOperand::reg(reg("withtag")),
+            Ptr,
+            LlvmOperand::reg(reg("ptr")),
+            1,
+        ),
+    );
+    text.assign(
+        name,
+        LlvmInst::insert(
+            layout(),
+            LlvmOperand::reg(reg("withptr")),
+            I64,
+            LlvmOperand::reg(reg("newpayload")),
+            2,
+        ),
+    );
+    LlvmOperand::reg(name)
+}
+
 /// Converts `operand`, of type `from`, into the general alternative `to`.
 /// Registers are named `{name}_…`; the result is the converted operand.
 pub(crate) fn wrap(
@@ -66,21 +244,67 @@ pub(crate) fn wrap(
     from: &Type,
     to: &[Type],
 ) -> LlvmOperand {
-    if general_alternative(from).is_some() {
+    if let Some(from_members) = general_alternative(from) {
         // Codes are stable, so one general alternative widens into another
-        // unchanged.
-        return operand;
+        // unchanged unless a pointer member becomes opaque.
+        if from_members.iter().all(|from_member| {
+            to.iter()
+                .any(|to_member| member_code(from_member) == member_code(to_member))
+        }) {
+            return operand;
+        }
+        return widen_general_general(text, name, operand, from_members, to);
     }
     if let Type::Alternative(members) = from {
         return widen_dedicated(text, name, operand, from, members);
     }
-    let member = stored_member(from, to);
+    let member = target_member(from, to);
+    let member = &member;
     let reg = |suffix: &str| format!("{name}_{suffix}");
     let source = llvm_type(from);
     let (pointer, payload) = match member {
         Type::String => (operand, LlvmOperand::int(0)),
         Type::Function { .. } => (operand, function_signature_operand(member)),
         _ if pointer_payload_member(member) => (operand, LlvmOperand::int(0)),
+        _ if crate::layout::opaque_pointer_member(member) => {
+            let (pointer, length, code) = match from {
+                Type::Pointer { element, .. } if matches!(element.as_ref(), Type::Named(name) if name == "VOID") =>
+                {
+                    let region = crate::layout::region_ty();
+                    text.assign(
+                        reg("ptr"),
+                        LlvmInst::extract(region.clone(), operand.clone(), 0),
+                    );
+                    text.assign(
+                        reg("len"),
+                        LlvmInst::extract(region.clone(), operand.clone(), 1),
+                    );
+                    text.assign(reg("code"), LlvmInst::extract(region, operand, 2));
+                    (
+                        LlvmOperand::reg(reg("ptr")),
+                        LlvmOperand::reg(reg("len")),
+                        LlvmOperand::reg(reg("code")),
+                    )
+                }
+                Type::Pointer { element, .. } => {
+                    let vector = LlvmType::struct_of([Ptr, I32]);
+                    text.assign(
+                        reg("ptr"),
+                        LlvmInst::extract(vector.clone(), operand.clone(), 0),
+                    );
+                    text.assign(reg("len"), LlvmInst::extract(vector, operand, 1));
+                    let code = member_code(element).unwrap_or(0);
+                    (
+                        LlvmOperand::reg(reg("ptr")),
+                        LlvmOperand::reg(reg("len")),
+                        LlvmOperand::int(i64::from(code)),
+                    )
+                }
+                _ => (operand, LlvmOperand::int(0), LlvmOperand::int(0)),
+            };
+            let packed = pack_region_payload(text, &reg("region"), length, code);
+            (pointer, packed)
+        }
         _ if vector_member(member) || region_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
@@ -562,6 +786,41 @@ pub(crate) fn extract(
         _ if pointer_payload_member(member) => {
             text.assign(dest, LlvmInst::extract(layout(), operand.clone(), 1));
         }
+        _ if crate::layout::opaque_pointer_member(member) => {
+            let region = crate::layout::region_ty();
+            text.assign(
+                reg("opaqueptr"),
+                LlvmInst::extract(layout(), operand.clone(), 1),
+            );
+            text.assign(reg("opaquepayload"), payload());
+            let packed = LlvmOperand::reg(reg("opaquepayload"));
+            let length = opaque_length(text, &reg("opaque"), &packed);
+            let code = opaque_code(text, &reg("opaque"), &packed);
+            text.assign(
+                reg("opaque0"),
+                LlvmInst::insert(
+                    region.clone(),
+                    LlvmOperand::undef(),
+                    Ptr,
+                    LlvmOperand::reg(reg("opaqueptr")),
+                    0,
+                ),
+            );
+            text.assign(
+                reg("opaque1"),
+                LlvmInst::insert(
+                    region.clone(),
+                    LlvmOperand::reg(reg("opaque0")),
+                    I32,
+                    length,
+                    1,
+                ),
+            );
+            text.assign(
+                dest,
+                LlvmInst::insert(region, LlvmOperand::reg(reg("opaque1")), I32, code, 2),
+            );
+        }
         _ if vector_member(member) || region_member(member) => {
             let vec_layout = LlvmType::struct_of([Ptr, I32]);
             text.assign(
@@ -798,56 +1057,141 @@ pub(crate) fn emit_is(
             );
             return;
         }
-        let Some(member) = members.iter().find(|member| {
-            matches!(member, Type::Pointer { .. })
-                && bn_types::pointers::pointer_element_matches(member, test_name)
-        }) else {
-            text.assign(
-                format!("v{id}"),
-                LlvmInst::icmp(
-                    ICmpCond::Eq,
-                    I32,
-                    LlvmOperand::reg(reg("tag")),
-                    LlvmOperand::int(-1),
-                ),
-            );
-            return;
-        };
         let expected_length = match spec.length {
             bn_types::PointerLength::Fixed(length) => Some(length),
             bn_types::PointerLength::One => Some(1),
             bn_types::PointerLength::Dynamic => None,
         };
-        if let Some(length) = expected_length {
+        if let Some(member) = members.iter().find(|member| {
+            matches!(member, Type::Pointer { .. })
+                && bn_types::pointers::pointer_element_matches(member, test_name)
+        }) {
+            if let Some(length) = expected_length {
+                text.assign(
+                    reg("tagmatch"),
+                    LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+                );
+                text.assign(reg("len"), LlvmInst::extract(layout(), value_reg(left), 2));
+                let wide = i64::try_from(length).unwrap_or(i64::MAX);
+                text.assign(
+                    reg("lenmatch"),
+                    LlvmInst::icmp(
+                        ICmpCond::Eq,
+                        I64,
+                        LlvmOperand::reg(reg("len")),
+                        LlvmOperand::int(wide),
+                    ),
+                );
+                text.assign(
+                    format!("v{id}"),
+                    LlvmInst::binary(
+                        crate::ir::BinaryOp::And,
+                        I1,
+                        LlvmOperand::reg(reg("tagmatch")),
+                        LlvmOperand::reg(reg("lenmatch")),
+                    ),
+                );
+                return;
+            }
             text.assign(
-                reg("tagmatch"),
+                format!("v{id}"),
                 LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
             );
-            text.assign(reg("len"), LlvmInst::extract(layout(), value_reg(left), 2));
-            let wide = i64::try_from(length).unwrap_or(i64::MAX);
+            return;
+        }
+        if let Some(member) = members
+            .iter()
+            .find(|member| crate::layout::opaque_pointer_member(member))
+        {
             text.assign(
-                reg("lenmatch"),
+                reg("payload"),
+                LlvmInst::extract(layout(), value_reg(left), 2),
+            );
+            let packed = LlvmOperand::reg(reg("payload"));
+            let length = opaque_length(text, &reg("oplen"), &packed);
+            let code = opaque_code(text, &reg("opcode"), &packed);
+            let expected_code =
+                bn_types::alternatives::member_code(&spec.element).unwrap_or(u32::MAX);
+            text.assign(
+                reg("optag"),
+                LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+            );
+            text.assign(
+                reg("opptr"),
+                LlvmInst::extract(layout(), value_reg(left), 1),
+            );
+            text.assign(
+                reg("opnonnull"),
                 LlvmInst::icmp(
-                    ICmpCond::Eq,
-                    I64,
-                    LlvmOperand::reg(reg("len")),
-                    LlvmOperand::int(wide),
+                    ICmpCond::Ne,
+                    Ptr,
+                    LlvmOperand::reg(reg("opptr")),
+                    LlvmOperand::null(),
                 ),
             );
             text.assign(
-                format!("v{id}"),
+                reg("opcodeok"),
+                LlvmInst::icmp(
+                    ICmpCond::Eq,
+                    I32,
+                    code,
+                    LlvmOperand::int(i64::from(expected_code)),
+                ),
+            );
+            text.assign(
+                reg("opbase"),
                 LlvmInst::binary(
                     crate::ir::BinaryOp::And,
                     I1,
-                    LlvmOperand::reg(reg("tagmatch")),
-                    LlvmOperand::reg(reg("lenmatch")),
+                    LlvmOperand::reg(reg("optag")),
+                    LlvmOperand::reg(reg("opnonnull")),
                 ),
             );
+            text.assign(
+                reg("opheld"),
+                LlvmInst::binary(
+                    crate::ir::BinaryOp::And,
+                    I1,
+                    LlvmOperand::reg(reg("opbase")),
+                    LlvmOperand::reg(reg("opcodeok")),
+                ),
+            );
+            if let Some(expected_len) = expected_length {
+                let wide = i64::try_from(expected_len).unwrap_or(i64::MAX);
+                text.assign(
+                    reg("oplenok"),
+                    LlvmInst::icmp(ICmpCond::Eq, I32, length, LlvmOperand::int(wide)),
+                );
+                text.assign(
+                    format!("v{id}"),
+                    LlvmInst::binary(
+                        crate::ir::BinaryOp::And,
+                        I1,
+                        LlvmOperand::reg(reg("opheld")),
+                        LlvmOperand::reg(reg("oplenok")),
+                    ),
+                );
+            } else {
+                text.assign(
+                    format!("v{id}"),
+                    LlvmInst::binary(
+                        crate::ir::BinaryOp::Or,
+                        I1,
+                        LlvmOperand::reg(reg("opheld")),
+                        LlvmOperand::bool(false),
+                    ),
+                );
+            }
             return;
         }
         text.assign(
             format!("v{id}"),
-            LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+            LlvmInst::icmp(
+                ICmpCond::Eq,
+                I32,
+                LlvmOperand::reg(reg("tag")),
+                LlvmOperand::int(-1),
+            ),
         );
         return;
     }

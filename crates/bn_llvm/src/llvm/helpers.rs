@@ -97,6 +97,12 @@ pub(crate) fn coerce_to_type(
     let from_llvm = llvm_type(from).expect("validated coerce source");
     let to_llvm = llvm_type(to).expect("validated coerce target");
     if from_llvm == to_llvm {
+        if matches!(from, Type::Alternative(_))
+            && matches!(to, Type::Alternative(_))
+            && let Some(converted) = crate::alternatives::construct(text, module, value, from, to)
+        {
+            return converted;
+        }
         return crate::ir::LlvmOperand::reg(format!("v{}", value.0));
     }
     if from_llvm == crate::layout::handle_result_ty() && to_llvm == LlvmType::Ptr {

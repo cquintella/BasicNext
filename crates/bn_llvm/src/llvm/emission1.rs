@@ -616,7 +616,7 @@ pub(crate) fn lower_scalar_instruction(
                     slot_ty,
                     state,
                 )
-            } else if value_llvm != slot_llvm {
+            } else if value_llvm != slot_llvm || value_ty != slot_ty {
                 coerce_to_type(text, module, *value, value_ty, slot_ty)
             } else {
                 O::reg(format!("v{}", value.0))

@@ -228,3 +228,132 @@ FALSE TRUE
 ",
     );
 }
+
+const OPAQUE_POINTER_RESULT_CONVERSION_PROGRAM: &str = r#"FUNCTION MakeInts(n AS INTEGER) AS POINTER TO INTEGER[] OR Error
+    IF n <= 0 THEN
+        RETURN NEW Error("BAD", 9, "MakeInts", "invalid length", "non-positive")
+    END IF
+    LET nums AS POINTER TO INTEGER[] = NEW INTEGER[n]
+    FOR i AS INTEGER = 0 TO n - 1
+        nums[i] = 5 + i
+    END FOR
+    RETURN nums
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET typed AS POINTER TO INTEGER[] OR Error = MakeInts(2)
+    LET wide AS POINTER TO VOID OR Error = typed
+    PRINT wide IS POINTER TO VOID, wide IS POINTER TO INTEGER[], wide IS POINTER TO INTEGER[2], wide IS POINTER TO INTEGER[3], wide IS POINTER TO FLOAT64[], wide IS Error
+    IF wide IS POINTER TO VOID AS opaque THEN
+        PRINT LEN(opaque)
+        LET back AS POINTER TO INTEGER[] = opaque
+        PRINT LEN(back), back[0], back[1]
+    END IF
+
+    LET failed AS POINTER TO INTEGER[] OR Error = MakeInts(0)
+    LET wideErr AS POINTER TO VOID OR Error = failed
+    PRINT wideErr IS POINTER TO VOID, wideErr IS POINTER TO INTEGER[], wideErr IS Error
+    IF wideErr IS Error AS e THEN
+        PRINT e.Code, e.Message
+    END IF
+END FUNCTION
+"#;
+
+#[test]
+fn opaque_pointer_result_conversion_matches_all_backends() {
+    support::assert_all_print(
+        "opaque-pointer-result-conversion",
+        OPAQUE_POINTER_RESULT_CONVERSION_PROGRAM,
+        "\
+TRUE TRUE TRUE FALSE FALSE FALSE
+2
+2 5 6
+FALSE FALSE TRUE
+9 invalid length
+",
+    );
+}
+
+#[test]
+fn opaque_pointer_result_conversion_traps_match_all_backends() {
+    use std::{fs, process::Command, time::Duration};
+
+    let time_limit = Duration::from_secs(60);
+    for (label, code, program) in [
+        (
+            "opaque-alternative-type",
+            "POINTER_TYPE_MISMATCH",
+            r#"FUNCTION Start() AS VOID
+    LET typed AS POINTER TO INTEGER[] OR Error = NEW INTEGER[3]
+    LET wide AS POINTER TO VOID OR Error = typed
+    IF wide IS POINTER TO VOID AS opaque THEN
+        LET bad AS POINTER TO FLOAT64[] = opaque
+        PRINT LEN(bad)
+    END IF
+END FUNCTION
+"#,
+        ),
+        (
+            "opaque-alternative-length",
+            "POINTER_LENGTH_MISMATCH",
+            r#"FUNCTION Start() AS VOID
+    LET typed AS POINTER TO INTEGER[] OR Error = NEW INTEGER[3]
+    LET wide AS POINTER TO VOID OR Error = typed
+    IF wide IS POINTER TO VOID AS opaque THEN
+        LET bad AS POINTER TO INTEGER[2] = opaque
+        PRINT LEN(bad)
+    END IF
+END FUNCTION
+"#,
+        ),
+    ] {
+        let directory = support::TestDir::new(label).expect("create directory");
+        let source = directory.join("main.bn");
+        fs::write(&source, program).expect("write program");
+        let interpreted = support::run(support::bni().arg("run").arg(&source), None, time_limit)
+            .expect("run bni");
+        assert_eq!(interpreted.status.code(), Some(1), "{label}: bni status");
+        let stderr = String::from_utf8_lossy(&interpreted.stderr);
+        let runtime_error = stderr
+            .find("error[")
+            .map_or(String::new(), |start| stderr[start..].to_owned());
+        assert!(
+            runtime_error.contains(code),
+            "{label}: expected {code} in {runtime_error}"
+        );
+        for options in [&[][..], &["--dynamic-libraries"][..]] {
+            let artifact = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+            let build = support::run(
+                support::bnc()
+                    .args(options)
+                    .arg(&source)
+                    .arg("-o")
+                    .arg(&artifact),
+                None,
+                time_limit,
+            )
+            .expect("run bnc");
+            assert!(
+                build.status.success(),
+                "{label}: bnc {options:?}: {}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+            let native = support::run(&mut Command::new(&artifact), None, time_limit)
+                .expect("run native binary");
+            assert_eq!(
+                native.status.code(),
+                Some(1),
+                "{label}: native {options:?} status"
+            );
+            assert_eq!(
+                native.stdout, interpreted.stdout,
+                "{label}: native {options:?} stdout"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&native.stderr),
+                runtime_error,
+                "{label}: native {options:?} stderr"
+            );
+        }
+    }
+}

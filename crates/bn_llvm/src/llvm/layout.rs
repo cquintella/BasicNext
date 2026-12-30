@@ -575,6 +575,7 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
                 || pointer_payload_member(member)
                 || vector_member(member)
                 || region_member(member)
+                || opaque_pointer_member(member)
         })
 }
 
@@ -589,6 +590,14 @@ pub(crate) fn vector_member(member: &Type) -> bool {
 
 pub(crate) fn region_member(member: &Type) -> bool {
     matches!(member, Type::Pointer { .. }) && llvm_type(member) == Some(vector_ty())
+}
+
+/// `POINTER TO VOID`, the opaque pointer whose descriptor is `{ ptr, i32, i32 }`.
+pub(crate) fn opaque_pointer_member(member: &Type) -> bool {
+    matches!(
+        member,
+        Type::Pointer { element, .. } if matches!(element.as_ref(), Type::Named(name) if name == "VOID")
+    )
 }
 
 /// The `POINTER TO T[]` member of a general alternative (`{ i32, ptr, i64 }`),
