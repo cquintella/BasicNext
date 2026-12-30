@@ -12,7 +12,7 @@ use super::arc_ops::{self, Ownership};
 use super::arc_runtime::{FAILING_GLOBAL, struct_destroy_storage_witness_name};
 use super::{
     EmissionState, Function, Instruction, LoweringAnalysis, Module, Type, llvm_type, runtime_abi,
-    static_global_name, struct_owner, vtables,
+    static_global_name, vtables,
 };
 use crate::ir::{
     ICmpCond, InstSink as _, LlvmFunction, LlvmInst as I, LlvmOperand as O, LlvmType as T,
@@ -100,7 +100,11 @@ fn owning_statics(
             continue;
         };
         let bn_ir::StaticRef { class, field } = &**target;
-        if arc_ops::holds_references(module, ty) && !module.static_is_weak(class, field) {
+        let owns_struct_storage = crate::alternative_structs::storage_owner(module, ty)
+            .is_some_and(|owner| !crate::layout::struct_managed_fields(module, &owner).is_empty());
+        if (arc_ops::holds_references(module, ty) || owns_struct_storage)
+            && !module.static_is_weak(class, field)
+        {
             let global = static_global_name(class, field);
             fields.insert(global.trim_start_matches('@').to_owned(), ty.clone());
         }
@@ -125,11 +129,14 @@ fn emit_statics_release(
         let held = format!("static{index}");
         text.assign(&held, I::load(value_ty, O::global(global)));
         let held = O::reg(held);
-        arc_ops::emit_ownership(text, module, Ownership::Release, ty, &held, &mut state);
-        if let Some(owner) = struct_owner(module, ty) {
+        if arc_ops::holds_references(module, ty) {
+            arc_ops::emit_ownership(text, module, Ownership::Release, ty, &held, &mut state);
+        }
+        if let Some(owner) = crate::alternative_structs::storage_owner(module, ty) {
             // The buffers of the vectors inside the `STRUCT`.
             let dispose = struct_destroy_storage_witness_name(&owner);
-            text.emit(I::call(T::Void, &dispose, vec![(T::Ptr, held)]));
+            let pointer = crate::alternative_structs::payload(text, ty, &held);
+            text.emit(I::call(T::Void, &dispose, vec![(T::Ptr, pointer)]));
         } else if let Some(elements) = super::struct_elements::elements(module, ty) {
             let start = format!("static{index}_elements");
             text.assign(&start, I::extract(crate::layout::vector_ty(), held, 0));

@@ -429,7 +429,7 @@ pub(crate) fn cleanup_owned_memory(
         reason = "collected, then sorted by symbol id below"
     )]
     for (symbol, ty) in &analysis.symbols {
-        if let Some(owner) = struct_owner(module, ty) {
+        if let Some(owner) = crate::alternative_structs::storage_owner(module, ty) {
             struct_symbols.push((symbol.0, *symbol, owner));
         }
     }
