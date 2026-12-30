@@ -1,6 +1,8 @@
 # frontend texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
+lexer.encoding.invalid = invalid UTF-8 byte sequence
+lexer.encoding.expected = UTF-8 source text
 lexer.escape.unsupported = unsupported string escape; use \\", \\\\, \\n, \\t, or \\r
 
 # Messages moved out of Rust source (text-literal gate).

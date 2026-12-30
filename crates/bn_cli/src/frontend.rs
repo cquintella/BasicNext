@@ -11,7 +11,7 @@ use std::{
 use bn_frontend::{
     frontend_session::FrontendSession,
     lexer::lex,
-    module_graph::{read_source_text, source_too_large},
+    module_graph::{invalid_source_encoding, read_source_text, source_too_large},
     prepare::{PrepareError, Prepared, prepare},
     token::Token,
 };
@@ -47,6 +47,15 @@ pub(crate) fn read_source(options: &Options) -> Result<(SourceFile, Vec<Token>),
             ));
         }
         Err(error) => {
+            if let Some(encoding) = invalid_source_encoding(&options.path, &error) {
+                return Err(emit_frontend_error(
+                    &encoding.diagnostic,
+                    &encoding.source,
+                    options,
+                    "parse",
+                    None,
+                ));
+            }
             eprintln!("error: cannot read {}: {error}", options.path);
             return Err(tool_error());
         }

@@ -22,6 +22,9 @@ use crate::{
 
 pub use crate::types::ModuleId;
 
+mod source_text;
+pub use source_text::{invalid_source_encoding, read_source_text};
+
 /// The environment variable that names the standard-library home.
 const BN_HOME_VARIABLE: &str = "BN_HOME";
 const MODULE_LIMIT_CODE: &str = "MODULE_LIMIT";
@@ -675,34 +678,9 @@ fn read_source(
                 revision: snapshot.revision,
             })
         }
-        Err(error) => Err(module_not_found(&name, importer, &error)),
+        Err(error) => Err(invalid_source_encoding(&name, &error)
+            .unwrap_or_else(|| module_not_found(&name, importer, &error))),
     }
-}
-
-/// The text of `path`, or `None` when the file holds more than
-/// `bn_limits::source::SOURCE_BYTES` bytes. The size is checked on the open
-/// descriptor and the read is capped one byte past the ceiling, so a file
-/// that grows after the check is still refused without buffering it whole.
-///
-/// # Errors
-///
-/// The open or read error, or `InvalidData` when the text is not UTF-8.
-pub fn read_source_text(path: &Path) -> std::io::Result<Option<String>> {
-    use std::io::Read as _;
-    let limit = bn_limits::source::SOURCE_BYTES;
-    let cap = u64::try_from(limit).unwrap_or(u64::MAX);
-    let file = fs::File::open(path)?;
-    if file.metadata()?.len() > cap {
-        return Ok(None);
-    }
-    let mut bytes = Vec::new();
-    file.take(cap.saturating_add(1)).read_to_end(&mut bytes)?;
-    if bytes.len() > limit {
-        return Ok(None);
-    }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 /// `SOURCE_TOO_LARGE` for the file `name`, at the importing span when an

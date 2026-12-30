@@ -119,3 +119,34 @@ fn an_imported_module_over_the_ceiling_is_source_too_large() {
     let entry = write(&directory, "main.bn", IMPORTER);
     assert_refused_everywhere(&directory, &entry);
 }
+
+#[test]
+fn invalid_utf8_is_a_lexical_error_in_the_file_that_contains_it() {
+    let directory = TestDir::new("source-invalid-utf8").expect("directory");
+    let invalid = directory.join("Bad.bn");
+    let mut bytes = "\n// café ".as_bytes().to_vec();
+    bytes.push(0xff);
+    fs::write(&invalid, bytes).expect("write invalid source");
+    let importer = write(&directory, "main.bn", &IMPORTER.replace("Big", "Bad"));
+    let interpreter: fn() -> Command = bni;
+    for entry in [&invalid, &importer] {
+        for (tool, args) in [
+            (interpreter, &["check"][..]),
+            (bnc, &["--emit", "ast"][..]),
+            (bnc, &["--dynamic-libraries", "--emit", "ast"][..]),
+        ] {
+            let mut result = run(tool().args(args).arg(entry), None, TIMEOUT).expect("run CLI");
+            result.accept_expected_status();
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.code(), Some(1), "{stderr}");
+            assert!(stderr.contains("error[E0001]"), "{stderr}");
+            assert!(stderr.contains("Bad.bn:2:9"), "{stderr}");
+            assert!(stderr.contains("UTF-8"), "{stderr}");
+            assert!(
+                stderr.contains("= cause:") && stderr.contains("= help:"),
+                "{stderr}"
+            );
+            assert!(result.stdout.is_empty(), "{stderr}");
+        }
+    }
+}
