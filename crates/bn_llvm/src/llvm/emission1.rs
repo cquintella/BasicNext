@@ -257,22 +257,36 @@ pub(crate) fn lower_scalar_instruction(
                 O::reg(format!("dynveclen64_{dest}"))
             };
 
-            let elem_bytes = u64::from(
-                llvm_storage_layout(module, element)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{}",
-                            bn_catalog::text("llvm", "msg.validated_vector_element_type")
-                        )
-                    })
-                    .0,
-            );
+            let struct_elem_owner = struct_owner(module, element);
+            let elem_bytes = if let Some(owner) = &struct_elem_owner {
+                struct_elements::dynamic_element_stride(module, owner)
+            } else {
+                u64::from(
+                    llvm_storage_layout(module, element)
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{}",
+                                bn_catalog::text("llvm", "msg.validated_vector_element_type")
+                            )
+                        })
+                        .0,
+                )
+            };
 
             // Free any previous buffer owned by this Default site (e.g. inside a loop)
             let owned_slot = O::reg(format!("dynvecowned{dest}"));
             let prev_ptr = format!("dynvecprev{dest}");
             text.assign(&prev_ptr, I::load(T::Ptr, owned_slot.clone()));
-            text.emit(I::call(T::Void, "free", vec![(T::Ptr, O::reg(prev_ptr))]));
+            if let Some(owner) = &struct_elem_owner {
+                let len_slot = O::reg(format!("dynveclen{dest}"));
+                let prev_len = format!("dynvecprevlen{dest}");
+                text.assign(&prev_len, I::load(T::I64, len_slot.clone()));
+                struct_elements::emit_dynamic_free(text, owner, O::reg(prev_ptr), O::reg(prev_len));
+                text.emit(I::store(T::I64, O::int(0), len_slot));
+            } else {
+                text.emit(I::call(T::Void, "free", vec![(T::Ptr, O::reg(prev_ptr))]));
+            }
+            text.emit(I::store(T::Ptr, O::null(), owned_slot.clone()));
 
             // Allocate zero-initialized buffer on the heap via calloc(len_i64, elem_bytes)
             text.assign(
@@ -311,9 +325,18 @@ pub(crate) fn lower_scalar_instruction(
             text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
 
             // calloc's zero bits are the default of every admitted element
-            // but STRING, which defaults to "" as a scalar STRING does: one
-            // loop stores the immortal empty payload in every slot.
-            if **element == Type::String {
+            // except STRING (immortal empty payload) and STRUCT (link element
+            // pointers to inline bytes and run each element's default).
+            if let Some(owner) = &struct_elem_owner {
+                text.emit(I::store(
+                    T::I64,
+                    len_i64.clone(),
+                    O::reg(format!("dynveclen{dest}")),
+                ));
+                struct_elements::emit_dynamic_default(
+                    text, module, owner, dest, &buf_reg, &len_i64, state,
+                );
+            } else if **element == Type::String {
                 let tag = format!("dynvecdefstring{dest}");
                 super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
                     let slot = format!("{tag}_slot");

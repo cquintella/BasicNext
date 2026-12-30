@@ -425,6 +425,11 @@ pub(crate) fn emit_function(
             dynamic_vector_defaults.sort_by_key(|value| value.0);
             for value in dynamic_vector_defaults {
                 emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
+                if let Some(Type::Vector { element, .. }) = analysis.values.get(&value)
+                    && struct_owner(module, element).is_some()
+                {
+                    emit_flag_slot(text, &format!("dynveclen{}", value.0), T::I64, O::int(0));
+                }
             }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();
             multi_defs.sort_by_key(|value| value.0);

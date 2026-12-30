@@ -467,7 +467,18 @@ pub(crate) fn cleanup_owned_memory(
         let pointer = format!("dynvecfree{cleanup}_{}", value.0);
         let load = LlvmInst::load(LlvmType::Ptr, reg(format!("dynvecowned{}", value.0)));
         text.assign(pointer.clone(), load);
-        free(text, pointer);
+        if let Some(Type::Vector { element, .. }) = analysis.values.get(&value)
+            && let Some(owner) = struct_owner(module, element)
+        {
+            let count = format!("dynvecfreelen{cleanup}_{}", value.0);
+            text.assign(
+                count.clone(),
+                LlvmInst::load(LlvmType::I64, reg(format!("dynveclen{}", value.0))),
+            );
+            struct_elements::emit_dynamic_free(text, &owner, reg(pointer), reg(count));
+        } else {
+            free(text, pointer);
+        }
     }
 }
 

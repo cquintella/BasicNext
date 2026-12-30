@@ -542,3 +542,179 @@ fn a_store_into_a_field_of_an_element_ends_what_it_replaces() {
         &["end p", "end q", "end p", "end q", "end b"],
     );
 }
+
+const DYNAMIC_STRUCT_VECTOR_PROGRAM: &str = r#"CLASS Tag
+    PUBLIC name AS STRING
+    PUBLIC FUNCTION CONSTRUCTOR(name AS STRING)
+        SELF.name = name
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT "end " + SELF.name
+    END FUNCTION
+END CLASS
+
+STRUCT Pair
+    a AS INTEGER = 1
+    b AS INTEGER = 3
+END STRUCT
+
+STRUCT Pack
+    nums AS INTEGER[2] = [11, 22]
+    word AS STRING = "w"
+END STRUCT
+
+STRUCT One
+    tag AS Tag = NEW Tag("one")
+END STRUCT
+
+STRUCT Tags
+    cells AS Tag[2] = [NEW Tag("a"), NEW Tag("b")]
+END STRUCT
+
+FUNCTION MakePack(label AS STRING, x AS INTEGER, y AS INTEGER) AS Pack
+    LET p AS Pack
+    p.word = label + "!"
+    p.nums = [x, y]
+    RETURN p
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET zero AS INTEGER = 0
+    LET empty AS Pair[zero]
+    LET emptyPacks AS Pack[zero]
+    PRINT LEN(empty), LEN(emptyPacks)
+
+    LET n AS INTEGER = 3
+    LET pairs AS Pair[n]
+    pairs[1].a = 10
+    LET other AS Pair
+    other.a = 7
+    other.b = 8
+    pairs[2] = other
+    other.a = 99
+    PRINT LEN(pairs), pairs[0].a, pairs[0].b, pairs[1].a, pairs[2].a, pairs[2].b
+
+    LET packs AS Pack[n]
+    packs[0].word = "p" + "0"
+    packs[0].nums[0] = 44
+    packs[1] = MakePack("p1", 55, 66)
+    PRINT packs[0].word, packs[0].nums[0], packs[0].nums[1]
+    PRINT packs[1].word, packs[1].nums[0], packs[1].nums[1]
+    PRINT packs[2].word, packs[2].nums[0], packs[2].nums[1]
+
+    FOR k AS INTEGER = 1 TO 2
+        LET loopPacks AS Pack[k]
+        loopPacks[0].word = "loop" + STR(k)
+        loopPacks[0].nums[1] = k * 10
+        LET loopOnes AS One[k]
+        PRINT loopPacks[0].word, loopPacks[0].nums[1], LEN(loopOnes)
+    END FOR
+
+    LET m AS INTEGER = 2
+    LET tags AS Tags[m]
+    tags[0].cells[0] = NEW Tag("first")
+    PRINT tags[0].cells[0].name, tags[1].cells[1].name
+    PRINT "last"
+END FUNCTION
+"#;
+
+#[test]
+fn dynamic_struct_vector_defaults_updates_and_destruction() {
+    let label = "dynamic-struct-vector";
+    let expected = "\
+0 0
+3 1 3 10 7 8
+p0 44 22
+p1! 55 66
+w 11 22
+loop1 10 1
+end one
+loop2 20 2
+end one
+end one
+end a
+first b
+last
+end first
+end b
+end a
+end b
+";
+    support::assert_all_print(label, DYNAMIC_STRUCT_VECTOR_PROGRAM, expected);
+    #[cfg(unix)]
+    {
+        use support::matrix::{Cell, leak_failures};
+        let failures = leak_failures(
+            &[Cell {
+                name: label.to_owned(),
+                source: DYNAMIC_STRUCT_VECTOR_PROGRAM.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            label,
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
+
+#[test]
+fn dynamic_struct_vector_negative_bounds_and_overflow() {
+    let cases = [
+        (
+            "dyn-struct-neg-len",
+            "STRUCT Pair\n    a AS INTEGER = 1\nEND STRUCT\nFUNCTION Start() AS VOID\n    LET n AS INTEGER = -1\n    LET v AS Pair[n]\n    PRINT LEN(v)\nEND FUNCTION\n",
+            "INVALID_VECTOR_DIMENSION",
+        ),
+        (
+            "dyn-struct-zero-oob",
+            "STRUCT Pair\n    a AS INTEGER = 1\nEND STRUCT\nFUNCTION Start() AS VOID\n    LET n AS INTEGER = 0\n    LET v AS Pair[n]\n    PRINT v[0].a\nEND FUNCTION\n",
+            "INDEX_OUT_OF_BOUNDS",
+        ),
+        (
+            "dyn-struct-overflow-len",
+            "STRUCT Pair\n    a AS INTEGER = 1\nEND STRUCT\nFUNCTION Start() AS VOID\n    LET n AS UINT64 = 9223372036854775808\n    LET v AS Pair[n]\n    PRINT LEN(v)\nEND FUNCTION\n",
+            "NUMERIC_OVERFLOW",
+        ),
+    ];
+    let timeout = std::time::Duration::from_secs(60);
+    for (name, source, expected_code) in cases {
+        let dir = support::TestDir::new(name).expect("create test dir");
+        let path = dir.join("main.bn");
+        std::fs::write(&path, source).expect("write source");
+        let mut interpreted =
+            support::run(support::bni().arg("run").arg(&path), None, timeout).expect("run bni");
+        interpreted.accept_expected_status();
+        assert_eq!(interpreted.status.code(), Some(1), "bni {name} status");
+        let bni_err = String::from_utf8_lossy(&interpreted.stderr);
+        assert!(
+            bni_err.contains(expected_code),
+            "bni {name} stderr: {bni_err}"
+        );
+        for options in [&[][..], &["--dynamic-libraries"]] {
+            let exe = dir.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+            let build = support::run(
+                support::bnc().args(options).arg(&path).arg("-o").arg(&exe),
+                None,
+                timeout,
+            )
+            .expect("run bnc");
+            assert!(
+                build.status.success(),
+                "bnc {options:?} {name}: {}",
+                String::from_utf8_lossy(&build.stderr)
+            );
+            let mut ran = support::run(&mut std::process::Command::new(&exe), None, timeout)
+                .expect("run native");
+            ran.accept_expected_status();
+            assert_eq!(
+                ran.status.code(),
+                Some(1),
+                "native {options:?} {name} status"
+            );
+            let nat_err = String::from_utf8_lossy(&ran.stderr);
+            assert!(
+                nat_err.contains(expected_code),
+                "native {options:?} {name} stderr: {nat_err}"
+            );
+        }
+    }
+}

@@ -301,36 +301,8 @@ impl Elements<'_> {
         if let Some(words) = parts.get(1) {
             vectors::emit_zero(text, words, O::reg(bytes));
         }
-        let default = module
-            .function_of_kind(FunctionKind::Default, &self.owner)
-            .map(|function| llvm_function_symbol(&function.name))
-            .expect("a STRUCT has a default");
-        let mut flags = vec![STOPPING_GLOBAL];
-        if state.contains_runs {
-            flags.push(FAILING_GLOBAL);
-        }
         let count = O::uint(self.count);
-        counted_loop::emit_loop_to(text, state, &name, &count, |text, state, at| {
-            let skip = format!("{name}_skip");
-            for (index, flag) in flags.iter().enumerate() {
-                let left = format!("{name}_left{index}");
-                let next = format!("{name}_made{index}");
-                text.assign(&left, I::load(T::I1, O::global(*flag)));
-                text.emit(I::cond_br(O::reg(left), &skip, &next));
-                state.control_flow.label(text, next);
-            }
-            let slot = format!("{name}_slot");
-            let element = format!("{name}_element");
-            text.assign(
-                &slot,
-                I::gep(T::Ptr, leaves.clone(), vec![(T::I64, at.clone())]),
-            );
-            text.assign(&element, I::load(T::Ptr, O::reg(slot)));
-            let call = I::call(T::Ptr, &default, vec![(T::Ptr, O::reg(element))]);
-            text.assign(format!("{name}_value"), call);
-            text.emit(I::br(&skip));
-            state.control_flow.label(text, skip);
-        });
+        emit_default_elements(text, module, &self.owner, &name, &leaves, &count, state);
         let length = O::uint(vectors::fixed_vector_array(self.ty).map_or(0, |(_, count)| count));
         vectors::emit_fat(
             text,
@@ -340,6 +312,93 @@ impl Elements<'_> {
             length,
         );
     }
+}
+
+/// Bytes per element for a heap-allocated dynamic vector of `owner`:
+/// one pointer slot in the leading table plus the aligned element storage.
+pub(crate) fn dynamic_element_stride(module: &Module, owner: &str) -> u64 {
+    let words = layout::class_instance_bytes(module, owner).div_ceil(WORD_BYTES);
+    1_u64.saturating_add(words).saturating_mul(WORD_BYTES)
+}
+
+/// Links each pointer in `buffer[0..count]` to its inline element bytes at
+/// `buffer + count * sizeof(ptr)` and runs `owner`'s default initializer on
+/// each element until one stops.
+pub(crate) fn emit_dynamic_default(
+    text: &mut LlvmModule,
+    module: &Module,
+    owner: &str,
+    dest: u32,
+    buffer: &O,
+    count: &O,
+    state: &mut EmissionState,
+) {
+    let name = format!("dynvecdefstruct{dest}");
+    let bytes = format!("{name}_bytes");
+    text.assign(
+        &bytes,
+        I::gep(T::Ptr, buffer.clone(), vec![(T::I64, count.clone())]),
+    );
+    text.emit(I::call(
+        T::Void,
+        &Action::Link.name(owner),
+        vec![
+            (T::Ptr, buffer.clone()),
+            (T::Ptr, O::reg(bytes)),
+            (T::I64, count.clone()),
+        ],
+    ));
+    emit_default_elements(text, module, owner, &name, buffer, count, state);
+}
+
+/// Destroys the owned storage inside each element of a dynamic `STRUCT` vector
+/// at `buffer` (`null` is a no-op) and frees `buffer`.
+pub(crate) fn emit_dynamic_free(text: &mut LlvmModule, owner: &str, buffer: O, count: O) {
+    text.emit(I::call(
+        T::Void,
+        &Action::Free.name(owner),
+        vec![(T::Ptr, buffer), (T::I64, O::int(0)), (T::I64, count)],
+    ));
+}
+
+fn emit_default_elements(
+    text: &mut LlvmModule,
+    module: &Module,
+    owner: &str,
+    name: &str,
+    leaves: &O,
+    count: &O,
+    state: &mut EmissionState,
+) {
+    let default = module
+        .function_of_kind(FunctionKind::Default, owner)
+        .map(|function| llvm_function_symbol(&function.name))
+        .expect("a STRUCT has a default");
+    let mut flags = vec![STOPPING_GLOBAL];
+    if state.contains_runs {
+        flags.push(FAILING_GLOBAL);
+    }
+    counted_loop::emit_loop_to(text, state, name, count, |text, state, at| {
+        let skip = format!("{name}_skip");
+        for (index, flag) in flags.iter().enumerate() {
+            let left = format!("{name}_left{index}");
+            let next = format!("{name}_made{index}");
+            text.assign(&left, I::load(T::I1, O::global(*flag)));
+            text.emit(I::cond_br(O::reg(left), &skip, &next));
+            state.control_flow.label(text, next);
+        }
+        let slot = format!("{name}_slot");
+        let element = format!("{name}_element");
+        text.assign(
+            &slot,
+            I::gep(T::Ptr, leaves.clone(), vec![(T::I64, at.clone())]),
+        );
+        text.assign(&element, I::load(T::Ptr, O::reg(slot)));
+        let call = I::call(T::Ptr, &default, vec![(T::Ptr, O::reg(element))]);
+        text.assign(format!("{name}_value"), call);
+        text.emit(I::br(&skip));
+        state.control_flow.label(text, skip);
+    });
 }
 
 /// The register of the storage of the default value `destination`.
