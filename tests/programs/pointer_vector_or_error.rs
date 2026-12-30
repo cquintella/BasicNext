@@ -383,3 +383,75 @@ fn error_pointer_field_index_matches_all_backends() {
         "4 5\n",
     );
 }
+
+#[test]
+fn static_pointer_region_null_write_matches_all_backends() {
+    use std::{fs, process::Command, time::Duration};
+
+    let time_limit = Duration::from_secs(60);
+    let label = "static-pointer-region-null-write";
+    let program = r"CLASS Holder
+    PUBLIC STATIC shared AS POINTER TO INTEGER[] OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS INTEGER
+    Holder.shared[0] = 3
+    RETURN 0
+END FUNCTION
+";
+    let directory = support::TestDir::new(label).expect("create directory");
+    let source = directory.join("main.bn");
+    fs::write(&source, program).expect("write program");
+    let interpreted =
+        support::run(support::bni().arg("run").arg(&source), None, time_limit).expect("run bni");
+    assert_eq!(interpreted.status.code(), Some(1), "{label}: bni status");
+    let stderr = String::from_utf8_lossy(&interpreted.stderr);
+    let runtime_error = stderr
+        .find("error[")
+        .map_or(String::new(), |start| stderr[start..].to_owned());
+    assert!(
+        runtime_error.contains("NULL_POINTER_ACCESS"),
+        "{label}: expected NULL_POINTER_ACCESS in {runtime_error}"
+    );
+    assert!(
+        !runtime_error.contains("INDEX_OUT_OF_BOUNDS"),
+        "{label}: unexpected INDEX_OUT_OF_BOUNDS in {runtime_error}"
+    );
+    for options in [&[][..], &["--dynamic-libraries"][..]] {
+        let artifact = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
+        let build = support::run(
+            support::bnc()
+                .args(options)
+                .arg(&source)
+                .arg("-o")
+                .arg(&artifact),
+            None,
+            time_limit,
+        )
+        .expect("run bnc");
+        assert!(
+            build.status.success(),
+            "{label}: bnc {options:?}: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let native = support::run(&mut Command::new(&artifact), None, time_limit)
+            .expect("run native binary");
+        assert_eq!(
+            native.status.code(),
+            Some(1),
+            "{label}: native {options:?} status"
+        );
+        assert_eq!(
+            native.stdout, interpreted.stdout,
+            "{label}: native {options:?} stdout"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr),
+            runtime_error,
+            "{label}: native {options:?} stderr"
+        );
+    }
+}

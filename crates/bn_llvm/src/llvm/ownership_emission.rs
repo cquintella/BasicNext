@@ -500,21 +500,48 @@ pub(crate) fn lower_ownership_emission(
             ..
         } => {
             let bn_ir::StaticRef { class, field } = &**target;
-            emit_vector_set_indices(
-                text,
-                module,
-                block_id,
-                O::global(static_global_name(class, field)),
-                indices,
-                *value,
-                analysis.values.get(value).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
-                }),
-                ty,
-                *previous,
-                analysis,
-                state,
-            );
+            let value_ty = analysis.values.get(value).unwrap_or_else(|| {
+                panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
+            });
+            let static_ty = crate::analysis_validate::static_type(module, target)
+                .filter(|static_ty| is_region_place_field(static_ty))
+                .cloned();
+            if let (1, Some(static_ty)) = (indices.len(), static_ty.as_ref()) {
+                let index = indices[0];
+                let index_ty = analysis
+                    .values
+                    .get(&index)
+                    .expect("validated indexed static index type");
+                emit_region_place_set_index(
+                    text,
+                    module,
+                    block_id,
+                    &O::global(static_global_name(class, field)),
+                    Some(static_ty),
+                    index,
+                    index_ty,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    "region",
+                    state,
+                );
+            } else {
+                emit_vector_set_indices(
+                    text,
+                    module,
+                    block_id,
+                    O::global(static_global_name(class, field)),
+                    indices,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    analysis,
+                    state,
+                );
+            }
         }
         _ => return false,
     }

@@ -728,7 +728,7 @@ fn store_supported(container: Option<&Type>, count: usize, stored: &Type) -> boo
 }
 
 /// The type of a `STATIC`, as its loads and stores write it.
-fn static_type<'a>(module: &'a Module, target: &bn_ir::StaticRef) -> Option<&'a Type> {
+pub(crate) fn static_type<'a>(module: &'a Module, target: &bn_ir::StaticRef) -> Option<&'a Type> {
     let instructions = module
         .functions
         .iter()

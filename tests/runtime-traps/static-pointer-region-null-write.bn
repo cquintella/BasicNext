@@ -1,0 +1,18 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Indexed write through a NULL STATIC pointer-region field reports
+// NULL_POINTER_ACCESS on both backends.
+CLASS Holder
+    PUBLIC STATIC shared AS POINTER TO INTEGER[] OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS INTEGER
+    Holder.shared[0] = 3
+    RETURN 0
+END FUNCTION
