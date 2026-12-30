@@ -11,8 +11,12 @@
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+
+/// Upper bound on a static archive staged into the private build directory
+/// (512 MiB; accommodates debug archives while refusing unbounded disk writes).
+pub const MAX_STAGED_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Whether `bni check` searches release archives first: it verifies what a
 /// default `bnc` build (optimized) links.
@@ -51,39 +55,73 @@ pub fn archive_file_name(archive: &str) -> String {
 }
 
 /// Copies a static archive from `source` into a newly created private file
-/// `destination` (`create_new`, mode `0o600` on Unix) in a single open of
-/// `source`. Checks on the open file handle that `source` is a regular file.
+/// `destination` (`create_new`, mode `0o600` on Unix) in a single non-blocking
+/// open of `source`. Checks on the open file handle that `source` is a regular
+/// file within [`MAX_STAGED_ARCHIVE_BYTES`] and removes `destination` on error.
 ///
 /// # Errors
 ///
 /// Returns a catalog-formatted message when `source` cannot be opened, is not
-/// a regular file, or cannot be copied to `destination`.
+/// a regular file, exceeds [`MAX_STAGED_ARCHIVE_BYTES`], or cannot be copied
+/// to `destination`.
 pub fn stage_archive_file(source: &Path, destination: &Path) -> Result<(), String> {
-    let mut input = fs::File::open(source).map_err(|error| stage_error(source, &error))?;
+    stage_archive_file_bounded(source, destination, MAX_STAGED_ARCHIVE_BYTES)
+}
+
+fn stage_archive_file_bounded(
+    source: &Path,
+    destination: &Path,
+    max_bytes: u64,
+) -> Result<(), String> {
+    let mut read_options = fs::OpenOptions::new();
+    read_options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        read_options.custom_flags(libc::O_NONBLOCK);
+    }
+    let input = read_options
+        .open(source)
+        .map_err(|error| stage_error(source, &error))?;
     let metadata = input
         .metadata()
         .map_err(|error| stage_error(source, &error))?;
-    if !metadata.is_file() {
+    if !metadata.is_file() || metadata.len() > max_bytes {
         return Err(stage_error(
             source,
             &io::Error::from(io::ErrorKind::InvalidInput),
         ));
     }
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    let mut write_options = fs::OpenOptions::new();
+    write_options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+        write_options.mode(0o600);
     }
-    let mut output = options
+    let mut output = write_options
         .open(destination)
         .map_err(|error| stage_error(destination, &error))?;
-    io::copy(&mut input, &mut output).map_err(|error| stage_error(source, &error))?;
-    output
-        .flush()
-        .map_err(|error| stage_error(destination, &error))?;
-    Ok(())
+    let copy_result = (|| -> Result<(), String> {
+        let mut bounded = input.take(max_bytes.saturating_add(1));
+        let copied =
+            io::copy(&mut bounded, &mut output).map_err(|error| stage_error(source, &error))?;
+        if copied > max_bytes {
+            return Err(stage_error(
+                source,
+                &io::Error::from(io::ErrorKind::InvalidInput),
+            ));
+        }
+        output
+            .flush()
+            .map_err(|error| stage_error(destination, &error))?;
+        Ok(())
+    })();
+    if copy_result.is_err() {
+        drop(output);
+        let _ = fs::remove_file(destination);
+    }
+    copy_result
 }
 
 fn stage_error(path: &Path, error: &io::Error) -> String {

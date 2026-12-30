@@ -258,10 +258,22 @@ pub fn string_limit_exceeded() -> &'static str {
 }
 
 fn record_string_limit_failure() {
-    trap_abi::record_failure(trap_abi::RuntimeFailure {
-        code: bn_catalog::text("memory", "allocation.too_large_code"),
-        facts: vec![("detail", string_limit_exceeded().to_owned())],
-    });
+    let text = string_limit_exceeded();
+    let mut detail = String::new();
+    let mut facts = Vec::new();
+    if detail.try_reserve_exact(text.len()).is_ok() && facts.try_reserve_exact(1).is_ok() {
+        detail.push_str(text);
+        facts.push(("detail", detail));
+        trap_abi::record_failure(trap_abi::RuntimeFailure {
+            code: bn_catalog::text("memory", "allocation.too_large_code"),
+            facts,
+        });
+    } else {
+        trap_abi::record_failure(trap_abi::RuntimeFailure {
+            code: bn_catalog::text("memory", "allocation.too_large_code"),
+            facts: Vec::new(),
+        });
+    }
 }
 
 #[expect(
@@ -295,24 +307,26 @@ fn try_allocate_string_with_capacity(
     let Some(total_alloc) = HEADER_SIZE
         .checked_add(cap)
         .and_then(|size| size.checked_add(1))
+        .filter(|size| isize::try_from(*size).is_ok())
     else {
         record_string_limit_failure();
         return None;
     };
-    // SAFETY: the size is header + capacity + NUL, and malloc returns that many
-    // bytes or null.
+    // SAFETY: the size is header + capacity + NUL (<= isize::MAX), and malloc
+    // returns that many bytes or null.
     let mut base = unsafe { libc::malloc(total_alloc) }.cast::<u8>();
     if base.is_null() && cap > len {
         cap = len;
         let Some(exact_alloc) = HEADER_SIZE
             .checked_add(cap)
             .and_then(|size| size.checked_add(1))
+            .filter(|size| isize::try_from(*size).is_ok())
         else {
             record_string_limit_failure();
             return None;
         };
-        // SAFETY: `exact_alloc` is header + len + NUL, and malloc returns that
-        // many bytes or null.
+        // SAFETY: `exact_alloc` is header + len + NUL (<= isize::MAX), and
+        // malloc returns that many bytes or null.
         base = unsafe { libc::malloc(exact_alloc) }.cast::<u8>();
     }
     if base.is_null() {
@@ -344,38 +358,33 @@ fn try_allocate_string_with_capacity(
     Some(payload)
 }
 
-/// Allocates one heap STRING of `len` payload bytes with `capacity >= len` and a trailing NUL.
-fn allocate_string_with_capacity(
-    len: usize,
-    capacity: usize,
-    write_payload: impl FnOnce(*mut u8),
-) -> *mut c_char {
-    try_allocate_string_with_capacity(len, capacity, write_payload)
-        .unwrap_or_else(|| trap_string_limit())
-}
-
-/// Allocates one heap STRING of `len` payload bytes with a trailing NUL.
-/// The caller initializes the `len` payload bytes via `write_payload`.
-#[allow(unsafe_code)]
-fn allocate_string_with(len: usize, write_payload: impl FnOnce(*mut u8)) -> *mut c_char {
-    allocate_string_with_capacity(len, len, write_payload)
-}
-
 /// A NUL-terminated runtime copy of `text`, for LLVM strings.
 #[must_use]
 pub fn c_string(text: &str) -> *mut c_char {
     c_string_from_bytes(text.as_bytes())
 }
 
+/// Allocates one heap STRING from `bytes`, returning `None` after recording
+/// `ALLOCATION_TOO_LARGE` when `bytes.len()` exceeds [`MAX_STRING_BYTES`] or
+/// allocation fails. Callers at FFI/task boundaries use this so a failure
+/// returns null instead of terminating the process.
+#[allow(unsafe_code)]
+pub(crate) fn try_c_string_from_bytes(bytes: &[u8]) -> Option<*mut c_char> {
+    try_allocate_string_with_capacity(bytes.len(), bytes.len(), |data_ptr| {
+        if !bytes.is_empty() {
+            // SAFETY: the payload region holds `bytes.len()` bytes and does not
+            // overlap the caller's `bytes`, which the block was just allocated
+            // apart from.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr, bytes.len()) };
+        }
+    })
+}
+
 /// Allocates one heap STRING: header, a copy of `bytes`, and a trailing NUL.
 /// The returned pointer is the payload. Its count starts at 1.
 #[allow(unsafe_code)]
 pub fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
-    allocate_string_with(bytes.len(), |data_ptr| {
-        // SAFETY: the payload region holds `bytes.len()` bytes and does not overlap
-        // the caller's `bytes`, which the block was just allocated apart from.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data_ptr, bytes.len()) };
-    })
+    try_c_string_from_bytes(bytes).unwrap_or_else(|| trap_string_limit())
 }
 
 /// Copies an operating-system C string (`argv`) into a STRING. The source is
@@ -447,15 +456,23 @@ pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
 }
 
 /// Allocates a heap STRING from a C byte buffer so external libraries cross via C ABI.
+/// Returns null after recording `ALLOCATION_TOO_LARGE` when `len` exceeds
+/// [`MAX_STRING_BYTES`] or allocation fails, preserving task/callback isolation.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_from_bytes(bytes: *const u8, len: usize) -> *mut c_char {
-    if bytes.is_null() || len == 0 {
-        return c_string_from_bytes(&[]);
-    }
-    // SAFETY: `bytes` is valid for `len` bytes from the caller for this call.
-    let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
-    c_string_from_bytes(slice)
+    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        if bytes.is_null() || len == 0 {
+            return try_c_string_from_bytes(&[]).unwrap_or(std::ptr::null_mut());
+        }
+        if len > MAX_STRING_BYTES {
+            record_string_limit_failure();
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `bytes` is non-null and valid for `len <= MAX_STRING_BYTES` bytes for this call.
+        let slice = unsafe { std::slice::from_raw_parts(bytes, len) };
+        try_c_string_from_bytes(slice).unwrap_or(std::ptr::null_mut())
+    })
 }
 
 /// Returns a pointer to validated UTF-8 bytes inside `ptr` and writes their byte length.

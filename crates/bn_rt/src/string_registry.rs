@@ -6,7 +6,7 @@
 //! Process-wide tracking tables for native `STRING` capacities, debug heap
 //! liveness, and tagged error records.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::c_char;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -96,6 +96,7 @@ const MAX_FREED_ERROR_RECORDS: usize = 65_536;
 struct ErrorRecordRegistry {
     live: HashSet<usize>,
     freed: HashSet<usize>,
+    freed_order: VecDeque<usize>,
 }
 
 fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
@@ -104,6 +105,7 @@ fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
         Mutex::new(ErrorRecordRegistry {
             live: HashSet::new(),
             freed: HashSet::new(),
+            freed_order: VecDeque::new(),
         })
     })
 }
@@ -152,10 +154,19 @@ pub(super) fn unregister_error_record(ptr: *const c_char) -> bool {
         .unwrap_or_else(PoisonError::into_inner);
     let removed = guard.live.remove(&addr);
     if removed {
-        if guard.freed.len() >= MAX_FREED_ERROR_RECORDS {
-            guard.freed.clear();
+        while guard.freed.len() >= MAX_FREED_ERROR_RECORDS
+            || guard.freed_order.len() >= MAX_FREED_ERROR_RECORDS
+        {
+            if let Some(oldest) = guard.freed_order.pop_front() {
+                guard.freed.remove(&oldest);
+            } else {
+                guard.freed.clear();
+                break;
+            }
         }
-        guard.freed.insert(addr);
+        if guard.freed.insert(addr) {
+            guard.freed_order.push_back(addr);
+        }
     }
     removed
 }

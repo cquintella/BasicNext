@@ -109,5 +109,38 @@ fn stage_archive_file_isolates_verified_bytes_and_refuses_overwrite() {
         "staging must refuse a directory source"
     );
 
+    // Staging above the configured byte bound must fail closed and leave no destination file.
+    let oversized_src = dir.join("oversized.a");
+    let oversized_dst = dir.join("oversized_out.a");
+    fs::write(&oversized_src, b"0123456789abcdefX").expect("write oversized fixture");
+    assert!(
+        super::stage_archive_file_bounded(&oversized_src, &oversized_dst, 16).is_err(),
+        "staging must refuse files exceeding the size bound"
+    );
+    assert!(
+        !oversized_dst.exists(),
+        "failed staging must not leave a destination file behind"
+    );
+
+    // On Unix, opening a FIFO must fail closed without blocking.
+    #[cfg(unix)]
+    {
+        let fifo = dir.join("fifo.a");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo must succeed");
+        let fifo_dst = dir.join("fifo_out.a");
+        assert!(
+            stage_archive_file(&fifo, &fifo_dst).is_err(),
+            "staging must refuse a FIFO without blocking"
+        );
+        assert!(
+            !fifo_dst.exists(),
+            "refused FIFO staging must not create destination"
+        );
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }

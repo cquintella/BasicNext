@@ -890,10 +890,9 @@ extern "C" fn host_string_new(
         if std::str::from_utf8(slice).is_err() {
             return bn_abi::HOST_ERR_INVALID_INPUT;
         }
-        let allocated = crate::string::c_string_from_bytes(slice);
-        if allocated.is_null() {
+        let Some(allocated) = crate::string::try_c_string_from_bytes(slice) else {
             return bn_abi::HOST_ERR_OTHER;
-        }
+        };
         // SAFETY: `out` was checked non-null and is owned by the caller.
         unsafe { out.write(allocated) };
         BN_OK

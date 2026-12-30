@@ -284,4 +284,13 @@ fn string_allocation_above_limit_records_allocation_too_large_and_returns_none()
         );
         assert!(!called, "oversized string must not invoke payload writer");
     }
+    let dummy = b"x";
+    assert!(
+        bn_rt_str_from_bytes(dummy.as_ptr(), MAX_STRING_BYTES + 1).is_null(),
+        "bn_rt_str_from_bytes must return null above MAX_STRING_BYTES without terminating"
+    );
+    assert!(
+        bn_rt_str_from_bytes(dummy.as_ptr(), usize::MAX).is_null(),
+        "bn_rt_str_from_bytes must return null on usize::MAX without UB"
+    );
 }
