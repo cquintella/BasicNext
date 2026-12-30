@@ -132,3 +132,58 @@ err:7
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
+
+const POINTER_FIELD_STORE_PROGRAM: &str = r#"CLASS Box
+    PUBLIC cells AS POINTER TO INTEGER[] = NEW INTEGER[2]
+    PUBLIC maybe AS POINTER TO INTEGER[] OR NULL = NEW INTEGER[2]
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SELF.cells[0] = 1
+        SELF.maybe[0] = 2
+    END FUNCTION
+END CLASS
+
+CLASS Outer
+    PUBLIC inner AS Box = NEW Box()
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SELF.inner.cells[1] = 3
+        SELF.inner.maybe[1] = 4
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET box AS Box = NEW Box()
+    box.cells[1] = 5
+    box.maybe[1] = 6
+    LET alias AS POINTER TO INTEGER[] = box.cells
+    LET nullable AS POINTER TO INTEGER[] OR NULL = box.maybe
+    alias[1] = 7
+    nullable[1] = 8
+    IF nullable IS POINTER TO INTEGER[] THEN
+        nullable[0] = 9
+    END IF
+    PRINT box.cells[0], box.cells[1], box.maybe[0], box.maybe[1]
+
+    LET outer AS Outer = NEW Outer()
+    PRINT outer.inner.cells[0], outer.inner.cells[1], outer.inner.maybe[0], outer.inner.maybe[1]
+
+    LET boxes AS Box[1] = [NEW Box()]
+    boxes[0].cells[0] = 10
+    boxes[0].maybe[1] = 11
+    PRINT boxes[0].cells[0], boxes[0].maybe[1]
+END FUNCTION
+"#;
+
+#[test]
+fn pointer_region_field_store_matches_all_backends() {
+    support::assert_all_print(
+        "pointer-region-field-stores",
+        POINTER_FIELD_STORE_PROGRAM,
+        "\
+1 7 9 8
+1 3 2 4
+10 11
+",
+    );
+}

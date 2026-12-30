@@ -19,18 +19,45 @@ pub(crate) fn emit_pointer_set_index(
     context: &'static str,
     state: &mut EmissionState,
 ) {
+    let place = O::reg(format!("s{symbol_slot}"));
+    emit_region_place_set_index(
+        text, module, block_id, &place, slot_ty, index, index_ty, value, value_ty, elem_ty,
+        previous, context, state,
+    );
+}
+
+/// Stores through the pointer-region storage at `place`: a binding slot, a
+/// class field or a `STATIC` field.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_region_place_set_index(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    block_id: BlockId,
+    place: &O,
+    slot_ty: Option<&Type>,
+    index: ValueId,
+    index_ty: &Type,
+    value: ValueId,
+    value_ty: &Type,
+    elem_ty: &Type,
+    previous: Option<ValueId>,
+    context: &'static str,
+    state: &mut EmissionState,
+) {
     let tag = state.continuation_count;
     let index_op = lower_index(text, index, index_ty);
     let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
     let ok = take_continuation(block_id, state);
     let llvm_elem = llvm_type(elem_ty).expect("validated indexed-store element");
-    let slot = O::reg(format!("s{symbol_slot}"));
     if let Some(member) = slot_ty.and_then(crate::layout::general_region_member) {
         let raw = format!("setgen{tag}");
-        text.assign(&raw, I::load(crate::general_alternative::layout(), slot));
+        text.assign(
+            &raw,
+            I::load(crate::general_alternative::layout(), place.clone()),
+        );
         crate::general_alternative::extract(text, &format!("setfat{tag}"), &O::reg(raw), member);
     } else {
-        text.assign(format!("setfat{tag}"), I::load(vector_ty(), slot));
+        text.assign(format!("setfat{tag}"), I::load(vector_ty(), place.clone()));
     }
     emit_fat_pointer_store(
         text,

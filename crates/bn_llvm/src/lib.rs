@@ -636,7 +636,7 @@ use vectors::{
 mod indexed_store;
 #[path = "llvm/struct_elements.rs"]
 mod struct_elements;
-use indexed_store::{emit_pointer_set_index, emit_vector_set_indices};
+use indexed_store::{emit_pointer_set_index, emit_region_place_set_index, emit_vector_set_indices};
 #[path = "llvm/calls.rs"]
 mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};

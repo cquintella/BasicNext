@@ -305,10 +305,17 @@ pub(crate) fn validate_instruction(
                 .and_then(|(field, name)| field_type(module, &field.owner, name));
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 || function.is_first_parameter(*symbol);
-            receiver_supported
+            let region_store = indices.len() == 1
                 && field_ty.as_ref().is_some_and(|field| {
-                    is_native_vector(field) && vector_store_supported(field, indices.len(), ty)
-                })
+                    is_native_pointer(field)
+                        || is_region_alternative(field)
+                        || crate::layout::general_region_member(field).is_some()
+                });
+            receiver_supported
+                && (region_store
+                    || field_ty.as_ref().is_some_and(|field| {
+                        is_native_vector(field) && vector_store_supported(field, indices.len(), ty)
+                    }))
                 && indices
                     .iter()
                     .all(|index| values.get(index).and_then(llvm_type).is_some())
