@@ -90,9 +90,14 @@ fn stage_archive_file_isolates_verified_bytes_and_refuses_overwrite() {
     stage_archive_file(&source, &staged).expect("stage source archive");
     // Overwriting the original source after staging must not affect the staged copy.
     fs::write(&source, b"TAMPERED").expect("overwrite source archive");
+    let mut staged_bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut fs::File::open(&staged).expect("open staged copy"),
+        &mut staged_bytes,
+    )
+    .expect("read staged copy");
     assert_eq!(
-        fs::read(&staged).expect("read staged copy"),
-        original_bytes,
+        staged_bytes, original_bytes,
         "staged copy must retain the exact bytes read before source tampering"
     );
 

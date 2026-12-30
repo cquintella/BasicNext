@@ -95,8 +95,9 @@ const MAX_FREED_ERROR_RECORDS: usize = 65_536;
 
 struct ErrorRecordRegistry {
     live: HashSet<usize>,
-    freed: HashSet<usize>,
-    freed_order: VecDeque<usize>,
+    freed: HashMap<usize, u64>,
+    freed_order: VecDeque<(usize, u64)>,
+    freed_seq: u64,
 }
 
 fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
@@ -104,8 +105,9 @@ fn error_record_registry() -> &'static Mutex<ErrorRecordRegistry> {
     REGISTRY.get_or_init(|| {
         Mutex::new(ErrorRecordRegistry {
             live: HashSet::new(),
-            freed: HashSet::new(),
+            freed: HashMap::new(),
             freed_order: VecDeque::new(),
+            freed_seq: 0,
         })
     })
 }
@@ -157,16 +159,19 @@ pub(super) fn unregister_error_record(ptr: *const c_char) -> bool {
         while guard.freed.len() >= MAX_FREED_ERROR_RECORDS
             || guard.freed_order.len() >= MAX_FREED_ERROR_RECORDS
         {
-            if let Some(oldest) = guard.freed_order.pop_front() {
-                guard.freed.remove(&oldest);
+            if let Some((oldest_addr, oldest_seq)) = guard.freed_order.pop_front() {
+                if guard.freed.get(&oldest_addr) == Some(&oldest_seq) {
+                    guard.freed.remove(&oldest_addr);
+                }
             } else {
                 guard.freed.clear();
                 break;
             }
         }
-        if guard.freed.insert(addr) {
-            guard.freed_order.push_back(addr);
-        }
+        guard.freed_seq = guard.freed_seq.wrapping_add(1);
+        let seq = guard.freed_seq;
+        guard.freed.insert(addr, seq);
+        guard.freed_order.push_back((addr, seq));
     }
     removed
 }
@@ -190,5 +195,5 @@ pub(super) fn was_freed_error_record(ptr: *const c_char) -> bool {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .freed
-        .contains(&ptr.expose_provenance())
+        .contains_key(&ptr.expose_provenance())
 }
