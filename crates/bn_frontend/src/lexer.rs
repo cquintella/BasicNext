@@ -110,11 +110,10 @@ impl<'a> Lexer<'a> {
         Span::new(start, self.position())
     }
     fn error(&self, message: impl Into<String>) -> Diagnostic {
-        Diagnostic::lexical_error(
-            message,
-            "valid BN character sequence",
-            self.span(self.position()),
-        )
+        self.error_at(self.position(), message)
+    }
+    fn error_at(&self, start: Position, message: impl Into<String>) -> Diagnostic {
+        Diagnostic::lexical_error(message, "valid BN character sequence", self.span(start))
     }
     fn peek(&self) -> Option<char> {
         self.source.text[self.offset..].chars().next()
@@ -218,6 +217,7 @@ impl<'a> Lexer<'a> {
                     return Ok(());
                 }
                 Some('\\') => {
+                    let start = self.position();
                     self.advance();
                     match self.advance() {
                         Some('"') => value.push('"'),
@@ -227,7 +227,10 @@ impl<'a> Lexer<'a> {
                         Some('r') => value.push('\r'),
                         _ => {
                             return Err(self
-                                .error(bn_catalog::text("frontend", "lexer.escape.unsupported"))
+                                .error_at(
+                                    start,
+                                    bn_catalog::text("frontend", "lexer.escape.unsupported"),
+                                )
                                 .into());
                         }
                     }
