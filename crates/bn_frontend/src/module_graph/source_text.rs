@@ -22,8 +22,21 @@ pub fn read_source_text(path: &Path) -> std::io::Result<Option<String>> {
     use std::io::Read as _;
     let limit = bn_limits::source::SOURCE_BYTES;
     let cap = u64::try_from(limit).unwrap_or(u64::MAX);
-    let file = fs::File::open(path)?;
-    if file.metadata()?.len() > cap {
+    // The open never waits (a FIFO at the path would wait for a writer), and
+    // the type is read from the opened handle.
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            bn_catalog::text("modules", "binding.error.not_a_file"),
+        ));
+    }
+    if metadata.len() > cap {
         return Ok(None);
     }
     let mut bytes = Vec::new();
