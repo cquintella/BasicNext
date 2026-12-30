@@ -78,10 +78,9 @@ pub(super) fn empty_named(name: &str) -> Value {
         let address = Value::Record {
             record: RecordValue::new(
                 bn_catalog::text("modules", "type.host_net_address"),
-                vec![Value::String(shared_string(bn_catalog::text(
-                    "net",
-                    "endpoint.default.address",
-                )))],
+                vec![Value::String(shared_string(
+                    bn_catalog::net::ENDPOINT_DEFAULT_ADDRESS,
+                ))],
             ),
         };
         return Value::Record {

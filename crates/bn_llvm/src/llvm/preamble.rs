@@ -804,10 +804,7 @@ pub(crate) fn emit_module_header(text: &mut crate::ir::LlvmModule) {
         (".bn_false", "FALSE"),
         (".bn_empty", ""),
         (".bn_utc", "UTC"),
-        (
-            ".bn_any_addr",
-            bn_catalog::text("net", "endpoint.default.address"),
-        ),
+        (".bn_any_addr", bn_catalog::net::ENDPOINT_DEFAULT_ADDRESS),
         (".bn_asc_error", bn_diag::trap_texts::ASC_EMPTY_STRING),
         (".bn_char_error", bn_diag::trap_texts::CHAR_NOT_UNICODE),
         (".bn_asc_operation", bn_core_text::builtin::asc_operation()),
