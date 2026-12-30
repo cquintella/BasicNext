@@ -10,6 +10,7 @@
     "bn_cli::lib/bn_cli::static_library::tests::stage_archive_file_isolates_verified_bytes_and_refuses_overwrite",
     "bn_cli::lib/bn_cli::static_library::tests::release_build_roots_omit_compile_time_manifest_dir_unless_opted_in",
     "bn_rt::lib/bn_rt::string::tests::string_allocation_above_limit_records_allocation_too_large_and_returns_none",
+    "bn::test/programs::print_vectors::polymorphic_vector_print_matches_all_backends",
     "bn::test/programs::print_vectors::print_vectors_declares_runtime_helpers_for_standalone_vector_prints",
     "bn::test/programs::print_vectors::print_vectors_matches_spec_across_all_types_and_dimensions",
     "bn::test/programs::print_vectors::timezone_vector_defaults_match_all_backends",

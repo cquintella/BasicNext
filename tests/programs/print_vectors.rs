@@ -182,3 +182,75 @@ fn timezone_vector_defaults_match_all_backends() {
 ",
     );
 }
+
+const POLYMORPHIC_VECTOR_PRINT_PROGRAM: &str = r"CLASS Animal
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Dog EXTENDS Animal
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Cat EXTENDS Animal
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET animals AS Animal[2] = [NEW Dog(), NEW Cat()]
+    PRINT animals
+    EPRINT animals
+    LET maybe AS Animal OR NULL = NEW Dog()
+    PRINT maybe
+    LET direct AS Animal = NEW Cat()
+    PRINT direct
+END FUNCTION
+";
+
+#[test]
+fn polymorphic_vector_print_matches_all_backends() {
+    use std::{process::Command, time::Duration};
+    let directory = support::TestDir::new("polymorphic-vector-print").expect("directory");
+    let source = directory.join("main.bn");
+    std::fs::write(&source, POLYMORPHIC_VECTOR_PRINT_PROGRAM).expect("write program");
+    let timeout = Duration::from_secs(60);
+    let mut commands = Vec::new();
+    let mut interpreted = support::bni();
+    interpreted.arg("run").arg(&source);
+    commands.push(("bni", interpreted));
+    for (mode, options) in [
+        ("bnc", &[][..]),
+        ("bnc-dynamic", &["--dynamic-libraries"][..]),
+    ] {
+        let artifact = directory.join(format!("poly-{mode}{}", std::env::consts::EXE_SUFFIX));
+        let mut build = support::bnc();
+        build.args(options).arg(&source).arg("-o").arg(&artifact);
+        let compiled = support::run(&mut build, None, timeout).expect("run bnc");
+        assert!(
+            compiled.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&compiled.stderr)
+        );
+        commands.push((mode, Command::new(&artifact)));
+    }
+    for (mode, mut command) in commands {
+        let output = support::run(&mut command, None, timeout).expect("run program");
+        assert!(
+            output.status.success(),
+            "{mode}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "[Dog, Cat]\nDog\nCat\n",
+            "{mode} stdout"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "[Dog, Cat]\n",
+            "{mode} stderr"
+        );
+    }
+}
