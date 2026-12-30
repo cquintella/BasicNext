@@ -115,7 +115,7 @@ impl Executor<'_, '_> {
                 if !self.module.field_layouts.contains_key(class.as_ref()) {
                     let target = Value::Object {
                         handle,
-                        class: std::sync::Arc::clone(&class),
+                        class: class.clone(),
                     };
                     if let Some(released) = self.release_from_library(&target, span) {
                         released?;
@@ -153,7 +153,7 @@ impl Executor<'_, '_> {
                 Ok(())
             }
             Value::Record { record } => {
-                let owner = std::sync::Arc::clone(record.type_name());
+                let owner = record.type_name().clone();
                 for (slot, value) in record.into_fields().into_iter().enumerate().rev() {
                     if !self.record_field_is_weak(&owner, slot) {
                         self.release_owned_value(value, span)?;

@@ -70,6 +70,43 @@ fn fast_integer(
     (kind == bn_types::IntegerType::Int64 || i32::try_from(result).is_ok()).then_some(result)
 }
 
+/// Joins two strings into one shared value, reporting an unreservable buffer
+/// as `ALLOCATION_TOO_LARGE`.
+fn concatenate_strings(left: &str, right: &str, span: Span) -> Result<Value, Diagnostic> {
+    concatenate_strings_with(left, right, span, |text, total| {
+        text.try_reserve_exact(total).is_ok()
+    })
+}
+
+/// As [`concatenate_strings`], with the buffer reservation injectable so the
+/// allocation-failure path can be exercised without exhausting host memory.
+fn concatenate_strings_with(
+    left: &str,
+    right: &str,
+    span: Span,
+    reserve: impl FnOnce(&mut String, usize) -> bool,
+) -> Result<Value, Diagnostic> {
+    if left
+        .len()
+        .checked_add(right.len())
+        .is_none_or(|total| total > bn_rt::string::MAX_STRING_BYTES)
+    {
+        return Err(runtime_error(
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            bn_rt::string::string_limit_exceeded(),
+            span,
+        ));
+    }
+    let Some(joined) = bn_value::SharedString::try_concat_with(left, right, reserve) else {
+        return Err(runtime_error(
+            bn_diag::DiagId::ALLOCATION_TOO_LARGE,
+            bn_rt::string::string_limit_exceeded(),
+            span,
+        ));
+    };
+    Ok(Value::String(joined))
+}
+
 #[allow(clippy::too_many_lines)] // Operator behavior is intentionally explicit and centralized.
 fn binary(
     operator: BinaryOp,
@@ -127,30 +164,7 @@ fn binary(
         // compare without decoding; only an ordering operator asks for it.
         let order = || left.as_bytes().cmp(right.as_bytes());
         return match operator {
-            BinaryOp::Plus => {
-                let Some(total) = left
-                    .len()
-                    .checked_add(right.len())
-                    .filter(|total| *total <= bn_rt::string::MAX_STRING_BYTES)
-                else {
-                    return Err(runtime_error(
-                        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-                        bn_rt::string::string_limit_exceeded(),
-                        span,
-                    ));
-                };
-                let mut joined = String::new();
-                if joined.try_reserve_exact(total).is_err() {
-                    return Err(runtime_error(
-                        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-                        bn_rt::string::string_limit_exceeded(),
-                        span,
-                    ));
-                }
-                joined.push_str(left);
-                joined.push_str(right);
-                Ok(Value::String(shared_string(joined)))
-            }
+            BinaryOp::Plus => concatenate_strings(left, right, span),
             BinaryOp::Less => Ok(Value::Boolean(order().is_lt())),
             BinaryOp::LessEqual => Ok(Value::Boolean(order().is_le())),
             BinaryOp::Greater => Ok(Value::Boolean(order().is_gt())),

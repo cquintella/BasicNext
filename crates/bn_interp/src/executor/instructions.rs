@@ -406,7 +406,7 @@ impl Executor<'_, '_> {
                 {
                     result?
                 } else {
-                    let name = std::sync::Arc::clone(name);
+                    let name = name.clone();
                     self.call_named_from_slots(&name, arguments, values, *span)?
                 };
                 // A call that stopped returns nothing; only the STOP path of
@@ -428,7 +428,7 @@ impl Executor<'_, '_> {
                 span,
             } => {
                 let task_name = match value(values, *task, *span)? {
-                    Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                    Value::Function(name) => Some(name.clone()),
                     _ => None,
                 };
                 let task_args = arguments
@@ -437,7 +437,7 @@ impl Executor<'_, '_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 if let (Some(callee_id), Some(queue_id)) = (callee, queue) {
                     let callee_name = match value(values, *callee_id, *span)? {
-                        Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                        Value::Function(name) => Some(name.clone()),
                         _ => None,
                     };
                     if let (Some(callee_name), Some(task_name)) = (callee_name, task_name) {
@@ -823,11 +823,11 @@ impl Executor<'_, '_> {
                         }
                         let [domain, operation, message, cause] = fields;
                         Value::domain_error(
-                            std::sync::Arc::clone(domain),
+                            domain.clone(),
                             number,
-                            std::sync::Arc::clone(operation),
-                            std::sync::Arc::clone(message),
-                            std::sync::Arc::clone(cause),
+                            operation.clone(),
+                            message.clone(),
+                            cause.clone(),
                         )
                     }
                     _ if is_host_file_type(type_name) => {

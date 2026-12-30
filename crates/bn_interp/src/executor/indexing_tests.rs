@@ -13,7 +13,7 @@ fn switching_text_does_not_reuse_a_previous_byte_offset() {
     assert!(
         cache
             .borrow_mut()
-            .take(|owner| std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(&narrow)))
+            .take(|owner| std::ptr::eq(owner.as_ptr(), narrow.arc_ptr()))
             .is_some()
     );
 }

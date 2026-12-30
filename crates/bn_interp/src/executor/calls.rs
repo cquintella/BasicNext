@@ -181,8 +181,8 @@ impl<'a> Executor<'a, '_> {
                     // A library handle reached through an interface: its
                     // class's member written in BN runs here, a native one
                     // goes to the provider, as a direct call would.
-                    let provider = std::sync::Arc::clone(&class.provider);
-                    let kind = std::sync::Arc::clone(&class.kind);
+                    let provider = class.provider.clone();
+                    let kind = class.kind.clone();
                     match self.library_handle_method(&provider, &kind, method) {
                         LibraryMethod::Body(index) => index,
                         LibraryMethod::Native(member_id) => {
@@ -292,11 +292,7 @@ impl<'a> Executor<'a, '_> {
             (status, report)
         };
         if status == 0 && out_handle != 0 {
-            Value::library_handle(
-                std::sync::Arc::from(""),
-                std::sync::Arc::from("Task"),
-                out_handle,
-            )
+            Value::library_handle(shared_string(""), shared_string("Task"), out_handle)
         } else {
             crate::library_call::core_task_error_value(&report, status)
         }

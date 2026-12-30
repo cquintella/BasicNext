@@ -1,10 +1,107 @@
 //! Runtime value representation shared by the interpreter and host adapters.
 
-use std::sync::Arc;
+use std::fmt;
+use std::ops::Deref;
+use std::sync::{Arc, Weak};
 
 use bn_types::{FloatType, IntegerType};
 
-pub type SharedString = Arc<str>;
+/// An immutable string shared by value copies. The string's buffer is moved
+/// into the shared handle instead of being copied a second time.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SharedString(Arc<String>);
+
+impl SharedString {
+    /// Joins `left` and `right`, reserving storage through `reserve`; `None`
+    /// when the lengths overflow or the reservation fails. The shared handle
+    /// is created before the buffer is reserved, so no allocation remains
+    /// after the reservation succeeds.
+    pub fn try_concat_with(
+        left: &str,
+        right: &str,
+        reserve: impl FnOnce(&mut String, usize) -> bool,
+    ) -> Option<Self> {
+        let total = left.len().checked_add(right.len())?;
+        let mut shared = Arc::new(String::new());
+        let text = Arc::get_mut(&mut shared)?;
+        if !reserve(text, total) {
+            return None;
+        }
+        text.push_str(left);
+        text.push_str(right);
+        Some(Self(shared))
+    }
+
+    /// Joins `left` and `right` with one fallible buffer reservation.
+    #[must_use]
+    pub fn try_concat(left: &str, right: &str) -> Option<Self> {
+        Self::try_concat_with(left, right, |text, total| {
+            text.try_reserve_exact(total).is_ok()
+        })
+    }
+
+    /// The identity of the shared allocation, for pointer-keyed caches.
+    #[must_use]
+    pub fn arc_ptr(&self) -> *const String {
+        Arc::as_ptr(&self.0)
+    }
+
+    /// A weak reference to the shared allocation, for pointer-keyed caches.
+    #[must_use]
+    pub fn downgrade(&self) -> Weak<String> {
+        Arc::downgrade(&self.0)
+    }
+}
+
+impl Deref for SharedString {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl AsRef<str> for SharedString {
+    fn as_ref(&self) -> &str {
+        self
+    }
+}
+
+impl fmt::Debug for SharedString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, formatter)
+    }
+}
+
+impl fmt::Display for SharedString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&**self, formatter)
+    }
+}
+
+impl Default for SharedString {
+    fn default() -> Self {
+        Self::from("")
+    }
+}
+
+impl From<&str> for SharedString {
+    fn from(value: &str) -> Self {
+        Self(Arc::new(value.to_owned()))
+    }
+}
+
+impl From<String> for SharedString {
+    fn from(value: String) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
+impl From<&String> for SharedString {
+    fn from(value: &String) -> Self {
+        Self(Arc::new(value.clone()))
+    }
+}
 
 #[must_use]
 pub fn shared_string(value: impl Into<SharedString>) -> SharedString {
@@ -247,9 +344,9 @@ pub fn error_detail_field(detail: Option<&ErrorDetail>, cause: bool) -> SharedSt
         || SharedString::from(""),
         |detail| {
             if cause {
-                std::sync::Arc::clone(&detail.cause)
+                detail.cause.clone()
             } else {
-                std::sync::Arc::clone(&detail.operation)
+                detail.operation.clone()
             }
         },
     )
