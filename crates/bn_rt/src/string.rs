@@ -21,18 +21,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{LibcStdout, trap_abi};
 
-#[path = "string_registry.rs"]
-mod string_registry;
+mod registry;
 
-pub use string_registry::live_error_record_count;
-pub(crate) use string_registry::register_error_record;
-use string_registry::{
+pub use registry::live_error_record_count;
+pub(crate) use registry::register_error_record;
+use registry::{
     LIVE_ERROR_RECORDS, clear_freed_error_record, clear_string_capacity,
     is_registered_error_record, record_string_capacity, take_string_capacity,
     unregister_error_record, was_freed_error_record,
 };
 #[cfg(debug_assertions)]
-use string_registry::{is_registered_heap_string, register_heap_string, unregister_heap_string};
+use registry::{is_registered_heap_string, register_heap_string, unregister_heap_string};
 
 /// Sentinel reference count of a static literal. Retain and release leave it.
 pub(crate) const IMMORTAL_REF_COUNT: u64 = u64::MAX;
