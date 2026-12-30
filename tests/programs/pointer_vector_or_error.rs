@@ -133,7 +133,7 @@ err:7
     }
 }
 
-const POINTER_FIELD_STORE_PROGRAM: &str = r#"CLASS Box
+const POINTER_FIELD_STORE_PROGRAM: &str = r"CLASS Box
     PUBLIC cells AS POINTER TO INTEGER[] = NEW INTEGER[2]
     PUBLIC maybe AS POINTER TO INTEGER[] OR NULL = NEW INTEGER[2]
 
@@ -173,7 +173,7 @@ FUNCTION Start() AS VOID
     boxes[0].maybe[1] = 11
     PRINT boxes[0].cells[0], boxes[0].maybe[1]
 END FUNCTION
-"#;
+";
 
 #[test]
 fn pointer_region_field_store_matches_all_backends() {
@@ -188,7 +188,7 @@ fn pointer_region_field_store_matches_all_backends() {
     );
 }
 
-const NULLABLE_POINTER_REGION_WIDENING_PROGRAM: &str = r#"FUNCTION Start() AS VOID
+const NULLABLE_POINTER_REGION_WIDENING_PROGRAM: &str = r"FUNCTION Start() AS VOID
     LET present AS POINTER TO INTEGER[] OR NULL = NEW INTEGER[2]
     present[0] = 5
     present[1] = 6
@@ -211,7 +211,7 @@ const NULLABLE_POINTER_REGION_WIDENING_PROGRAM: &str = r#"FUNCTION Start() AS VO
         PRINT LEN(q), q[2]
     END IF
 END FUNCTION
-"#;
+";
 
 #[test]
 fn nullable_pointer_region_widening_matches_all_backends() {
@@ -283,7 +283,7 @@ fn opaque_pointer_result_conversion_traps_match_all_backends() {
         (
             "opaque-alternative-type",
             "POINTER_TYPE_MISMATCH",
-            r#"FUNCTION Start() AS VOID
+            r"FUNCTION Start() AS VOID
     LET typed AS POINTER TO INTEGER[] OR Error = NEW INTEGER[3]
     LET wide AS POINTER TO VOID OR Error = typed
     IF wide IS POINTER TO VOID AS opaque THEN
@@ -291,12 +291,12 @@ fn opaque_pointer_result_conversion_traps_match_all_backends() {
         PRINT LEN(bad)
     END IF
 END FUNCTION
-"#,
+",
         ),
         (
             "opaque-alternative-length",
             "POINTER_LENGTH_MISMATCH",
-            r#"FUNCTION Start() AS VOID
+            r"FUNCTION Start() AS VOID
     LET typed AS POINTER TO INTEGER[] OR Error = NEW INTEGER[3]
     LET wide AS POINTER TO VOID OR Error = typed
     IF wide IS POINTER TO VOID AS opaque THEN
@@ -304,7 +304,7 @@ END FUNCTION
         PRINT LEN(bad)
     END IF
 END FUNCTION
-"#,
+",
         ),
     ] {
         let directory = support::TestDir::new(label).expect("create directory");
