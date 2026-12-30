@@ -119,7 +119,22 @@ impl Nest<'_> {
         text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
-        if let Some(global) = crate::layout::default_payload_global(element) {
+        if crate::type_names::is_net_endpoint_type(element) {
+            let (tag, leaves) = (format!("vecdefendpoint{destination}"), count(self.leaves()));
+            let value_name = format!("{tag}_value");
+            crate::layout::emit_endpoint_default(text, &tag, &value_name);
+            let value = O::reg(&value_name);
+            crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
+                let at = vec![
+                    (T::I32, O::int(0)),
+                    (T::I32, O::int(NEST_ELEMENTS_FIELD)),
+                    (T::I64, at.clone()),
+                ];
+                let leaf = format!("vecdefaultleaf{destination}");
+                text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
+                text.emit(I::store(vector_ty(), value.clone(), O::reg(leaf)));
+            });
+        } else if let Some(global) = crate::layout::default_payload_global(element) {
             let (tag, leaves) = (format!("vecdefptr{destination}"), count(self.leaves()));
             crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
                 let at = vec![

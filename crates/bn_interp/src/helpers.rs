@@ -74,6 +74,20 @@ pub(super) fn constant_value(
 }
 
 pub(super) fn empty_named(name: &str) -> Value {
+    if name == bn_catalog::text("modules", "type.host_net_endpoint") {
+        let address = Value::Record {
+            record: RecordValue::new(
+                bn_catalog::text("modules", "type.host_net_address"),
+                vec![Value::String(shared_string(bn_catalog::text(
+                    "net",
+                    "endpoint.default.address",
+                )))],
+            ),
+        };
+        return Value::Record {
+            record: RecordValue::new(name, vec![address, Value::Integer(0, IntegerType::UInt16)]),
+        };
+    }
     match name {
         "DATE" => Value::Date(temporal::default_date()),
         "TIME" => Value::Time(temporal::default_time()),

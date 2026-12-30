@@ -297,6 +297,38 @@ pub(crate) fn default_payload_global(ty: &Type) -> Option<&'static str> {
     }
 }
 
+/// The default `HOST.Net.Endpoint` value in `destination`: the immortal
+/// payload of the unspecified IPv4 address and port 0.
+pub(crate) fn emit_endpoint_default(
+    text: &mut crate::ir::LlvmModule,
+    tag: &str,
+    destination: &str,
+) {
+    use crate::ir::{InstSink as _, LlvmInst, LlvmOperand, LlvmType};
+    let layout = vector_ty();
+    let head = format!("{tag}head");
+    text.assign(
+        &head,
+        LlvmInst::insert(
+            layout.clone(),
+            LlvmOperand::undef(),
+            LlvmType::Ptr,
+            string_payload(".bn_any_addr"),
+            0,
+        ),
+    );
+    text.assign(
+        destination,
+        LlvmInst::insert(
+            layout,
+            LlvmOperand::reg(&head),
+            LlvmType::I32,
+            LlvmOperand::int(0),
+            1,
+        ),
+    );
+}
+
 /// `{ i1, ptr, i64 }`: a handle or status result (`T OR Error`).
 pub(crate) fn handle_result_ty() -> crate::ir::LlvmType {
     use crate::ir::LlvmType::{I1, I64, Ptr};

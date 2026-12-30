@@ -339,6 +339,27 @@ pub(crate) fn lower_scalar_instruction(
                 struct_elements::emit_dynamic_default(
                     text, module, owner, dest, &buf_reg, &len_i64, state,
                 );
+            } else if crate::type_names::is_net_endpoint_type(element) {
+                let tag = format!("dynvecdefendpoint{dest}");
+                let value_name = format!("{tag}_value");
+                crate::layout::emit_endpoint_default(text, &tag, &value_name);
+                let value = O::reg(&value_name);
+                super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
+                        I::gep(
+                            crate::layout::vector_ty(),
+                            buf_reg.clone(),
+                            vec![(T::I64, at.clone())],
+                        ),
+                    );
+                    text.emit(I::store(
+                        crate::layout::vector_ty(),
+                        value.clone(),
+                        O::reg(slot),
+                    ));
+                });
             } else if let Some(global) = crate::layout::default_payload_global(element) {
                 let tag = format!("dynvecdefptr{dest}");
                 super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
@@ -398,7 +419,29 @@ pub(crate) fn lower_scalar_instruction(
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
             text.entry_alloca(format!("vecdefault{dest}"), array.clone());
-            if let Some(global) = crate::layout::default_payload_global(element) {
+            if crate::type_names::is_net_endpoint_type(element) {
+                let (array_ty, base_ptr) = (array.clone(), base.clone());
+                let tag = format!("vecdefendpoint{dest}");
+                let value_name = format!("{tag}_value");
+                crate::layout::emit_endpoint_default(text, &tag, &value_name);
+                let value = O::reg(&value_name);
+                super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
+                        I::gep(
+                            array_ty.clone(),
+                            base_ptr.clone(),
+                            vec![(T::I32, O::int(0)), (T::I64, at.clone())],
+                        ),
+                    );
+                    text.emit(I::store(
+                        crate::layout::vector_ty(),
+                        value.clone(),
+                        O::reg(slot),
+                    ));
+                });
+            } else if let Some(global) = crate::layout::default_payload_global(element) {
                 // STRING and TIMEZONE elements default as their scalar
                 // values do (empty string, UTC): one loop stores the payload.
                 let (array_ty, base_ptr) = (array.clone(), base.clone());
@@ -498,6 +541,16 @@ pub(crate) fn lower_scalar_instruction(
             }
             layout if layout == crate::layout::optional_float_ty() => {
                 emit_optional_float_default(text, *destination);
+            }
+            layout
+                if layout == crate::layout::vector_ty()
+                    && crate::type_names::is_net_endpoint_type(ty) =>
+            {
+                crate::layout::emit_endpoint_default(
+                    text,
+                    &format!("vecdefendpoint{}", destination.0),
+                    &format!("v{}", destination.0),
+                );
             }
             // An aggregate default: every field zero or null, built field by
             // field as `RETURN` builds it (`%<prefix>0_` … then `%v`).

@@ -703,3 +703,26 @@ END FUNCTION
         );
     }
 }
+
+#[test]
+fn default_endpoint_vector_slots() {
+    let program = r"IMPORT HOST.Net AS Net
+
+FUNCTION Start() AS VOID
+    LET fixed AS Net.Endpoint[2]
+    PRINT fixed[1].Port()
+    PRINT fixed[1].Address().ToString()
+    PRINT fixed[1].Address().IsIPv4(), fixed[1].Address().IsIPv6()
+    LET n AS INTEGER = 2
+    LET dynamic AS Net.Endpoint[n]
+    PRINT dynamic[0].Port(), dynamic[1].Address().ToString()
+    PRINT dynamic[1].Address().IsIPv4()
+END FUNCTION
+";
+    for (mode, output) in outputs("net-default-endpoint-slots", program) {
+        assert_eq!(
+            output, "0\n0.0.0.0\nTRUE FALSE\n0 0.0.0.0\nTRUE\n",
+            "{mode}"
+        );
+    }
+}
