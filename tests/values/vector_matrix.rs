@@ -32,12 +32,10 @@ const KNOWN_BNI_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_FAILURES: KnownFailures = &[
     ("store-element / alternative", "TARGET_UNSUPPORTED_TYPE"),
     ("store-row / alternative", "TARGET_UNSUPPORTED_TYPE"),
-    ("return / field class", "WRONG"),
 ];
 const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[
     ("store-element / alternative", "TARGET_UNSUPPORTED_TYPE"),
     ("store-row / alternative", "TARGET_UNSUPPORTED_TYPE"),
-    ("return / field class", "WRONG"),
 ];
 
 const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
@@ -57,7 +55,6 @@ const KNOWN_LEAK_FAILURES: KnownFailures = &[
 const KNOWN_ISSUES: &[(&str, &str)] = &[
     ("store-element / alternative", "B648"),
     ("store-row / alternative", "B648"),
-    ("return / field class", "B661"),
     ("destructure / session", "B663"),
     ("element INT16 / alternative", "B662"),
     ("element Point / alternative", "B662"),
@@ -365,7 +362,6 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
                 cell.name.as_str(),
                 "store-element / alternative"
                     | "store-row / alternative"
-                    | "return / field class"
                     | "element INT16 / alternative"
                     | "element Point / alternative"
             )

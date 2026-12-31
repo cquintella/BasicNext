@@ -33,5 +33,7 @@ mod ownership_matrix;
 mod value_matrix;
 #[path = "values/vector_differential.rs"]
 mod vector_differential;
+#[path = "values/vector_field_return.rs"]
+mod vector_field_return;
 #[path = "values/vector_matrix.rs"]
 mod vector_matrix;

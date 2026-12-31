@@ -1726,6 +1726,11 @@
     "bn::test/values::vector_matrix::the_sanitizer_reports_a_generated_read_of_a_released_buffer",
     "bn::test/values::vector_matrix::address_sanitizer_finds_no_fault_in_the_dimension_cells",
     "bn::test/values::vector_differential::random_vector_programs_match_the_model_on_both_backends",
+    "bn::test/values::vector_field_return::a_returned_vector_field_outlives_its_object",
+    "bn::test/values::vector_field_return::a_returned_value_that_holds_a_vector_outlives_its_object",
+    "bn::test/values::vector_field_return::a_returned_vector_outlives_every_kind_of_owner",
+    "bn::test/values::vector_field_return::a_returned_static_is_what_it_held_before_a_destructor",
+    "bn::test/values::vector_field_return::an_argument_that_holds_a_vector_is_what_was_read",
     "bn::test/values::vector_differential::a_planted_use_after_release_is_found"
   ],
   "matrices": [

@@ -446,7 +446,7 @@ fn position_except(values: &[(ValueId, Span)], keep: Option<ValueId>) -> Option<
 
 /// Whether a counted value of `ty` is an object or may hold one: not a
 /// `STRING`, an `Error`, a `Task`, or a `HOST` handle.
-fn may_hold_object(ty: &Type) -> bool {
+pub(super) fn may_hold_object(ty: &Type) -> bool {
     match ty {
         Type::String => false,
         Type::Named(name) => {

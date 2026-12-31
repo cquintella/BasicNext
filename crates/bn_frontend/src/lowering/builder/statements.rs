@@ -185,7 +185,7 @@ impl Builder<'_> {
                 }
                 let mut value = value
                     .as_ref()
-                    .map(|value| self.expression(value))
+                    .map(|value| self.returned(value))
                     .transpose()?;
                 // The caller receives an owned reference; then every open
                 // scope releases its locals.
