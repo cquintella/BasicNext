@@ -18,6 +18,7 @@ use super::{ProcessOutput, TestDir, bnc, bni, run};
 
 /// One program of a matrix: its name, its source and the exact output the
 /// rules give.
+#[derive(Clone)]
 pub struct Cell {
     pub name: String,
     pub source: String,
@@ -175,6 +176,148 @@ pub fn run_matrix(
         report.join("\n"),
         failing.join("\n")
     );
+}
+
+/// The outcome of `cell` on `bni`, static `bnc` and `bnc --dynamic-libraries`.
+pub fn run_cell_on_three_modes(
+    cell: &Cell,
+    directory: &TestDir,
+    index: usize,
+) -> [Result<(), String>; 3] {
+    let path = directory.join(format!("cell{index}.bn"));
+    std::fs::write(&path, &cell.source).expect("write cell");
+    let mut interpreted = run(bni().arg("run").arg(&path), None, CELL_TIMEOUT).expect("run bni");
+    let interpreted_result = outcome(&interpreted, &cell.expected);
+    interpreted.accept_expected_status();
+    let mut compiled_results: Vec<Result<(), String>> = Vec::with_capacity(2);
+    for (suffix, options) in [("", &[][..]), ("_dynamic", &["--dynamic-libraries"][..])] {
+        let artifact = directory.join(format!(
+            "cell{index}{suffix}{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut build = bnc();
+        let mut built = run(
+            build.args(options).arg(&path).arg("-o").arg(&artifact),
+            None,
+            CELL_TIMEOUT,
+        )
+        .expect("run bnc");
+        compiled_results.push(if built.status.success() {
+            let mut compiled = run(
+                &mut std::process::Command::new(&artifact),
+                None,
+                CELL_TIMEOUT,
+            )
+            .expect("run compiled cell");
+            let result = outcome(&compiled, &cell.expected);
+            compiled.accept_expected_status();
+            result
+        } else {
+            let result = outcome(&built, &cell.expected);
+            built.accept_expected_status();
+            result
+        });
+    }
+    [
+        interpreted_result,
+        compiled_results.remove(0),
+        compiled_results.remove(0),
+    ]
+}
+
+/// Checks a ratchet list shared by [`run_matrix`] and
+/// [`run_three_mode_matrix`]: every failure is listed with its reason, every
+/// listed cell still fails for that reason, and every listed cell that passes
+/// must be removed from its list.
+fn check_ratchet(
+    cells: &[Cell],
+    results: &[(usize, [Result<(), String>; 3])],
+    known: [(&str, KnownFailures); 3],
+) -> String {
+    let mut report = Vec::new();
+    let mut failing = Vec::new();
+    for (index, outcomes) in results {
+        let cell = cells[*index].name.as_str();
+        for ((backend, failures), result) in known.iter().zip(outcomes) {
+            if let Err(reason) = result {
+                failing.push(format!("{backend}    (\"{cell}\", \"{reason}\"),"));
+            }
+            let listed = failures.iter().find(|(listed, _)| *listed == cell);
+            match (result, listed) {
+                (Ok(()), Some(_)) => report.push(format!(
+                    "{backend} `{cell}` now passes: remove it from its known-failure list"
+                )),
+                (Err(reason), None) => {
+                    report.push(format!("{backend} `{cell}` fails: {reason}"));
+                }
+                (Err(reason), Some((_, listed_reason))) if reason != *listed_reason => {
+                    report.push(format!(
+                        "{backend} `{cell}` fails differently: {reason}, listed {listed_reason}"
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if report.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}\n\nfailing cells:\n{}",
+            report.join("\n"),
+            failing.join("\n")
+        )
+    }
+}
+
+/// Runs every cell on `bni`, static `bnc` and `bnc --dynamic-libraries`, with
+/// one ratchet list per mode.
+pub fn run_three_mode_matrix(
+    cells: &[Cell],
+    directory: &TestDir,
+    interpreter_failures: KnownFailures,
+    compiler_failures: KnownFailures,
+    dynamic_failures: KnownFailures,
+) {
+    let requested = std::env::var("BN_TEST_MATRIX_JOBS").map_or(1, |value| {
+        value
+            .parse::<usize>()
+            .expect("BN_TEST_MATRIX_JOBS must be a positive integer")
+    });
+    assert!(requested > 0, "BN_TEST_MATRIX_JOBS must be positive");
+    let workers = requested.min(std::thread::available_parallelism().map_or(1, NonZero::get));
+    let next = AtomicUsize::new(0);
+    let mut results = std::thread::scope(|scope| {
+        let handles = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(cell) = cells.get(index) else {
+                            return done;
+                        };
+                        done.push((index, run_cell_on_three_modes(cell, directory, index)));
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("matrix worker"))
+            .collect::<Vec<_>>()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    let report = check_ratchet(
+        cells,
+        &results,
+        [
+            ("bni", interpreter_failures),
+            ("bnc", compiler_failures),
+            ("bnc dynamic", dynamic_failures),
+        ],
+    );
+    assert!(report.is_empty(), "{report}");
 }
 
 const SANITIZED_TIMEOUT: Duration = Duration::from_secs(120);

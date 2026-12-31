@@ -66,6 +66,9 @@ pub fn assert_matches_ledger(target: &str) {
         "bn::test/values::ownership_matrix::native_ownership_runs_clean_under_address_sanitizer",
         "bn::test/values::ownership_matrix::native_strings_leave_no_buffer_behind",
         "bn::test/values::value_matrix::native_values_run_clean_under_address_sanitizer",
+        "bn::test/values::vector_matrix::address_sanitizer_finds_no_fault_in_the_matrix",
+        "bn::test/values::vector_matrix::a_planted_wrong_copy_is_reported_on_every_mode",
+        "bn::test/values::vector_differential::a_planted_use_after_release_is_found",
     ] {
         mapped.remove(unix_only);
         ignored.remove(unix_only);

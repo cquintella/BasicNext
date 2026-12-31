@@ -20,6 +20,7 @@ pub mod matrix;
 pub mod native_provider;
 pub mod prerequisites;
 mod unique_directory;
+pub mod vector_cells;
 
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -268,6 +269,11 @@ pub fn runtime_archive(library: &str) -> PathBuf {
 
 pub fn bni() -> Command {
     Command::new(executable_path("bni"))
+}
+
+/// The interactive session binary (`bnr`), for session-turn cells.
+pub fn bnr() -> Command {
+    Command::new(executable_path("bnr"))
 }
 
 /// The C fixture archives the workspace build publishes in its profile

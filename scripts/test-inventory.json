@@ -1715,7 +1715,16 @@
     "bn::test/programs::computed_dimensions::an_impossible_dimension_stops_the_program",
     "bn_rt::lib/bn_rt::vector_abi::tests::a_store_keeps_the_rows_of_its_target",
     "bn_rt::lib/bn_rt::vector_abi::tests::a_vector_without_elements_or_a_missing_pointer_copies_nothing",
-    "bn_rt::lib/bn_rt::vector_abi::tests::the_dimensions_are_read_from_the_first_rows"
+    "bn_rt::lib/bn_rt::vector_abi::tests::the_dimensions_are_read_from_the_first_rows",
+    "bn::test/values::vector_matrix::operations_in_every_place_match_the_rules_on_three_modes",
+    "bn::test/values::vector_matrix::elements_in_every_place_match_the_rules_on_three_modes",
+    "bn::test/values::vector_matrix::dimensions_ranks_and_lengths_are_covered_for_every_operation",
+    "bn::test/values::vector_matrix::session_turn_cells_match_the_rules_in_bnr",
+    "bn::test/values::vector_matrix::every_known_failure_names_its_issue",
+    "bn::test/values::vector_matrix::a_planted_wrong_copy_is_reported_on_every_mode",
+    "bn::test/values::vector_matrix::address_sanitizer_finds_no_fault_in_the_matrix",
+    "bn::test/values::vector_differential::random_vector_programs_match_the_model_on_both_backends",
+    "bn::test/values::vector_differential::a_planted_use_after_release_is_found"
   ],
   "matrices": [
     {

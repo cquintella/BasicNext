@@ -31,3 +31,7 @@ mod heap;
 mod ownership_matrix;
 #[path = "values/value_matrix.rs"]
 mod value_matrix;
+#[path = "values/vector_differential.rs"]
+mod vector_differential;
+#[path = "values/vector_matrix.rs"]
+mod vector_matrix;
