@@ -275,7 +275,10 @@ equality-expression  = is-expression { ( "=" | "<>" ) is-expression } ;
 is-expression        = comparison-expression [ "IS" ( "NOT" is-negated-test | is-test ) ] ;
 is-test              = is-type-test [ "AS" identifier ] | is-literal-test ;
 is-negated-test      = is-type-test | is-literal-test ;
-is-type-test         = scalar-type | vector-type | pointer-type | grouped-function-type | named-type ;
+is-type-test         = scalar-type | vector-type | open-vector-type | pointer-type
+                       | grouped-function-type | named-type ;
+                       (* 0.7.8: open-vector-type tests a vector of any length
+                          (BDFL decision, 2026-12-31). *)
 is-literal-test      = "NULL" | "NA" | "EOF" | "NAN" | "INF" | "-" "INF" ;
                        (* 0.7.7: x IS NOT T is NOT (x IS T); see 0.7.md, "`IS NOT`".
                           0.7.8: IS is non-associative, IS NOT does not take AS identifier,

@@ -1,0 +1,1391 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// SCRAMBLE — Basic Next 0.7 HOST.Keyboard + HOST.Console side-scrolling shooter.
+// 6 sectors (Mountains, Caverns, Meteors, City, Maze, Base), forward laser,
+// parabolic bombs, fuel depots, launching rockets, helicopters, and run-batched diff rendering.
+// Emoji sprites reserve two columns when space permits. Use an emoji-capable terminal.
+//
+// Run in an interactive terminal (80x24 or larger):
+//   bni run examples/scramble.bn
+//
+// With a local checkout of the standard modules, pass their directory via --module-path.
+//
+// Compile to native binary:
+//   bnc examples/scramble.bn -o scramble && ./scramble
+
+IMPORT HOST.Console AS Console
+IMPORT HOST.Keyboard AS KB
+IMPORT HOST.Clock AS Clock
+IMPORT HOST.Random AS Random
+IMPORT BNPallet AS Color
+
+// Playfield geometry (fits 80x24 terminal: cols 2..63, rows 1..22)
+CONST PLAY_W AS INTEGER = 60
+CONST PLAY_H AS INTEGER = 16
+CONST PLAY_CELLS AS INTEGER = 960
+CONST ORIGIN_COL AS INTEGER = 3
+CONST ORIGIN_ROW AS INTEGER = 4
+
+// Ship movement bounds
+CONST SHIP_MIN_X AS INTEGER = 2
+CONST SHIP_MAX_X AS INTEGER = 26
+
+// Calm, playable pacing (10 FPS base tick, 300 ms terrain scroll on loop 1)
+CONST FRAME_NS AS INT64 = 100000000
+CONST DYING_FRAMES AS INTEGER = 10
+CONST INVULN_FRAMES AS INTEGER = 18
+
+// Entity pool capacities
+CONST MAX_SHOTS AS INTEGER = 8
+CONST MAX_BOMBS AS INTEGER = 3
+CONST MAX_ENEMIES AS INTEGER = 12
+CONST MAX_SPARKS AS INTEGER = 12
+
+// Ground target types (stored per terrain column)
+CONST GND_NONE AS INTEGER = 0
+CONST GND_FUEL AS INTEGER = 1
+CONST GND_ROCKET AS INTEGER = 2
+CONST GND_MYSTERY AS INTEGER = 3
+CONST GND_BASE AS INTEGER = 4
+
+// Airborne enemy types
+CONST ENEMY_NONE AS INTEGER = 0
+CONST ENEMY_ROCKET AS INTEGER = 1
+CONST ENEMY_METEOR AS INTEGER = 2
+CONST ENEMY_HELICOPTER AS INTEGER = 3
+
+// Render cell glyph IDs (for run-length batched integer cell-diffing)
+CONST G_EMPTY AS INTEGER = 0
+CONST G_GROUND AS INTEGER = 1
+CONST G_CEIL AS INTEGER = 2
+CONST G_SHIP AS INTEGER = 3
+CONST G_SHIP_SHIELD AS INTEGER = 9
+CONST G_LASER AS INTEGER = 10
+CONST G_BOMB AS INTEGER = 11
+CONST G_FUEL AS INTEGER = 12
+CONST G_MYSTERY AS INTEGER = 13
+CONST G_ROCKET_GND AS INTEGER = 14
+CONST G_ROCKET_FLY AS INTEGER = 15
+CONST G_METEOR AS INTEGER = 16
+CONST G_HELICOPTER AS INTEGER = 17
+CONST G_BASE AS INTEGER = 18
+CONST G_EXPLODE AS INTEGER = 19
+CONST G_STAR AS INTEGER = 20
+CONST G_BUILDING AS INTEGER = 21
+CONST G_EMOJI_OFFSET AS INTEGER = 32
+CONST G_EMOJI_TAIL AS INTEGER = -2
+CONST G_UNPAINTED AS INTEGER = -1
+
+// Game states
+CONST STATE_READY AS INTEGER = 0
+CONST STATE_PLAYING AS INTEGER = 1
+CONST STATE_PAUSED AS INTEGER = 2
+CONST STATE_DYING AS INTEGER = 3
+CONST STATE_GAME_OVER AS INTEGER = 4
+
+// Sector length (in terrain scroll steps)
+CONST SECTOR_LEN AS INTEGER = 50
+CONST SECTOR_CITY AS INTEGER = 4
+CONST CITY_BUILDING_SPACING AS INTEGER = 8
+
+// ASCII key codes
+CONST KEY_A_UP AS INTEGER = 65
+CONST KEY_A_LO AS INTEGER = 97
+CONST KEY_B_UP AS INTEGER = 66
+CONST KEY_B_LO AS INTEGER = 98
+CONST KEY_D_UP AS INTEGER = 68
+CONST KEY_D_LO AS INTEGER = 100
+CONST KEY_F_UP AS INTEGER = 70
+CONST KEY_F_LO AS INTEGER = 102
+CONST KEY_P_UP AS INTEGER = 80
+CONST KEY_P_LO AS INTEGER = 112
+CONST KEY_Q_UP AS INTEGER = 81
+CONST KEY_Q_LO AS INTEGER = 113
+CONST KEY_R_UP AS INTEGER = 82
+CONST KEY_R_LO AS INTEGER = 114
+CONST KEY_S_UP AS INTEGER = 83
+CONST KEY_S_LO AS INTEGER = 115
+CONST KEY_W_UP AS INTEGER = 87
+CONST KEY_W_LO AS INTEGER = 119
+CONST KEY_X_UP AS INTEGER = 88
+CONST KEY_X_LO AS INTEGER = 120
+CONST KEY_Z_UP AS INTEGER = 90
+CONST KEY_Z_LO AS INTEGER = 122
+
+FUNCTION RandInt(bound AS INTEGER) AS INTEGER
+    IF bound <= 1 THEN RETURN 0
+    LET v AS INTEGER = (Random.Random() * (bound AS FLOAT)) AS INTEGER
+    IF v < 0 THEN v = 0
+    IF v >= bound THEN v = bound - 1
+    RETURN v
+END FUNCTION
+
+CLASS ScrambleTerrain
+    PRIVATE floorY AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_W]
+    PRIVATE ceilY AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_W]
+    PRIVATE groundType AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_W]
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Reset() AS VOID
+        LET floorY AS POINTER TO INTEGER[] = SELF.floorY
+        LET ceilY AS POINTER TO INTEGER[] = SELF.ceilY
+        LET groundType AS POINTER TO INTEGER[] = SELF.groundType
+
+        // Flat safe runway on initial screen, rolling hills toward right edge
+        FOR x AS INTEGER = 0 TO PLAY_W - 1
+            IF x < 24 THEN
+                floorY[x] = 13
+                ceilY[x] = 0
+                groundType[x] = GND_NONE
+            ELSE
+                SELF.GenerateColumn(1, x, x, x - 1)
+            END IF
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION ShiftLeft() AS VOID
+        LET floorY AS POINTER TO INTEGER[] = SELF.floorY
+        LET ceilY AS POINTER TO INTEGER[] = SELF.ceilY
+        LET groundType AS POINTER TO INTEGER[] = SELF.groundType
+
+        FOR x AS INTEGER = 0 TO PLAY_W - 2
+            floorY[x] = floorY[x + 1]
+            ceilY[x] = ceilY[x + 1]
+            groundType[x] = groundType[x + 1]
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION Extend(sector AS INTEGER, step AS INTEGER) AS VOID
+        SELF.GenerateColumn(sector, step, PLAY_W - 1, PLAY_W - 2)
+    END FUNCTION
+
+    PUBLIC FUNCTION FloorAt(column AS INTEGER) AS INTEGER
+        RETURN SELF.floorY[column]
+    END FUNCTION
+
+    PUBLIC FUNCTION CeilingAt(column AS INTEGER) AS INTEGER
+        RETURN SELF.ceilY[column]
+    END FUNCTION
+
+    PUBLIC FUNCTION TargetAt(column AS INTEGER) AS INTEGER
+        RETURN SELF.groundType[column]
+    END FUNCTION
+
+    PUBLIC FUNCTION ClearTarget(column AS INTEGER) AS VOID
+        LET groundType AS POINTER TO INTEGER[] = SELF.groundType
+
+        groundType[column] = GND_NONE
+    END FUNCTION
+
+    PRIVATE FUNCTION GenerateColumn(sector AS INTEGER, sectorStep AS INTEGER, colIdx AS INTEGER, previousColumn AS INTEGER) AS VOID
+        LET floorY AS POINTER TO INTEGER[] = SELF.floorY
+        LET ceilY AS POINTER TO INTEGER[] = SELF.ceilY
+        LET groundType AS POINTER TO INTEGER[] = SELF.groundType
+
+        LET prevFloor AS INTEGER = floorY[previousColumn]
+        LET prevCeil AS INTEGER = ceilY[previousColumn]
+        LET nextFloor AS INTEGER = prevFloor
+        LET nextCeil AS INTEGER = prevCeil
+        LET gnd AS INTEGER = GND_NONE
+
+        IF sector = 1 THEN
+            // Sector 1: Open sky, rolling mountains
+            nextCeil = 0
+            LET delta AS INTEGER = RandInt(3) - 1
+            nextFloor = prevFloor + delta
+            IF nextFloor < 10 THEN nextFloor = 10
+            IF nextFloor > PLAY_H - 1 THEN nextFloor = PLAY_H - 1
+
+            LET roll AS INTEGER = RandInt(100)
+            IF roll < 14 THEN
+                gnd = GND_FUEL
+            ELSE IF roll < 26 THEN
+                gnd = GND_ROCKET
+            ELSE IF roll < 31 THEN
+                gnd = GND_MYSTERY
+            END IF
+        ELSE IF sector = 2 THEN
+            // Sector 2: Caverns with ceiling closing in (min 7-row corridor)
+            LET cDelta AS INTEGER = RandInt(3) - 1
+            nextCeil = prevCeil + cDelta
+            IF nextCeil < 2 THEN nextCeil = 2
+            IF nextCeil > 5 THEN nextCeil = 5
+
+            LET fDelta AS INTEGER = RandInt(3) - 1
+            nextFloor = prevFloor + fDelta
+            IF nextFloor < 10 THEN nextFloor = 10
+            IF nextFloor > PLAY_H - 1 THEN nextFloor = PLAY_H - 1
+            IF nextFloor - nextCeil < 7 THEN
+                nextFloor = nextCeil + 7
+                IF nextFloor > PLAY_H - 1 THEN
+                    nextFloor = PLAY_H - 1
+                    nextCeil = nextFloor - 7
+                END IF
+            END IF
+
+            LET roll AS INTEGER = RandInt(100)
+            IF roll < 14 THEN
+                gnd = GND_FUEL
+            ELSE IF roll < 24 THEN
+                gnd = GND_ROCKET
+            END IF
+        ELSE IF sector = 3 THEN
+            // Sector 3: Meteor storm over low ridges
+            nextCeil = 0
+            LET fDelta AS INTEGER = RandInt(3) - 1
+            nextFloor = prevFloor + fDelta
+            IF nextFloor < 12 THEN nextFloor = 12
+            IF nextFloor > PLAY_H - 1 THEN nextFloor = PLAY_H - 1
+
+            IF RandInt(100) < 13 THEN
+                gnd = GND_FUEL
+            END IF
+        ELSE IF sector = SECTOR_CITY THEN
+            // Sector 4: City — flat stepped towers with targets in valleys
+            nextCeil = 1
+            IF sectorStep % 4 = 0 THEN
+                nextFloor = 10 + RandInt(6)
+            END IF
+            IF nextFloor > PLAY_H - 1 THEN nextFloor = PLAY_H - 1
+            IF nextFloor - nextCeil < 8 THEN nextFloor = nextCeil + 8
+
+            IF sectorStep % 4 = 2 THEN
+                LET roll AS INTEGER = RandInt(100)
+                IF roll < 42 THEN
+                    gnd = GND_FUEL
+                ELSE IF roll < 72 THEN
+                    gnd = GND_MYSTERY
+                ELSE
+                    gnd = GND_ROCKET
+                END IF
+            END IF
+        ELSE IF sector = 5 THEN
+            // Sector 5: Twisting maze tunnel (min 7-row corridor for 2-row fighter)
+            LET shift AS INTEGER = RandInt(3) - 1
+            LET tunnelTop AS INTEGER = prevCeil + shift
+            IF tunnelTop < 2 THEN tunnelTop = 2
+            IF tunnelTop > 7 THEN tunnelTop = 7
+            nextCeil = tunnelTop
+            nextFloor = tunnelTop + 7
+            IF nextFloor > PLAY_H - 1 THEN
+                nextFloor = PLAY_H - 1
+                nextCeil = nextFloor - 7
+            END IF
+
+            IF RandInt(100) < 13 THEN
+                gnd = GND_FUEL
+            END IF
+        ELSE
+            // Sector 6: Enemy Base approach + Base Core at step 30
+            nextCeil = 2
+            IF sectorStep >= 26 AND sectorStep <= 34 THEN
+                nextFloor = 13
+            ELSE
+                nextFloor = 12 + (sectorStep % 3)
+            END IF
+            IF nextFloor > PLAY_H - 1 THEN nextFloor = PLAY_H - 1
+
+            IF sectorStep = 30 THEN
+                gnd = GND_BASE
+            ELSE IF sectorStep = 12 OR sectorStep = 22 THEN
+                gnd = GND_FUEL
+            ELSE IF sectorStep = 18 OR sectorStep = 25 THEN
+                gnd = GND_ROCKET
+            END IF
+        END IF
+
+        // Ensure ground targets have headroom above floor
+        IF gnd <> GND_NONE AND nextFloor - nextCeil < 4 THEN
+            gnd = GND_NONE
+        END IF
+
+        floorY[colIdx] = nextFloor
+        ceilY[colIdx] = nextCeil
+        groundType[colIdx] = gnd
+    END FUNCTION
+END CLASS
+
+CLASS ScrambleScreen
+    PRIVATE curGlyph AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_CELLS]
+    PRIVATE prevGlyph AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_CELLS]
+    PRIVATE displayRow AS POINTER TO INTEGER[] = NEW INTEGER[PLAY_W]
+
+    PRIVATE lastHudScore AS INTEGER = -1
+    PRIVATE lastHudHi AS INTEGER = -1
+    PRIVATE lastHudShips AS INTEGER = -1
+    PRIVATE lastHudFuel AS INTEGER = -1
+    PRIVATE lastHudAlert AS BOOLEAN = FALSE
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Open() AS VOID
+        Console.HideCursor()
+        Console.Cls(Color.BLACK)
+        Console.SetForeground(Color.WHITESMOKE)
+        SELF.DrawFrameChrome()
+    END FUNCTION
+
+    PUBLIC FUNCTION Close() AS VOID
+        Console.Cls()
+        Console.ShowCursor()
+        Console.Flush()
+    END FUNCTION
+
+    PUBLIC FUNCTION Invalidate() AS VOID
+        LET prevGlyph AS POINTER TO INTEGER[] = SELF.prevGlyph
+
+        FOR idx AS INTEGER = 0 TO PLAY_CELLS - 1
+            prevGlyph[idx] = G_UNPAINTED
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION BeginFrame() AS POINTER TO INTEGER[]
+        LET curGlyph AS POINTER TO INTEGER[] = SELF.curGlyph
+
+        FOR idx AS INTEGER = 0 TO PLAY_CELLS - 1
+            curGlyph[idx] = G_EMPTY
+        END FOR
+        RETURN curGlyph
+    END FUNCTION
+
+    PRIVATE FUNCTION ComposeDisplayRow(rowBase AS INTEGER) AS VOID
+        LET displayRow AS POINTER TO INTEGER[] = SELF.displayRow
+
+        FOR x AS INTEGER = 0 TO PLAY_W - 1
+            displayRow[x] = SELF.curGlyph[rowBase + x]
+        END FOR
+
+        FOR x AS INTEGER = 0 TO PLAY_W - 2
+            LET glyph AS INTEGER = displayRow[x]
+            IF ((glyph >= G_BOMB AND glyph <= G_EXPLODE) OR glyph = G_BUILDING) AND displayRow[x + 1] = G_EMPTY THEN
+                displayRow[x] = glyph + G_EMOJI_OFFSET
+                displayRow[x + 1] = G_EMOJI_TAIL
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION ClearChangedEmojis(y AS INTEGER, rowBase AS INTEGER) AS VOID
+        LET prevGlyph AS POINTER TO INTEGER[] = SELF.prevGlyph
+
+        // Erase both columns of old sprites before painting either half again.
+        FOR x AS INTEGER = 0 TO PLAY_W - 2
+            LET idx AS INTEGER = rowBase + x
+            IF prevGlyph[idx] >= G_EMOJI_OFFSET AND prevGlyph[idx] <> SELF.displayRow[x] THEN
+                Console.PrintAt(ORIGIN_COL + x, ORIGIN_ROW + y, "  ")
+                prevGlyph[idx] = G_UNPAINTED
+                prevGlyph[idx + 1] = G_UNPAINTED
+            END IF
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION Present() AS BOOLEAN
+        LET prevGlyph AS POINTER TO INTEGER[] = SELF.prevGlyph
+
+        LET anyChanged AS BOOLEAN = FALSE
+        FOR y AS INTEGER = 0 TO PLAY_H - 1
+            LET rowBase AS INTEGER = y * PLAY_W
+            SELF.ComposeDisplayRow(rowBase)
+            SELF.ClearChangedEmojis(y, rowBase)
+
+            LET x AS INTEGER = 0
+            WHILE x < PLAY_W
+                LET idx AS INTEGER = rowBase + x
+                LET glyph AS INTEGER = SELF.displayRow[x]
+                IF glyph = prevGlyph[idx] THEN
+                    x += 1
+                ELSE IF glyph >= G_EMOJI_OFFSET THEN
+                    // Clear the second column even if the terminal draws the emoji narrow.
+                    Console.PrintAt(ORIGIN_COL + x, ORIGIN_ROW + y, "  ")
+                    Console.PrintAt(ORIGIN_COL + x, ORIGIN_ROW + y, SELF.Emoji(glyph - G_EMOJI_OFFSET))
+                    prevGlyph[idx] = glyph
+                    prevGlyph[idx + 1] = G_EMOJI_TAIL
+                    anyChanged = TRUE
+                    x += 2
+                ELSE
+                    // Batch equal, changed single-width cells in this row.
+                    LET startX AS INTEGER = x
+                    prevGlyph[idx] = glyph
+                    x += 1
+                    WHILE x < PLAY_W AND SELF.displayRow[x] = glyph AND prevGlyph[rowBase + x] <> glyph
+                        prevGlyph[rowBase + x] = glyph
+                        x += 1
+                    END WHILE
+                    SELF.DrawRunAt(startX, y, glyph, x - startX)
+                    anyChanged = TRUE
+                END IF
+            END WHILE
+        END FOR
+        RETURN anyChanged
+    END FUNCTION
+
+    PRIVATE FUNCTION Emoji(glyph AS INTEGER) AS STRING
+        IF glyph = G_BOMB THEN RETURN "💣"
+        IF glyph = G_FUEL THEN RETURN "🔋"
+        IF glyph = G_MYSTERY THEN RETURN "🎁"
+        IF glyph = G_ROCKET_GND THEN RETURN "🔺"
+        IF glyph = G_ROCKET_FLY THEN RETURN "🚀"
+        IF glyph = G_METEOR THEN RETURN "☄️"
+        IF glyph = G_HELICOPTER THEN RETURN "🚁"
+        IF glyph = G_BASE THEN RETURN "🏢"
+        IF glyph = G_BUILDING THEN RETURN "🏙️"
+        RETURN "💥"
+    END FUNCTION
+
+    PRIVATE FUNCTION ZeroPad(value AS INTEGER, digits AS INTEGER) AS STRING
+        LET text AS STRING = STR(value)
+        WHILE LEN(text) < digits
+            text = "0" + text
+        END WHILE
+        RETURN text
+    END FUNCTION
+
+    PRIVATE FUNCTION FitWidth(text AS STRING, width AS INTEGER) AS STRING
+        LET out AS STRING = ""
+        LET n AS INTEGER = LEN(text)
+        LET limit AS INTEGER = n
+        IF limit > width THEN
+            limit = width
+        END IF
+        FOR i AS INTEGER = 0 TO limit - 1
+            out = out + text[i]
+        END FOR
+        FOR i AS INTEGER = limit TO width - 1
+            out = out + " "
+        END FOR
+        RETURN out
+    END FUNCTION
+
+    PRIVATE FUNCTION RepeatChar(ch AS STRING, count AS INTEGER) AS STRING
+        LET out AS STRING = ""
+        FOR i AS INTEGER = 0 TO count - 1
+            out = out + ch
+        END FOR
+        RETURN out
+    END FUNCTION
+
+    PRIVATE FUNCTION GlyphChar(g AS INTEGER) AS STRING
+        IF g = G_EMPTY THEN RETURN " "
+        IF g = G_GROUND THEN RETURN "█"
+        IF g = G_CEIL THEN RETURN "▓"
+        IF g = G_SHIP OR g = G_SHIP_SHIELD THEN RETURN ">"
+        IF g = G_LASER THEN RETURN "─"
+        IF g = G_BOMB THEN RETURN "●"
+        IF g = G_FUEL THEN RETURN "F"
+        IF g = G_MYSTERY THEN RETURN "?"
+        IF g = G_ROCKET_GND THEN RETURN "▲"
+        IF g = G_ROCKET_FLY THEN RETURN "↑"
+        IF g = G_METEOR THEN RETURN "☼"
+        IF g = G_HELICOPTER THEN RETURN "H"
+        IF g = G_BASE THEN RETURN "B"
+        IF g = G_BUILDING THEN RETURN "▥"
+        IF g = G_EXPLODE THEN RETURN "╳"
+        RETURN "."
+    END FUNCTION
+
+    PRIVATE FUNCTION DrawRunAt(x AS INTEGER, y AS INTEGER, g AS INTEGER, runLen AS INTEGER) AS VOID
+        LET col AS INTEGER = ORIGIN_COL + x
+        LET row AS INTEGER = ORIGIN_ROW + y
+        LET text AS STRING = SELF.RepeatChar(SELF.GlyphChar(g), runLen)
+
+        // Use 3-arg PrintAt for default foreground glyphs to avoid redundant SGR traffic
+        IF g = G_EMPTY OR g = G_GROUND THEN
+            Console.PrintAt(col, row, text)
+        ELSE IF g = G_CEIL OR g = G_STAR OR g = G_BUILDING THEN
+            Console.PrintAt(col, row, text, Color.LIGHTSLATEGRAY)
+        ELSE IF g = G_SHIP THEN
+            Console.PrintAt(col, row, text, Color.CYAN)
+        ELSE IF g = G_SHIP_SHIELD THEN
+            Console.PrintAt(col, row, text, Color.LIGHTSLATEGRAY)
+        ELSE IF g = G_LASER OR g = G_BOMB OR g = G_METEOR THEN
+            Console.PrintAt(col, row, text, Color.GOLD)
+        ELSE IF g = G_FUEL THEN
+            Console.PrintAt(col, row, text, Color.SPRINGGREEN)
+        ELSE IF g = G_MYSTERY OR g = G_HELICOPTER THEN
+            Console.PrintAt(col, row, text, Color.MAGENTA)
+        ELSE
+            Console.PrintAt(col, row, text, Color.TOMATO)
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION DrawFrameChrome() AS VOID
+        LET horiz AS STRING = SELF.RepeatChar("═", PLAY_W)
+        Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW - 1, "╔" + horiz + "╗", Color.CYAN)
+        FOR y AS INTEGER = 0 TO PLAY_H - 1
+            Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW + y, "║", Color.CYAN)
+            Console.PrintAt(ORIGIN_COL + PLAY_W, ORIGIN_ROW + y, "║", Color.CYAN)
+        END FOR
+        Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW + PLAY_H, "╚" + horiz + "╝", Color.CYAN)
+        Console.PrintAt(2, ORIGIN_ROW + PLAY_H + 1, "ARROWS/WASD: Fly | SPACE: Laser | B/ENTER: Bomb | P: Pause | ESC/Q: Quit", Color.LIGHTSLATEGRAY)
+    END FUNCTION
+
+    PUBLIC FUNCTION DrawBanner(sector AS INTEGER, loopNum AS INTEGER) AS VOID
+        Console.PrintAt(2, 1, "╔═ ", Color.CYAN)
+        Console.PrintAt(5, 1, "SCRAMBLE", Color.GOLD)
+        Console.PrintAt(13, 1, " ═╗", Color.CYAN)
+        Console.PrintAt(18, 1, "LOOP:" + STR(loopNum), Color.LIGHTSLATEGRAY)
+        Console.PrintAt(26, 1, "SEC:", Color.LIGHTSLATEGRAY)
+        FOR s AS INTEGER = 1 TO 6
+            LET label AS STRING = STR(s)
+            IF s = 6 THEN label = "B"
+            LET sx AS INTEGER = 31 + ((s - 1) * 4)
+            IF s = sector THEN
+                Console.PrintAt(sx, 1, "[" + label + "]", Color.GOLD)
+            ELSE IF s < sector THEN
+                Console.PrintAt(sx, 1, " " + label + " ", Color.SPRINGGREEN)
+            ELSE
+                Console.PrintAt(sx, 1, " " + label + " ", Color.LIGHTSLATEGRAY)
+            END IF
+        END FOR
+    END FUNCTION
+
+    PUBLIC FUNCTION DrawHud(score AS INTEGER, hiScore AS INTEGER, ships AS INTEGER, fuel AS INTEGER, lowAlert AS BOOLEAN) AS VOID
+        Console.PrintAt(2, 2, "SCORE:", Color.LIGHTSLATEGRAY)
+        Console.PrintAt(8, 2, SELF.ZeroPad(score, 6), Color.WHITE)
+        Console.PrintAt(16, 2, "HI:", Color.LIGHTSLATEGRAY)
+        Console.PrintAt(19, 2, SELF.ZeroPad(hiScore, 6), Color.WHITESMOKE)
+
+        LET shipIcons AS STRING = ""
+        FOR i AS INTEGER = 0 TO 4
+            IF i < ships THEN
+                shipIcons = shipIcons + "►"
+            ELSE
+                shipIcons = shipIcons + " "
+            END IF
+        END FOR
+        Console.PrintAt(27, 2, "SHIPS:", Color.LIGHTSLATEGRAY)
+        Console.PrintAt(33, 2, shipIcons, Color.CYAN)
+
+        // 12-cell fuel bar (fuel is 0..100)
+        LET filled AS INTEGER = (fuel * 12 + 99) DIV 100
+        IF fuel <= 0 THEN filled = 0
+        IF filled > 12 THEN filled = 12
+        LET bar AS STRING = "[" + SELF.RepeatChar("█", filled) + SELF.RepeatChar("░", 12 - filled) + "]"
+
+        LET fuelColor AS UINT32 = Color.SPRINGGREEN
+        IF fuel <= 25 THEN
+            IF lowAlert THEN
+                fuelColor = Color.TOMATO
+            ELSE
+                fuelColor = Color.DARKORANGE
+            END IF
+        ELSE IF fuel <= 50 THEN
+            fuelColor = Color.GOLD
+        END IF
+
+        Console.PrintAt(40, 2, "FUEL:", Color.LIGHTSLATEGRAY)
+        Console.PrintAt(45, 2, bar, fuelColor)
+
+        SELF.lastHudScore = score
+        SELF.lastHudHi = hiScore
+        SELF.lastHudShips = ships
+        SELF.lastHudFuel = fuel
+        SELF.lastHudAlert = lowAlert
+    END FUNCTION
+
+    PUBLIC FUNCTION RefreshHud(score AS INTEGER, hiScore AS INTEGER, ships AS INTEGER, fuel AS INTEGER, lowAlert AS BOOLEAN) AS BOOLEAN
+        IF score = SELF.lastHudScore AND hiScore = SELF.lastHudHi AND ships = SELF.lastHudShips AND fuel = SELF.lastHudFuel AND lowAlert = SELF.lastHudAlert THEN
+            RETURN FALSE
+        END IF
+        SELF.DrawHud(score, hiScore, ships, fuel, lowAlert)
+        RETURN TRUE
+    END FUNCTION
+
+    PUBLIC FUNCTION DrawStatus(msg AS STRING, color AS UINT32) AS VOID
+        Console.PrintAt(2, ORIGIN_ROW + PLAY_H + 2, SELF.FitWidth(msg, 62), color)
+    END FUNCTION
+END CLASS
+
+CLASS ScrambleGame
+    PRIVATE terrain AS ScrambleTerrain = NEW ScrambleTerrain()
+    PRIVATE screen AS ScrambleScreen = NEW ScrambleScreen()
+
+    // Shots (horizontal laser)
+    PRIVATE shotActive AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SHOTS]
+    PRIVATE shotX AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SHOTS]
+    PRIVATE shotY AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SHOTS]
+
+    // Bombs (parabolic falling ordnance)
+    PRIVATE bombActive AS POINTER TO INTEGER[] = NEW INTEGER[MAX_BOMBS]
+    PRIVATE bombX AS POINTER TO INTEGER[] = NEW INTEGER[MAX_BOMBS]
+    PRIVATE bombY AS POINTER TO INTEGER[] = NEW INTEGER[MAX_BOMBS]
+    PRIVATE bombTick AS POINTER TO INTEGER[] = NEW INTEGER[MAX_BOMBS]
+
+    // Airborne enemies (launched rockets, meteors, helicopters)
+    PRIVATE enemyType AS POINTER TO INTEGER[] = NEW INTEGER[MAX_ENEMIES]
+    PRIVATE enemyX AS POINTER TO INTEGER[] = NEW INTEGER[MAX_ENEMIES]
+    PRIVATE enemyY AS POINTER TO INTEGER[] = NEW INTEGER[MAX_ENEMIES]
+    PRIVATE enemyVx AS POINTER TO INTEGER[] = NEW INTEGER[MAX_ENEMIES]
+    PRIVATE enemyVy AS POINTER TO INTEGER[] = NEW INTEGER[MAX_ENEMIES]
+
+    // Explosion sparks
+    PRIVATE sparkX AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SPARKS]
+    PRIVATE sparkY AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SPARKS]
+    PRIVATE sparkTicks AS POINTER TO INTEGER[] = NEW INTEGER[MAX_SPARKS]
+
+    PRIVATE hiScore AS INTEGER = 0
+    PRIVATE score AS INTEGER = 0
+    PRIVATE ships AS INTEGER = 3
+    PRIVATE fuel AS INTEGER = 100
+    PRIVATE fuelSubTick AS INTEGER = 0
+    PRIVATE sector AS INTEGER = 1
+    PRIVATE sectorStep AS INTEGER = 0
+    PRIVATE loopNum AS INTEGER = 1
+    PRIVATE state AS INTEGER = STATE_READY
+
+    PRIVATE shipX AS INTEGER = 5
+    PRIVATE shipY AS INTEGER = 6
+    PRIVATE invuln AS INTEGER = 0
+    PRIVATE dyingTimer AS INTEGER = 0
+    PRIVATE frameCount AS INTEGER = 0
+    PRIVATE scrollAccum AS INTEGER = 0
+
+    PRIVATE needFullReset AS BOOLEAN = TRUE
+    PRIVATE running AS BOOLEAN = TRUE
+    PRIVATE lastFrame AS INT64 = 0
+    PRIVATE exitReason AS STRING = "quit"
+    PRIVATE overlayDirty AS BOOLEAN = FALSE
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+
+    PUBLIC FUNCTION Run() AS VOID
+        // Verify HOST.Keyboard before modifying terminal state
+        LET probe AS BOOLEAN OR Error = KB.KeyAvailable()
+        IF probe IS Error THEN
+            PRINT "HOST.Keyboard unavailable [" + SELF.ErrorKind(probe.Code) + "]:", probe.Message
+            RETURN
+        END IF
+
+        LET cols AS INTEGER = Console.NumCols()
+        LET rows AS INTEGER = Console.NumRows()
+        IF cols < 74 OR rows < 23 THEN
+            PRINT "Terminal too small (" + STR(cols) + "x" + STR(rows) + "). Resize to at least 74x23."
+            RETURN
+        END IF
+
+        Random.Seed((Clock.Timer() % 2147483647) AS INTEGER)
+
+        SELF.screen.Open()
+        SELF.lastFrame = Clock.Timer()
+        WHILE SELF.running
+            IF SELF.needFullReset THEN
+                SELF.ResetMatch()
+            END IF
+            SELF.DrainKeyboard()
+            SELF.UpdateFrame()
+        END WHILE
+        SELF.screen.Close()
+        PRINT "SCRAMBLE ended (" + SELF.exitReason + ") — SCORE:", SELF.score, "| HI-SCORE:", SELF.hiScore, "| SECTOR:", SELF.sector
+    END FUNCTION
+
+    PRIVATE FUNCTION ResetMatch() AS VOID
+        LET shotActive AS POINTER TO INTEGER[] = SELF.shotActive
+        LET bombActive AS POINTER TO INTEGER[] = SELF.bombActive
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+        LET sparkTicks AS POINTER TO INTEGER[] = SELF.sparkTicks
+
+        SELF.needFullReset = FALSE
+        SELF.score = 0
+        SELF.ships = 3
+        SELF.fuel = 100
+        SELF.fuelSubTick = 0
+        SELF.sector = 1
+        SELF.sectorStep = 0
+        SELF.loopNum = 1
+        SELF.shipX = 5
+        SELF.shipY = 6
+        SELF.invuln = 0
+        SELF.dyingTimer = 0
+        SELF.scrollAccum = 0
+
+        FOR i AS INTEGER = 0 TO MAX_SHOTS - 1
+            shotActive[i] = 0
+        END FOR
+        FOR i AS INTEGER = 0 TO MAX_BOMBS - 1
+            bombActive[i] = 0
+        END FOR
+        FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+            enemyType[i] = ENEMY_NONE
+        END FOR
+        FOR i AS INTEGER = 0 TO MAX_SPARKS - 1
+            sparkTicks[i] = 0
+        END FOR
+
+        SELF.terrain.Reset()
+        SELF.screen.Invalidate()
+
+        SELF.screen.DrawBanner(SELF.sector, SELF.loopNum)
+        SELF.screen.DrawHud(SELF.score, SELF.hiScore, SELF.ships, SELF.fuel, FALSE)
+
+        IF SELF.state = STATE_READY THEN
+            SELF.screen.DrawStatus("PRESS SPACE OR ENTER TO LAUNCH! DESTROY 'F' FOR FUEL!", Color.GOLD)
+        ELSE
+            SELF.screen.DrawStatus(SELF.SectorName(SELF.sector) + " — DESTROY 'F' FOR FUEL!", Color.CYAN)
+        END IF
+
+        SELF.RenderFrame()
+
+        LET flushed AS VOID OR Error = KB.Flush()
+        IF flushed IS Error THEN
+            SELF.exitReason = SELF.ErrorKind(flushed.Code) + ": " + flushed.Message
+            SELF.running = FALSE
+        END IF
+        Console.Flush()
+        SELF.lastFrame = Clock.Timer()
+    END FUNCTION
+
+    PRIVATE FUNCTION DrainKeyboard() AS VOID
+        LET shotActive AS POINTER TO INTEGER[] = SELF.shotActive
+        LET shotX AS POINTER TO INTEGER[] = SELF.shotX
+        LET shotY AS POINTER TO INTEGER[] = SELF.shotY
+        LET bombActive AS POINTER TO INTEGER[] = SELF.bombActive
+        LET bombX AS POINTER TO INTEGER[] = SELF.bombX
+        LET bombY AS POINTER TO INTEGER[] = SELF.bombY
+        LET bombTick AS POINTER TO INTEGER[] = SELF.bombTick
+
+        // Non-blocking keyboard input drain
+        LET drain AS BOOLEAN = SELF.running
+        WHILE drain
+            LET avail AS BOOLEAN OR Error = KB.KeyAvailable()
+            IF avail IS Error THEN
+                SELF.exitReason = SELF.ErrorKind(avail.Code) + ": " + avail.Message
+                SELF.running = FALSE
+                drain = FALSE
+            ELSE IF avail IS BOOLEAN AND avail THEN
+                LET key AS INTEGER OR Error = KB.PollKey()
+                IF key IS Error THEN
+                    SELF.exitReason = SELF.ErrorKind(key.Code) + ": " + key.Message
+                    SELF.running = FALSE
+                    drain = FALSE
+                ELSE IF key = KB.KEY_NONE THEN
+                    drain = FALSE
+                ELSE IF key = KB.KEY_ESC OR key = KB.KEY_QUIT OR key = KEY_Q_UP OR key = KEY_Q_LO THEN
+                    SELF.running = FALSE
+                    drain = FALSE
+                ELSE IF key = KEY_R_UP OR key = KEY_R_LO THEN
+                    SELF.state = STATE_PLAYING
+                    SELF.needFullReset = TRUE
+                    drain = FALSE
+                ELSE IF SELF.state = STATE_READY THEN
+                    IF key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        SELF.state = STATE_PLAYING
+                        SELF.screen.DrawStatus(SELF.SectorName(SELF.sector) + " — DESTROY 'F' FOR FUEL!", Color.CYAN)
+                        Console.Flush()
+                        SELF.lastFrame = Clock.Timer()
+                    END IF
+                ELSE IF SELF.state = STATE_PAUSED THEN
+                    IF key = KEY_P_UP OR key = KEY_P_LO OR key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        SELF.state = STATE_PLAYING
+                        SELF.screen.DrawStatus(SELF.SectorName(SELF.sector), Color.CYAN)
+                        Console.Flush()
+                        SELF.lastFrame = Clock.Timer()
+                    END IF
+                ELSE IF SELF.state = STATE_GAME_OVER THEN
+                    IF key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        SELF.state = STATE_PLAYING
+                        SELF.needFullReset = TRUE
+                        drain = FALSE
+                    END IF
+                ELSE IF SELF.state = STATE_PLAYING THEN
+                    IF key = KEY_P_UP OR key = KEY_P_LO THEN
+                        SELF.state = STATE_PAUSED
+                        SELF.screen.DrawStatus("*** PAUSED ***  PRESS P OR SPACE TO RESUME", Color.GOLD)
+                        Console.Flush()
+                    ELSE IF key = KB.KEY_UP OR key = KEY_W_UP OR key = KEY_W_LO THEN
+                        IF SELF.shipY > 1 THEN SELF.shipY -= 1
+                    ELSE IF key = KB.KEY_DOWN OR key = KEY_S_UP OR key = KEY_S_LO THEN
+                        IF SELF.shipY < PLAY_H - 1 THEN SELF.shipY += 1
+                    ELSE IF key = KB.KEY_LEFT OR key = KEY_A_UP OR key = KEY_A_LO THEN
+                        IF SELF.shipX > SHIP_MIN_X THEN SELF.shipX -= 1
+                    ELSE IF key = KB.KEY_RIGHT OR key = KEY_D_UP OR key = KEY_D_LO THEN
+                        IF SELF.shipX < SHIP_MAX_X THEN SELF.shipX += 1
+                    ELSE IF key = KB.KEY_SPACE OR key = KEY_Z_UP OR key = KEY_Z_LO OR key = KEY_F_UP OR key = KEY_F_LO THEN
+                        // Fire forward laser from nose cone
+                        LET fired AS BOOLEAN = FALSE
+                        FOR i AS INTEGER = 0 TO MAX_SHOTS - 1
+                            IF NOT fired AND shotActive[i] = 0 THEN
+                                shotActive[i] = 1
+                                shotX[i] = SELF.shipX + 3
+                                shotY[i] = SELF.shipY
+                                fired = TRUE
+                            END IF
+                        END FOR
+                    ELSE IF key = KEY_B_UP OR key = KEY_B_LO OR key = KEY_X_UP OR key = KEY_X_LO OR key = KB.KEY_ENTER THEN
+                        // Drop bomb from belly
+                        IF SELF.shipY + 1 < PLAY_H THEN
+                            LET dropped AS BOOLEAN = FALSE
+                            FOR i AS INTEGER = 0 TO MAX_BOMBS - 1
+                                IF NOT dropped AND bombActive[i] = 0 THEN
+                                    bombActive[i] = 1
+                                    bombX[i] = SELF.shipX + 1
+                                    bombY[i] = SELF.shipY + 1
+                                    bombTick[i] = 0
+                                    dropped = TRUE
+                                END IF
+                            END FOR
+                        END IF
+                    END IF
+                END IF
+            ELSE
+                drain = FALSE
+            END IF
+        END WHILE
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateFrame() AS VOID
+        // Fixed-timestep simulation & diff render (skip idle states to eliminate flicker)
+        LET now AS INT64 = Clock.Timer()
+        IF SELF.running AND NOT SELF.needFullReset AND (SELF.state = STATE_PLAYING OR SELF.state = STATE_DYING) AND (now - SELF.lastFrame >= FRAME_NS) THEN
+            SELF.lastFrame = now
+            SELF.frameCount += 1
+            SELF.overlayDirty = FALSE
+            IF SELF.state = STATE_DYING THEN
+                SELF.UpdateDyingShip()
+            ELSE
+                SELF.UpdatePlaying()
+            END IF
+
+            LET lowAlert AS BOOLEAN = (SELF.fuel <= 25) AND ((SELF.frameCount % 6) < 3)
+            LET hudChanged AS BOOLEAN = SELF.screen.RefreshHud(SELF.score, SELF.hiScore, SELF.ships, SELF.fuel, lowAlert)
+            LET frameChanged AS BOOLEAN = SELF.RenderFrame()
+            IF frameChanged OR hudChanged OR SELF.overlayDirty THEN
+                Console.Flush()
+            END IF
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateDyingShip() AS VOID
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+        LET shotActive AS POINTER TO INTEGER[] = SELF.shotActive
+        LET bombActive AS POINTER TO INTEGER[] = SELF.bombActive
+
+        SELF.dyingTimer -= 1
+        SELF.AgeSparks()
+
+        IF SELF.dyingTimer <= 0 THEN
+            IF SELF.ships <= 0 THEN
+                SELF.state = STATE_GAME_OVER
+                SELF.screen.DrawStatus("GAME OVER!  SPACE/ENTER: PLAY AGAIN  |  ESC/Q: QUIT", Color.TOMATO)
+                SELF.overlayDirty = TRUE
+            ELSE
+                // Respawn safely centered in the current corridor
+                SELF.shipX = 5
+                LET safeTop AS INTEGER = SELF.terrain.CeilingAt(SELF.shipX) + 2
+                LET safeBot AS INTEGER = SELF.terrain.FloorAt(SELF.shipX) - 2
+                IF safeBot < safeTop THEN safeBot = safeTop
+                SELF.shipY = (safeTop + safeBot) DIV 2
+                IF SELF.shipY < 1 THEN SELF.shipY = 1
+                SELF.fuel = 100
+                SELF.invuln = INVULN_FRAMES
+                FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+                    enemyType[i] = ENEMY_NONE
+                END FOR
+                FOR i AS INTEGER = 0 TO MAX_SHOTS - 1
+                    shotActive[i] = 0
+                END FOR
+                FOR i AS INTEGER = 0 TO MAX_BOMBS - 1
+                    bombActive[i] = 0
+                END FOR
+                SELF.state = STATE_PLAYING
+                SELF.screen.DrawStatus("READY! " + SELF.SectorName(SELF.sector), Color.CYAN)
+                SELF.overlayDirty = TRUE
+            END IF
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdatePlaying() AS VOID
+        IF SELF.invuln > 0 THEN SELF.invuln -= 1
+
+        SELF.AgeSparks()
+
+        // Drain fuel gently (~70 seconds per full tank)
+        SELF.fuelSubTick += 1
+        IF SELF.fuelSubTick >= 7 THEN
+            SELF.fuelSubTick = 0
+            IF SELF.fuel > 0 THEN SELF.fuel -= 1
+            IF SELF.fuel = 20 OR SELF.fuel = 10 THEN
+                SELF.screen.DrawStatus("WARNING: LOW FUEL! DESTROY 'F' DEPOTS!", Color.TOMATO)
+                SELF.overlayDirty = TRUE
+            END IF
+        END IF
+
+        LET didScroll AS BOOLEAN = SELF.UpdateTerrain()
+        SELF.UpdateShots()
+        SELF.UpdateBombs()
+        SELF.UpdateEnemies(didScroll)
+        SELF.CheckCrash()
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateTerrain() AS BOOLEAN
+        // Scroll terrain every 3 frames on loop 1 (300 ms/col), 2 frames on loop 2+
+        LET scrollPeriod AS INTEGER = 3
+        IF SELF.loopNum >= 2 THEN scrollPeriod = 2
+        SELF.scrollAccum += 1
+        LET didScroll AS BOOLEAN = FALSE
+        IF SELF.scrollAccum >= scrollPeriod THEN
+            SELF.scrollAccum = 0
+            didScroll = TRUE
+
+            SELF.terrain.ShiftLeft()
+
+            // Advance sector progression
+            SELF.sectorStep += 1
+            LET limit AS INTEGER = SECTOR_LEN
+            IF SELF.sector = 6 THEN limit = 40
+            IF SELF.sectorStep >= limit THEN
+                SELF.sectorStep = 0
+                IF SELF.sector < 6 THEN
+                    SELF.sector += 1
+                    SELF.screen.DrawBanner(SELF.sector, SELF.loopNum)
+                    SELF.screen.DrawStatus(SELF.SectorName(SELF.sector), Color.GOLD)
+                    SELF.overlayDirty = TRUE
+                ELSE
+                    SELF.sector = 1
+                    SELF.loopNum += 1
+                    SELF.screen.DrawBanner(SELF.sector, SELF.loopNum)
+                    SELF.screen.DrawStatus("LOOP " + STR(SELF.loopNum) + " — " + SELF.SectorName(SELF.sector), Color.GOLD)
+                    SELF.overlayDirty = TRUE
+                END IF
+            END IF
+
+            SELF.terrain.Extend(SELF.sector, SELF.sectorStep)
+            SELF.score += 1
+            IF SELF.score > SELF.hiScore THEN SELF.hiScore = SELF.score
+
+            // Launch ground rockets when they scroll near the middle of the screen
+            FOR rx AS INTEGER = 12 TO 36
+                IF SELF.terrain.TargetAt(rx) = GND_ROCKET AND RandInt(100) < 10 THEN
+                    LET launchY AS INTEGER = SELF.terrain.FloorAt(rx) - 1
+                    IF launchY > SELF.terrain.CeilingAt(rx) THEN
+                        SELF.terrain.ClearTarget(rx)
+                        SELF.SpawnAirEnemy(ENEMY_ROCKET, rx, launchY, 0, -1)
+                    END IF
+                END IF
+            END FOR
+
+            // Spawn sector-specific airborne threats on right edge
+            IF SELF.sector = 3 AND RandInt(100) < 28 THEN
+                LET my AS INTEGER = 1 + RandInt(SELF.terrain.FloorAt(PLAY_W - 1) - 3)
+                SELF.SpawnAirEnemy(ENEMY_METEOR, PLAY_W - 1, my, -1, 0)
+            ELSE IF (SELF.sector = 2 OR SELF.sector = SECTOR_CITY OR SELF.sector = 6) AND RandInt(100) < 12 THEN
+                LET topM AS INTEGER = SELF.terrain.CeilingAt(PLAY_W - 1) + 1
+                LET botM AS INTEGER = SELF.terrain.FloorAt(PLAY_W - 1) - 2
+                IF botM > topM THEN
+                    LET uy AS INTEGER = topM + RandInt(botM - topM)
+                    SELF.SpawnAirEnemy(ENEMY_HELICOPTER, PLAY_W - 1, uy, -1, 0)
+                END IF
+            END IF
+        END IF
+        RETURN didScroll
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateShots() AS VOID
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+        LET shotX AS POINTER TO INTEGER[] = SELF.shotX
+        LET shotActive AS POINTER TO INTEGER[] = SELF.shotActive
+
+        // Move forward laser shots (+2 cols/frame) and check hits
+        FOR i AS INTEGER = 0 TO MAX_SHOTS - 1
+            IF shotActive[i] = 1 THEN
+                LET sx AS INTEGER = shotX[i]
+                LET sy AS INTEGER = SELF.shotY[i]
+                LET alive AS BOOLEAN = TRUE
+
+                FOR subStep AS INTEGER = 1 TO 2
+                    IF alive THEN
+                        sx += 1
+                        IF sx >= PLAY_W THEN
+                            alive = FALSE
+                        ELSE IF sy < SELF.terrain.CeilingAt(sx) OR sy >= SELF.terrain.FloorAt(sx) THEN
+                            SELF.AddSpark(sx - 1, sy, 2)
+                            alive = FALSE
+                        ELSE IF sy = SELF.terrain.FloorAt(sx) - 1 AND SELF.terrain.TargetAt(sx) <> GND_NONE THEN
+                            LET hitType AS INTEGER = SELF.terrain.TargetAt(sx)
+                            SELF.terrain.ClearTarget(sx)
+                            SELF.AddSpark(sx, sy, 4)
+                            IF hitType = GND_FUEL THEN
+                                SELF.score += 150
+                                SELF.fuel += 28
+                                IF SELF.fuel > 100 THEN SELF.fuel = 100
+                                SELF.screen.DrawStatus("FUEL DEPOT DESTROYED! +FUEL +150", Color.SPRINGGREEN)
+                                SELF.overlayDirty = TRUE
+                            ELSE IF hitType = GND_ROCKET THEN
+                                SELF.score += 80
+                            ELSE IF hitType = GND_MYSTERY THEN
+                                LET bonus AS INTEGER = 200 + (RandInt(3) * 100)
+                                SELF.score += bonus
+                                SELF.screen.DrawStatus("MYSTERY TARGET! +" + STR(bonus), Color.MAGENTA)
+                                SELF.overlayDirty = TRUE
+                            ELSE IF hitType = GND_BASE THEN
+                                SELF.score += 1000
+                                SELF.screen.DrawStatus("ENEMY BASE DESTROYED!! +1000 PTS!", Color.GOLD)
+                                SELF.overlayDirty = TRUE
+                            END IF
+                            IF SELF.score > SELF.hiScore THEN SELF.hiScore = SELF.score
+                            alive = FALSE
+                        ELSE
+                            FOR ei AS INTEGER = 0 TO MAX_ENEMIES - 1
+                                IF alive AND enemyType[ei] <> ENEMY_NONE THEN
+                                    IF SELF.enemyX[ei] = sx AND SELF.enemyY[ei] = sy THEN
+                                        IF enemyType[ei] = ENEMY_METEOR THEN
+                                            SELF.AddSpark(sx, sy, 2)
+                                            alive = FALSE
+                                        ELSE
+                                            IF enemyType[ei] = ENEMY_ROCKET THEN
+                                                SELF.score += 100
+                                            ELSE
+                                                SELF.score += 120
+                                            END IF
+                                            IF SELF.score > SELF.hiScore THEN SELF.hiScore = SELF.score
+                                            enemyType[ei] = ENEMY_NONE
+                                            SELF.AddSpark(sx, sy, 4)
+                                            alive = FALSE
+                                        END IF
+                                    END IF
+                                END IF
+                            END FOR
+                        END IF
+                    END IF
+                END FOR
+
+                IF alive THEN
+                    shotX[i] = sx
+                ELSE
+                    shotActive[i] = 0
+                END IF
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateBombs() AS VOID
+        LET bombTick AS POINTER TO INTEGER[] = SELF.bombTick
+        LET bombActive AS POINTER TO INTEGER[] = SELF.bombActive
+        LET bombX AS POINTER TO INTEGER[] = SELF.bombX
+        LET bombY AS POINTER TO INTEGER[] = SELF.bombY
+
+        // Move parabolic bombs (gentle arc: drift right on first 3 ticks, fall every 2 frames)
+        FOR i AS INTEGER = 0 TO MAX_BOMBS - 1
+            IF bombActive[i] = 1 THEN
+                bombTick[i] += 1
+                LET bx AS INTEGER = bombX[i]
+                LET by AS INTEGER = bombY[i]
+
+                IF bombTick[i] <= 3 THEN
+                    bx += 1
+                END IF
+                IF (bombTick[i] % 2) = 0 THEN
+                    by += 1
+                END IF
+
+                IF bx < 0 OR bx >= PLAY_W OR by >= PLAY_H THEN
+                    bombActive[i] = 0
+                ELSE IF by >= SELF.terrain.FloorAt(bx) - 1 THEN
+                    LET hitSomething AS BOOLEAN = FALSE
+                    FOR checkCol AS INTEGER = bx - 1 TO bx + 1
+                        IF checkCol >= 0 AND checkCol < PLAY_W AND SELF.terrain.TargetAt(checkCol) <> GND_NONE THEN
+                            LET gHit AS INTEGER = SELF.terrain.TargetAt(checkCol)
+                            SELF.terrain.ClearTarget(checkCol)
+                            SELF.AddSpark(checkCol, SELF.terrain.FloorAt(checkCol) - 1, 5)
+                            hitSomething = TRUE
+                            IF gHit = GND_FUEL THEN
+                                SELF.score += 150
+                                SELF.fuel += 28
+                                IF SELF.fuel > 100 THEN SELF.fuel = 100
+                                SELF.screen.DrawStatus("FUEL DEPOT BOMBED! +FUEL +150", Color.SPRINGGREEN)
+                                SELF.overlayDirty = TRUE
+                            ELSE IF gHit = GND_ROCKET THEN
+                                SELF.score += 80
+                            ELSE IF gHit = GND_MYSTERY THEN
+                                LET bonus AS INTEGER = 200 + (RandInt(3) * 100)
+                                SELF.score += bonus
+                                SELF.screen.DrawStatus("MYSTERY TARGET BOMBED! +" + STR(bonus), Color.MAGENTA)
+                                SELF.overlayDirty = TRUE
+                            ELSE IF gHit = GND_BASE THEN
+                                SELF.score += 1000
+                                SELF.screen.DrawStatus("ENEMY BASE DESTROYED!! +1000 PTS!", Color.GOLD)
+                                SELF.overlayDirty = TRUE
+                            END IF
+                            IF SELF.score > SELF.hiScore THEN SELF.hiScore = SELF.score
+                        END IF
+                    END FOR
+                    IF NOT hitSomething THEN
+                        SELF.AddSpark(bx, SELF.terrain.FloorAt(bx) - 1, 3)
+                    END IF
+                    bombActive[i] = 0
+                ELSE
+                    bombX[i] = bx
+                    bombY[i] = by
+                END IF
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION UpdateEnemies(didScroll AS BOOLEAN) AS VOID
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+        LET enemyX AS POINTER TO INTEGER[] = SELF.enemyX
+        LET enemyY AS POINTER TO INTEGER[] = SELF.enemyY
+
+        // Move airborne enemies
+        FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+            IF enemyType[i] <> ENEMY_NONE THEN
+                LET kind AS INTEGER = enemyType[i]
+                LET nx AS INTEGER = enemyX[i]
+                LET ny AS INTEGER = enemyY[i]
+
+                IF kind = ENEMY_ROCKET THEN
+                    IF didScroll THEN nx -= 1
+                    IF (SELF.frameCount % 3) = 0 THEN ny += SELF.enemyVy[i]
+                ELSE IF kind = ENEMY_METEOR THEN
+                    nx += SELF.enemyVx[i]
+                ELSE IF kind = ENEMY_HELICOPTER THEN
+                    IF (SELF.frameCount % 2) = 0 THEN
+                        nx += SELF.enemyVx[i]
+                        IF ((SELF.frameCount DIV 4) % 2) = 0 THEN
+                            ny -= 1
+                        ELSE
+                            ny += 1
+                        END IF
+                    END IF
+                END IF
+
+                IF nx < 0 OR nx >= PLAY_W OR ny < 0 OR ny >= PLAY_H THEN
+                    enemyType[i] = ENEMY_NONE
+                ELSE IF ny < SELF.terrain.CeilingAt(nx) OR ny >= SELF.terrain.FloorAt(nx) THEN
+                    IF kind = ENEMY_ROCKET THEN
+                        SELF.AddSpark(nx, SELF.terrain.CeilingAt(nx), 3)
+                        enemyType[i] = ENEMY_NONE
+                    ELSE
+                        IF ny < SELF.terrain.CeilingAt(nx) THEN ny = SELF.terrain.CeilingAt(nx)
+                        IF ny >= SELF.terrain.FloorAt(nx) THEN ny = SELF.terrain.FloorAt(nx) - 1
+                        enemyX[i] = nx
+                        enemyY[i] = ny
+                    END IF
+                ELSE
+                    enemyX[i] = nx
+                    enemyY[i] = ny
+                END IF
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION CheckCrash() AS VOID
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+
+        // Check player crash (terrain, ground target, airborne enemy, or out of fuel)
+        LET crashed AS BOOLEAN = FALSE
+        LET crashMsg AS STRING = "SHIP DESTROYED!"
+
+        IF SELF.fuel <= 0 THEN
+            crashed = TRUE
+            crashMsg = "OUT OF FUEL!"
+        END IF
+
+        IF NOT crashed AND SELF.invuln = 0 THEN
+            // Check dorsal fin (shipX, shipY - 1) and 3-cell body (shipX..shipX+2, shipY)
+            IF SELF.shipY - 1 < SELF.terrain.CeilingAt(SELF.shipX) OR SELF.shipY - 1 >= SELF.terrain.FloorAt(SELF.shipX) THEN
+                crashed = TRUE
+                crashMsg = "CRASHED INTO TERRAIN!"
+            END IF
+
+            IF NOT crashed THEN
+                FOR part AS INTEGER = 0 TO 2
+                    LET px AS INTEGER = SELF.shipX + part
+                    IF SELF.shipY < SELF.terrain.CeilingAt(px) OR SELF.shipY >= SELF.terrain.FloorAt(px) THEN
+                        crashed = TRUE
+                        crashMsg = "CRASHED INTO TERRAIN!"
+                    ELSE IF SELF.shipY = SELF.terrain.FloorAt(px) - 1 AND SELF.terrain.TargetAt(px) <> GND_NONE THEN
+                        crashed = TRUE
+                        crashMsg = "HIT GROUND OBSTACLE!"
+                    END IF
+                END FOR
+            END IF
+
+            IF NOT crashed THEN
+                FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+                    IF enemyType[i] <> ENEMY_NONE THEN
+                        LET hitBody AS BOOLEAN = (SELF.enemyY[i] = SELF.shipY) AND (SELF.enemyX[i] >= SELF.shipX AND SELF.enemyX[i] <= SELF.shipX + 2)
+                        LET hitFin AS BOOLEAN = (SELF.enemyY[i] = SELF.shipY - 1) AND (SELF.enemyX[i] = SELF.shipX)
+                        IF hitBody OR hitFin THEN
+                            crashed = TRUE
+                            crashMsg = "HIT BY ENEMY!"
+                            enemyType[i] = ENEMY_NONE
+                        END IF
+                    END IF
+                END FOR
+            END IF
+        END IF
+
+        IF crashed THEN
+            SELF.ships -= 1
+            SELF.state = STATE_DYING
+            SELF.dyingTimer = DYING_FRAMES
+            SELF.AddSpark(SELF.shipX, SELF.shipY, DYING_FRAMES)
+            SELF.AddSpark(SELF.shipX + 1, SELF.shipY, DYING_FRAMES)
+            SELF.AddSpark(SELF.shipX + 2, SELF.shipY, DYING_FRAMES)
+            SELF.AddSpark(SELF.shipX, SELF.shipY - 1, DYING_FRAMES - 2)
+            SELF.screen.DrawStatus(crashMsg, Color.TOMATO)
+            SELF.overlayDirty = TRUE
+        END IF
+    END FUNCTION
+
+    PRIVATE FUNCTION AgeSparks() AS VOID
+        LET sparkTicks AS POINTER TO INTEGER[] = SELF.sparkTicks
+
+        FOR i AS INTEGER = 0 TO MAX_SPARKS - 1
+            IF sparkTicks[i] > 0 THEN sparkTicks[i] -= 1
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION AddSpark(x AS INTEGER, y AS INTEGER, ttl AS INTEGER) AS VOID
+        LET sparkX AS POINTER TO INTEGER[] = SELF.sparkX
+        LET sparkY AS POINTER TO INTEGER[] = SELF.sparkY
+        LET sparkTicks AS POINTER TO INTEGER[] = SELF.sparkTicks
+
+        IF x < 0 OR x >= PLAY_W OR y < 0 OR y >= PLAY_H THEN
+            RETURN
+        END IF
+        FOR i AS INTEGER = 0 TO MAX_SPARKS - 1
+            IF sparkTicks[i] <= 0 THEN
+                sparkX[i] = x
+                sparkY[i] = y
+                sparkTicks[i] = ttl
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION SpawnAirEnemy(kind AS INTEGER, x AS INTEGER, y AS INTEGER, vx AS INTEGER, vy AS INTEGER) AS VOID
+        LET enemyType AS POINTER TO INTEGER[] = SELF.enemyType
+        LET enemyX AS POINTER TO INTEGER[] = SELF.enemyX
+        LET enemyY AS POINTER TO INTEGER[] = SELF.enemyY
+        LET enemyVx AS POINTER TO INTEGER[] = SELF.enemyVx
+        LET enemyVy AS POINTER TO INTEGER[] = SELF.enemyVy
+
+        FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+            IF enemyType[i] = ENEMY_NONE THEN
+                enemyType[i] = kind
+                enemyX[i] = x
+                enemyY[i] = y
+                enemyVx[i] = vx
+                enemyVy[i] = vy
+                RETURN
+            END IF
+        END FOR
+    END FUNCTION
+
+    PRIVATE FUNCTION ErrorKind(code AS INTEGER) AS STRING
+        IF code = KB.NOT_A_TTY THEN RETURN "NOT_A_TTY"
+        IF code = KB.UNSUPPORTED THEN RETURN "UNSUPPORTED"
+        IF code = KB.IO_ERROR THEN RETURN "IO_ERROR"
+        IF code = KB.POLICY_DENIED THEN RETURN "POLICY_DENIED"
+        RETURN "ERROR(" + STR(code) + ")"
+    END FUNCTION
+
+    PRIVATE FUNCTION SectorName(sector AS INTEGER) AS STRING
+        IF sector = 1 THEN RETURN "SECTOR 1: MOUNTAINS"
+        IF sector = 2 THEN RETURN "SECTOR 2: CAVERNS"
+        IF sector = 3 THEN RETURN "SECTOR 3: METEORS"
+        IF sector = SECTOR_CITY THEN RETURN "SECTOR 4: CITY"
+        IF sector = 5 THEN RETURN "SECTOR 5: MAZE"
+        RETURN "SECTOR 6: ENEMY BASE"
+    END FUNCTION
+
+    PRIVATE FUNCTION RenderFrame() AS BOOLEAN
+        LET curGlyph AS POINTER TO INTEGER[] = SELF.screen.BeginFrame()
+
+        // Static sparse starfield (zero per-frame churn)
+        FOR sy AS INTEGER = 1 TO PLAY_H - 5
+            LET sx AS INTEGER = (sy * 19 + 11) % PLAY_W
+            IF sy >= SELF.terrain.CeilingAt(sx) AND sy < SELF.terrain.FloorAt(sx) - 1 THEN
+                curGlyph[sy * PLAY_W + sx] = G_STAR
+            END IF
+        END FOR
+
+        // Terrain + ground targets
+        FOR x AS INTEGER = 0 TO PLAY_W - 1
+            LET floorRow AS INTEGER = SELF.terrain.FloorAt(x)
+            FOR y AS INTEGER = 0 TO SELF.terrain.CeilingAt(x) - 1
+                curGlyph[y * PLAY_W + x] = G_CEIL
+            END FOR
+            FOR y AS INTEGER = floorRow TO PLAY_H - 1
+                curGlyph[y * PLAY_W + x] = G_GROUND
+            END FOR
+            LET g AS INTEGER = SELF.terrain.TargetAt(x)
+            IF g <> GND_NONE THEN
+                LET gy AS INTEGER = floorRow - 1
+                IF gy >= 0 AND gy < PLAY_H THEN
+                    IF g = GND_FUEL THEN
+                        curGlyph[gy * PLAY_W + x] = G_FUEL
+                    ELSE IF g = GND_ROCKET THEN
+                        curGlyph[gy * PLAY_W + x] = G_ROCKET_GND
+                    ELSE IF g = GND_MYSTERY THEN
+                        curGlyph[gy * PLAY_W + x] = G_MYSTERY
+                    ELSE IF g = GND_BASE THEN
+                        curGlyph[gy * PLAY_W + x] = G_BASE
+                    END IF
+                END IF
+            ELSE IF SELF.sector = SECTOR_CITY AND x % CITY_BUILDING_SPACING = 0 THEN
+                // A decorative skyline has no ground target or collision entry.
+                curGlyph[(floorRow - 1) * PLAY_W + x] = G_BUILDING
+            END IF
+        END FOR
+
+        // Airborne enemies
+        FOR i AS INTEGER = 0 TO MAX_ENEMIES - 1
+            LET kind AS INTEGER = SELF.enemyType[i]
+            IF kind <> ENEMY_NONE THEN
+                LET idx AS INTEGER = SELF.enemyY[i] * PLAY_W + SELF.enemyX[i]
+                IF kind = ENEMY_ROCKET THEN
+                    curGlyph[idx] = G_ROCKET_FLY
+                ELSE IF kind = ENEMY_METEOR THEN
+                    curGlyph[idx] = G_METEOR
+                ELSE
+                    curGlyph[idx] = G_HELICOPTER
+                END IF
+            END IF
+        END FOR
+
+        // Bombs
+        FOR i AS INTEGER = 0 TO MAX_BOMBS - 1
+            IF SELF.bombActive[i] = 1 AND SELF.bombX[i] >= 0 AND SELF.bombX[i] < PLAY_W AND SELF.bombY[i] >= 0 AND SELF.bombY[i] < PLAY_H THEN
+                curGlyph[SELF.bombY[i] * PLAY_W + SELF.bombX[i]] = G_BOMB
+            END IF
+        END FOR
+
+        // Laser shots
+        FOR i AS INTEGER = 0 TO MAX_SHOTS - 1
+            IF SELF.shotActive[i] = 1 AND SELF.shotX[i] >= 0 AND SELF.shotX[i] < PLAY_W AND SELF.shotY[i] >= 0 AND SELF.shotY[i] < PLAY_H THEN
+                curGlyph[SELF.shotY[i] * PLAY_W + SELF.shotX[i]] = G_LASER
+            END IF
+        END FOR
+
+        // Align the two visible cells with the existing projectile origin.
+        IF SELF.state <> STATE_DYING AND SELF.state <> STATE_GAME_OVER THEN
+            LET nose AS INTEGER = SELF.shipY * PLAY_W + SELF.shipX + 2
+            LET glyph AS INTEGER = G_SHIP
+            IF SELF.invuln > 0 THEN glyph = G_SHIP_SHIELD
+            curGlyph[nose - 1] = glyph
+            curGlyph[nose] = glyph
+        END IF
+
+        // Explosion sparks
+        FOR i AS INTEGER = 0 TO MAX_SPARKS - 1
+            IF SELF.sparkTicks[i] > 0 THEN
+                curGlyph[SELF.sparkY[i] * PLAY_W + SELF.sparkX[i]] = G_EXPLODE
+            END IF
+        END FOR
+
+        RETURN SELF.screen.Present()
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET game AS ScrambleGame = NEW ScrambleGame()
+    game.Run()
+END FUNCTION

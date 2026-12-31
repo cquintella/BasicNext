@@ -469,7 +469,7 @@ pub(crate) fn read_regions(
         for index in 0..length {
             items.push(memory.get(handle, index, span)?.clone());
         }
-        *argument = Value::Vector(std::sync::Arc::new(items));
+        *argument = Value::vector(items);
         if writable {
             regions.push(Region { handle });
         }

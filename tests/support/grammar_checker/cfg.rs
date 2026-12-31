@@ -226,6 +226,19 @@ impl Cfg {
         (out, true)
     }
 
+    /// The shortest terminal sequence of `slice`; none if a symbol has none.
+    #[must_use]
+    pub fn shortest(&self, slice: &[Sym]) -> Option<Vec<usize>> {
+        let mut tokens = Vec::new();
+        for &sym in slice {
+            match sym {
+                Sym::Term(tid) => tokens.push(tid),
+                Sym::Nt(nt) => tokens.extend(self.min_string[nt].as_ref()?),
+            }
+        }
+        Some(tokens)
+    }
+
     fn compute_static_sets(&mut self, start_nt: usize) {
         self.compute_nullable();
         self.compute_first();

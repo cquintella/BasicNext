@@ -133,6 +133,14 @@ impl Builder<'_> {
         kept
     }
 
+    /// A copy of the vector `value`, of its own until the end of the statement.
+    pub(super) fn copied_vector(&mut self, value: ValueId, span: Span) -> ValueId {
+        match self.value_types.get(&value).cloned() {
+            Some(ty) => self.copy_inline(value, ty, span),
+            None => value,
+        }
+    }
+
     /// A copy of a value stored inside its place, in a local of its own.
     fn copy_inline(&mut self, value: ValueId, ty: Type, span: Span) -> ValueId {
         let counted = self.is_arc(&ty);

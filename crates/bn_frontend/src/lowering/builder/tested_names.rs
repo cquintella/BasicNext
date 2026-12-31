@@ -41,8 +41,13 @@ impl Builder<'_> {
         let ty = expression_type(self.model, subject)?;
         let symbol = self.symbol(tested.span)?;
         let mut stored = value;
-        if self.is_arc(&ty) {
+        let counted = self.is_arc(&ty);
+        if holds_computed_vector(&ty) {
+            stored = self.checked_copy(value, &ty, &[], tested.span);
+        } else if counted {
             stored = self.owned_value(value, tested.span);
+        }
+        if counted {
             self.declare_owner(symbol, ty.clone(), tested.span);
             self.tested.push((symbol, ty.clone(), tested.span));
             self.tested_symbols.insert(symbol);

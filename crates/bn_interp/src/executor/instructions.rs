@@ -102,29 +102,8 @@ impl Executor<'_, '_> {
                 dynamic_dimensions,
                 span,
             } => {
-                let evaluate = |dimension: Option<ValueId>| -> Result<usize, Diagnostic> {
-                    let value = match dimension.and_then(|id| values.get(id)) {
-                        Some(value) => integer(value, *span)?.0,
-                        None => {
-                            return Err(runtime_error(
-                                bn_diag::DiagId::UNINITIALIZED_VALUE,
-                                "vector dimension is unavailable",
-                                *span,
-                            ));
-                        }
-                    };
-                    let dimension = u64::try_from(value).map_err(|_| {
-                        runtime_error(
-                            if value < 0 {
-                                bn_diag::DiagId::INVALID_VECTOR_DIMENSION
-                            } else {
-                                bn_diag::DiagId::NUMERIC_OVERFLOW
-                            },
-                            "vector dimension must be a non-negative size",
-                            *span,
-                        )
-                    })?;
-                    super::overflow::vector_length(dimension, *span)
+                let evaluate = |dimension: Option<ValueId>| {
+                    super::vector_shapes::dimension(dimension.and_then(|id| values.get(id)), *span)
                 };
                 let mut evaluated = Vec::new();
                 if let Type::Vector {
@@ -243,12 +222,12 @@ impl Executor<'_, '_> {
                     return Ok(());
                 }
                 let stored = self.coerce_to(source_val.clone(), ty, *span)?;
-                if matches!(ty, Type::Vector { .. })
-                    && let (Some(Value::Vector(previous)), Value::Vector(next)) =
-                        (symbols.get(*symbol), &stored)
-                    && previous.len() != next.len()
+                // A declaration has no previous content: the vector of the turn
+                // before of a loop is not the one it declares.
+                if previous.is_some()
+                    && let Some(replaced) = symbols.get(*symbol)
                 {
-                    return Err(Diagnostic::vector_assignment_length(*span));
+                    super::vector_shapes::check_replaced(ty, replaced, &stored, *span)?;
                 }
                 if let Some(emitter) = self.emitter.as_deref_mut() {
                     emitter.emit(&Event::VariableWrite {
@@ -543,7 +522,8 @@ impl Executor<'_, '_> {
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                set(values, *destination, Value::vector(vector));
+                super::vector_shapes::check_rows(ty, &vector, *span)?;
+                set(values, *destination, Value::vector_of(ty, vector));
             }
             Instruction::Index {
                 destination,
@@ -592,6 +572,9 @@ impl Executor<'_, '_> {
                     Some(_) => Some(self.element_at(target, &indices, *span)?),
                     None => None,
                 };
+                if let Some(replaced) = &replaced {
+                    super::vector_shapes::check_replaced(ty, replaced, &stored, *span)?;
+                }
                 let target = symbols.get_mut(*symbol).expect("binding was just read");
                 self.set_index(target, &indices, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
@@ -889,6 +872,23 @@ impl Executor<'_, '_> {
                 self.set_field_path(target, path, fields, stored, *span)?;
                 if let (Some(previous), Some(replaced)) = (previous, replaced) {
                     set(values, *previous, replaced);
+                }
+            }
+            Instruction::CheckDimensions {
+                vector,
+                member,
+                dimensions,
+                span,
+            } => {
+                let declared = dimensions
+                    .iter()
+                    .map(|id| super::vector_shapes::dimension(values.get(*id), *span))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let held = value(values, *vector, *span)?;
+                if member.is_none_or(|member| {
+                    super::vector_shapes::holds_member(held, member, declared.len())
+                }) {
+                    super::vector_shapes::check_declared(held, &declared, *span)?;
                 }
             }
             Instruction::EnsureClass { class, span } => self.ensure_class(class, *span)?,

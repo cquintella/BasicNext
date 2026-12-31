@@ -65,7 +65,7 @@ impl Analyzer {
         {
             return Ok(());
         }
-        if compatible(subject, &test_type) {
+        if super::narrowing::may_hold(subject, &test_type) {
             Ok(())
         } else {
             Err(error(

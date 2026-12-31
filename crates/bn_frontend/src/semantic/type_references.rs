@@ -102,7 +102,7 @@ fn reject_bracket_open(parts: &[String], allow_open: bool, span: Span) -> Result
                 if empty && !allow_open {
                     return Err(error(
                         DiagId::INVALID_VECTOR_TYPE,
-                        "variable-length vectors are only allowed in library declarations",
+                        bn_catalog::text("frontend", "msg.vector_without_a_length"),
                         span,
                     ));
                 }

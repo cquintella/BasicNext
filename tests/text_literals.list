@@ -688,29 +688,23 @@ crates/bn_frontend/src/semantic/expressions.rs	prose	constructor argument has ty
 crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' expects {} argument(s), found {}
 crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
 crates/bn_frontend/src/semantic/expressions.rs	prose	constructor for CLASS '{type_name}' is PRIVATE
-crates/bn_frontend/src/semantic/expressions.rs	prose	empty vector
 crates/bn_frontend/src/semantic/expressions.rs	prose	expression lookup
 crates/bn_frontend/src/semantic/expressions.rs	prose	imported type '{type_name}' is unavailable
-crates/bn_frontend/src/semantic/expressions.rs	prose	inconsistent dimensions
 crates/bn_frontend/src/semantic/expressions.rs	prose	index expression
 crates/bn_frontend/src/semantic/expressions.rs	prose	index operation
 crates/bn_frontend/src/semantic/expressions.rs	prose	index operation
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexable alternative
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexable value
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexed expression has no resolved type
-crates/bn_frontend/src/semantic/expressions.rs	prose	inferable element type
 crates/bn_frontend/src/semantic/expressions.rs	prose	number or BOOLEAN
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length must be integral
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric assignment target
 crates/bn_frontend/src/semantic/expressions.rs	prose	operand accepted by operator
 crates/bn_frontend/src/semantic/expressions.rs	prose	pointer indexing
-crates/bn_frontend/src/semantic/expressions.rs	prose	rectangular vector
 crates/bn_frontend/src/semantic/expressions.rs	prose	type conversion
 crates/bn_frontend/src/semantic/expressions.rs	prose	type name '{name}' is not a first-class value
 crates/bn_frontend/src/semantic/expressions.rs	prose	typed pointer
 crates/bn_frontend/src/semantic/expressions.rs	prose	unary operator {operator}
-crates/bn_frontend/src/semantic/expressions.rs	prose	vector literal
-crates/bn_frontend/src/semantic/expressions.rs	prose	vector literal
 crates/bn_frontend/src/semantic/globals.rs	identifier	HOST
 crates/bn_frontend/src/semantic/globals.rs	identifier	HOST
 crates/bn_frontend/src/semantic/globals.rs	identifier	HOST.Main
@@ -834,7 +828,6 @@ crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a num
 crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
 crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported
 crates/bn_frontend/src/semantic/type_references.rs	prose	unique alternative type
-crates/bn_frontend/src/semantic/type_references.rs	prose	variable-length vectors are only allowed in library declarations
 crates/bn_frontend/src/semantic/vector_shapes.rs	prose	vector literal element
 crates/bn_host_exec/src/lib.rs	identifier	HOST.Exec.Run
 crates/bn_host_exec/src/lib.rs	prose	a stream wrote more than the {capture_limit} bytes captured per stream
@@ -1138,8 +1131,6 @@ crates/bn_interp/src/executor/instructions.rs	prose	length-bearing value
 crates/bn_interp/src/executor/instructions.rs	prose	non-callable value
 crates/bn_interp/src/executor/instructions.rs	prose	object member
 crates/bn_interp/src/executor/instructions.rs	prose	value without length
-crates/bn_interp/src/executor/instructions.rs	prose	vector dimension is unavailable
-crates/bn_interp/src/executor/instructions.rs	prose	vector dimension must be a non-negative size
 crates/bn_interp/src/executor/library_calls.rs	prose	{library} provider unavailable
 crates/bn_interp/src/executor/objects.rs	prose	non-numeric type
 crates/bn_interp/src/executor/objects.rs	prose	numeric pointer element

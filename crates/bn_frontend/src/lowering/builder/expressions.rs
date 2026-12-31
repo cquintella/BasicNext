@@ -772,6 +772,9 @@ impl Builder<'_> {
                     Some(resolved) if let Type::ImportedNamed { module, name } = &resolved.ty => {
                         format!("{}{}.{name}", bn_ir::names::MODULE_PREFIX, module.0)
                     }
+                    Some(resolved) if matches!(resolved.ty, Type::Vector { .. }) => {
+                        bn_types::type_test_name(&resolved.ty)
+                    }
                     // `POINTER TO Log.Logger` is a pointer whose element is
                     // the imported type. The test keeps `POINTER TO` and uses
                     // that element's emitted name, not the import alias.

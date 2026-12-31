@@ -10,6 +10,8 @@ use super::*;
 mod builder_state;
 #[path = "builder/construction.rs"]
 pub(super) mod construction;
+#[path = "builder/declared_vectors.rs"]
+mod declared_vectors;
 #[path = "builder/destructuring.rs"]
 mod destructuring;
 #[path = "builder/expression_lowering.rs"]
@@ -30,7 +32,10 @@ mod tested_names;
 mod typed_call;
 
 use crate::lowering::program_lowering::INIT_RUNS_CODE;
+pub(super) use declared_vectors::DeclaredVector;
+use declared_vectors::{declared_vectors, holds_computed_vector};
 pub(super) use expression_lowering::ExpressionLowering;
+use places::is_computed_vector;
 
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
@@ -95,6 +100,7 @@ impl<'a> Builder<'a> {
             parameters: HashSet::new(),
             function_names: HashMap::new(),
             symbol_names: HashMap::new(),
+            declared_dimensions: HashMap::new(),
             jumps: HashMap::new(),
             next_hidden_local: u32::MAX - 1,
         }
@@ -157,10 +163,30 @@ impl<'a> Builder<'a> {
         destination
     }
 
+    /// The value of each dimension of `type_ref` that is an expression, in
+    /// order: evaluated once, when the declaration runs.
+    pub(super) fn computed_dimensions(
+        &mut self,
+        type_ref: &TypeReference,
+    ) -> Result<Vec<ValueId>, Diagnostic> {
+        type_ref
+            .alternatives
+            .iter()
+            .flat_map(|atom| &atom.dimensions)
+            .filter_map(|dimension| match dimension {
+                crate::ast::VectorDimension::Literal { .. } => None,
+                crate::ast::VectorDimension::Expression(expression) => {
+                    Some(self.expression(expression))
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn default_value(
         &mut self,
         ty: Type,
         type_ref: &TypeReference,
+        computed: &[ValueId],
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
         if matches!(ty, Type::Pointer { .. } | Type::Function { .. }) {
@@ -181,22 +207,23 @@ impl<'a> Builder<'a> {
             });
             return Ok(destination);
         }
-        let destination = self.value();
         let mut dimensions = Vec::new();
-        let mut dynamic_dimensions = Vec::new();
         if let Some(atom) = type_ref.alternatives.first() {
             for dimension in &atom.dimensions {
-                match dimension {
-                    crate::ast::VectorDimension::Literal { value, .. } => dimensions.push(
+                if let crate::ast::VectorDimension::Literal { value, .. } = dimension {
+                    dimensions.push(
                         usize::try_from(*value)
                             .map_err(|_| ir_error("invalid vector dimension", span))?,
-                    ),
-                    crate::ast::VectorDimension::Expression(expression) => {
-                        dynamic_dimensions.push(self.expression(expression)?);
-                    }
+                    );
                 }
             }
         }
+        // An alternative starts as one of its members that is no vector.
+        let dynamic_dimensions = match ty {
+            Type::Vector { .. } => computed.to_vec(),
+            _ => Vec::new(),
+        };
+        let destination = self.value();
         // Each `STRUCT` element runs its own default, which may `STOP`.
         let runs_defaults = matches!(&ty, Type::Vector { element, .. }
             if self.struct_default_name(element).is_some());

@@ -670,6 +670,14 @@ impl<'a> ExpressionParser<'a> {
         // vector type; it is not `(x IS INT32)[2]`.
         let mut dimensions = Vec::new();
         if !matches!(&first.kind, TokenKind::Keyword(word) if *word == "POINTER") {
+            // `open-vector-type`: only the first dimension may be left open.
+            if let Some(group @ [open, close]) = self.tokens.get(self.index..self.index + 2)
+                && matches!(open.kind, TokenKind::Symbol(Symbol::LeftBracket))
+                && matches!(close.kind, TokenKind::Symbol(Symbol::RightBracket))
+            {
+                tokens.extend(group);
+                self.index += 2;
+            }
             while let Some(group @ [open, size, close]) =
                 self.tokens.get(self.index..self.index + 3)
                 && matches!(open.kind, TokenKind::Symbol(Symbol::LeftBracket))

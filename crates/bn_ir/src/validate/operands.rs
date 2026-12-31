@@ -46,6 +46,7 @@ pub(super) fn instruction_defines(instruction: &crate::Instruction) -> Option<cr
         | crate::Instruction::Release { .. }
         | crate::Instruction::EndBinding { .. }
         | crate::Instruction::RunAs { .. }
+        | crate::Instruction::CheckDimensions { .. }
         | crate::Instruction::EnsureClass { .. } => None,
     }
 }
@@ -131,6 +132,13 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
         crate::Instruction::Default {
             dynamic_dimensions, ..
         } => dynamic_dimensions.to_vec(),
+        crate::Instruction::CheckDimensions {
+            vector, dimensions, ..
+        } => {
+            let mut used = vec![*vector];
+            used.extend(dimensions.iter().copied());
+            used
+        }
         crate::Instruction::Phi { incoming, .. } => {
             incoming.iter().map(|(_, value)| *value).collect()
         }

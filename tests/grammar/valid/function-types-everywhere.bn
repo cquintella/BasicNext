@@ -1,0 +1,46 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// A FUNCTION type as a parameter, a local, an alternative and in an
+// IS test, with named and unnamed parameters.
+
+FUNCTION Double(n AS INTEGER) AS INTEGER
+    RETURN n * 2
+END FUNCTION
+
+FUNCTION Add(a AS INTEGER, b AS INTEGER) AS INTEGER
+    RETURN a + b
+END FUNCTION
+
+FUNCTION Seven() AS INTEGER
+    RETURN 7
+END FUNCTION
+
+FUNCTION Apply(f AS FUNCTION(n AS INTEGER) AS INTEGER, n AS INTEGER) AS INTEGER
+    RETURN f(n)
+END FUNCTION
+
+FUNCTION Join(f AS FUNCTION(INTEGER, INTEGER) AS INTEGER, g AS FUNCTION() AS INTEGER) AS INTEGER
+    RETURN f(g(), g())
+END FUNCTION
+
+FUNCTION Has(chosen AS (FUNCTION(INTEGER) AS INTEGER) OR NULL) AS BOOLEAN
+    RETURN chosen IS NOT NULL
+END FUNCTION
+
+FUNCTION Pick(chosen AS NULL OR FUNCTION(INTEGER) AS INTEGER) AS INTEGER
+    IF chosen IS NULL THEN
+        RETURN 0
+    END IF
+    RETURN chosen(1)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET f AS (FUNCTION(INTEGER) AS INTEGER) = Double
+    LET last AS NULL OR FUNCTION(INTEGER) AS INTEGER = NULL
+    LET maybe AS (FUNCTION(INTEGER) AS INTEGER) OR NULL = Double
+    PRINT Apply(f, 4), Join(Add, Seven), Pick(last), Pick(Double), Has(Double)
+    PRINT maybe IS (FUNCTION(INTEGER) AS INTEGER), last IS NULL
+END FUNCTION

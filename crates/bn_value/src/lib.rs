@@ -6,6 +6,9 @@ use std::sync::{Arc, Weak};
 
 use bn_types::{FloatType, IntegerType};
 
+mod elements;
+pub use elements::Elements;
+
 /// An immutable string shared by value copies. The string's buffer is moved
 /// into the shared handle instead of being copied a second time.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -209,7 +212,7 @@ pub enum Value {
     /// A vector value, shared copy-on-write: a copy shares the elements, and
     /// `Arc::make_mut` copies them before a write while another copy shares them
     /// (0.7.md, "Values and copies").
-    Vector(Arc<Vec<Value>>),
+    Vector(Arc<Elements>),
     Function(SharedString),
     Type(SharedString),
     Null,
@@ -289,7 +292,13 @@ impl Value {
     /// A vector value holding `elements`.
     #[must_use]
     pub fn vector(elements: Vec<Value>) -> Self {
-        Self::Vector(Arc::new(elements))
+        Self::Vector(Arc::new(elements.into()))
+    }
+
+    /// A vector value of type `ty` holding `elements`.
+    #[must_use]
+    pub fn vector_of(ty: &bn_types::Type, elements: Vec<Value>) -> Self {
+        Self::Vector(Arc::new(Elements::of(ty, elements)))
     }
 
     /// An `Error` with `code` and `message`. `Operation` and `Cause` stay

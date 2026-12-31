@@ -104,14 +104,14 @@ const ARCH_EVIDENCE: &[(CaseId, Binding)] = &[
         CaseId::C2,
         Binding::Test {
             file: ARCH_CASES,
-            test: "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            test: "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
         CaseId::C3,
         Binding::Test {
             file: ARCH_CASES,
-            test: "arch_c3_every_rejection_names_the_seeded_component",
+            test: "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
@@ -152,14 +152,14 @@ const POLICY_EVIDENCE: &[(CaseId, Binding)] = &[
         CaseId::C2,
         Binding::Test {
             file: POLICY_CASES,
-            test: "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            test: "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
         CaseId::C3,
         Binding::Test {
             file: POLICY_CASES,
-            test: "policy_c3_every_rejection_names_the_seeded_component",
+            test: "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
@@ -902,6 +902,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &["a_planted_ambiguity_is_rejected_with_a_witness"],
     ),
     rust(
+        "LANGUAGE-AUTONOMY",
+        "tests/gates/language_autonomy.rs",
+        "no_version_of_the_language_cites_the_files_of_another",
+        GATES_TARGET,
+        "language",
+        NONE,
+        &["a_citation_of_another_version_is_found_and_other_numbers_are_not"],
+    ),
+    rust(
         "SUPPRESSIONS",
         "tests/gates/suppressions.rs",
         "every_suppression_is_listed_with_its_reason",
@@ -985,8 +994,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "every_architecture_row_has_a_specification",
             "arch_c1_the_tracked_tree_is_clean",
-            "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
-            "arch_c3_every_rejection_names_the_seeded_component",
+            "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
             "arch_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
             "arch_c5_a_stale_exception_configuration_or_registration_is_detected",
             "arch_c6_an_unavailable_input_is_a_checker_failure",
@@ -999,8 +1007,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "every_rule_row_has_one_specification",
             "policy_c1_the_tracked_tree_is_clean",
-            "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
-            "policy_c3_every_rejection_names_the_seeded_component",
+            "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
             "policy_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
             "policy_c5_a_stale_exception_configuration_or_registration_is_detected",
             "policy_c6_an_unavailable_input_is_a_checker_failure",

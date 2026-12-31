@@ -138,7 +138,7 @@ ship with O3, `OVERRIDE` semantics with O2.
 
 ## 0.7.0 changes
 
-0.7.0 adds **no reserved word**: the 0.7 line opens as a copy of the 0.6 tree (BDFL decision, 2026-11-30).
+0.7.0 adds **no reserved word**: the line opened with the words of 0.6 (BDFL decision, 2026-11-30).
 
 ## 0.7.1 changes
 
@@ -172,5 +172,5 @@ Only the exact uppercase spelling of a reserved word is reserved: `NEW`, `ASYNC`
 This revokes the case-insensitive reservation of 2026-10-20 (`RESERVED_IDENTIFIER`), which would have invalidated those standard-library names and was never implemented.
 
 Toolchain note: root `build.rs` reads this registry and
-`language/0.7/0.7.ebnf` (package version 0.6.0). ARC/migration notes live in this tree
+`language/0.7/0.7.ebnf`. ARC/migration notes live in this tree
 (`arc-conformance.md`, `memory-migration.md`).

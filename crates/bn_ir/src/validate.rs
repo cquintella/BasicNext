@@ -20,6 +20,8 @@ mod operands;
 mod ownership;
 #[path = "validate/parameters.rs"]
 mod parameters;
+#[path = "validate/type_classes.rs"]
+mod type_classes;
 #[path = "validate/upcast.rs"]
 mod upcast;
 use comparison::{is_alternative, is_comparable};
@@ -33,6 +35,10 @@ pub use operands::instruction_result;
 pub use operands::instruction_uses;
 use operands::{instruction_defines, instruction_type};
 pub use ownership::{OwnedValues, defined_value_types, yields_new_string};
+use type_classes::{
+    contains_named_type, is_boolean_type, is_float_type, is_integer_pair, is_integer_type,
+    is_numeric_pair, is_numeric_type, is_string_type, is_type_test_type,
+};
 #[cfg(test)]
 pub(crate) use upcast::call_types_compatible;
 use upcast::{
@@ -320,7 +326,7 @@ fn validate_instruction_types(
         super::Instruction::Copy { source, ty, .. }
             if value_types
                 .get(source)
-                .is_none_or(|source_type| !types_compatible(source_type, ty)) =>
+                .is_none_or(|source_type| !store_compatible(module, source_type, ty)) =>
         {
             return Err(invalid_ir("copied value does not match its type", span));
         }
@@ -349,6 +355,28 @@ fn validate_instruction_types(
         {
             return Err(invalid_ir(
                 "dynamic vector dimensions must have integer type",
+                span,
+            ));
+        }
+        super::Instruction::CheckDimensions {
+            vector,
+            member,
+            dimensions,
+            ..
+        } if dimensions
+            .iter()
+            .any(|value| !is_integer(value_types.get(value)))
+            || dimensions.is_empty()
+            || match value_types.get(vector) {
+                Some(Type::Vector {
+                    dimensions: held, ..
+                }) => held.len() != dimensions.len(),
+                Some(_) => member.is_none(),
+                None => true,
+            } =>
+        {
+            return Err(invalid_ir(
+                bn_catalog::text("frontend", "ir.checked_dimensions"),
                 span,
             ));
         }
@@ -854,51 +882,6 @@ fn valid_cast_types(source: &Type, target: &Type) -> bool {
         || (numeric(source) || is_boolean_type(source)) && is_string_type(target)
         || matches!(source, Type::Null | Type::NotAvailable | Type::EndOfFile)
             && is_boolean_type(target)
-}
-
-fn is_numeric_pair(left: &Type, right: &Type) -> bool {
-    is_numeric_type(left) && is_numeric_type(right)
-}
-
-fn is_integer_pair(left: &Type, right: &Type) -> bool {
-    is_integer_type(left) && is_integer_type(right)
-}
-
-fn is_numeric_type(ty: &Type) -> bool {
-    is_integer_type(ty) || is_float_type(ty)
-}
-
-fn is_integer_type(ty: &Type) -> bool {
-    matches!(ty, Type::Integer(_) | Type::IntegerLiteral(_))
-}
-
-fn is_float_type(ty: &Type) -> bool {
-    matches!(ty, Type::Float(_) | Type::FloatLiteral)
-}
-
-fn is_boolean_type(ty: &Type) -> bool {
-    matches!(ty, Type::Boolean)
-}
-
-fn is_string_type(ty: &Type) -> bool {
-    matches!(ty, Type::String)
-}
-
-fn is_type_test_type(ty: &Type) -> bool {
-    matches!(ty, Type::TypeName(_) | Type::ImportedTypeName { .. })
-}
-
-fn contains_named_type(ty: &Type, name: &str) -> bool {
-    match ty {
-        Type::Named(actual) | Type::TypeName(actual) => actual == name,
-        Type::ImportedNamed { name: actual, .. } | Type::ImportedTypeName { name: actual, .. } => {
-            actual == name
-        }
-        Type::Alternative(options) => options
-            .iter()
-            .any(|option| contains_named_type(option, name)),
-        _ => false,
-    }
 }
 
 fn is_awaitable_handle(ty: &Type) -> bool {

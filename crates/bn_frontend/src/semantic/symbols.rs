@@ -125,7 +125,7 @@ impl Analyzer {
                 },
             ) => {
                 (expected_dimensions == actual_dimensions
-                    || open_first_dimension(expected_dimensions, actual_dimensions))
+                    || open_dimensions(expected_dimensions, actual_dimensions))
                     && self.compatible(expected, actual)
             }
             (
@@ -136,13 +136,27 @@ impl Analyzer {
                 Type::Pointer {
                     element: actual, ..
                 },
-            ) if open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
+            ) if open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
                 && self.compatible(expected, actual) =>
             {
                 true
             }
             _ => false,
         }
+    }
+
+    /// Whether a value of type `actual` may be stored in a place of type
+    /// `expected`. A region serves as a vector only as the argument of an open
+    /// parameter, which reads it where it is.
+    pub(crate) fn storable(&self, expected: &Type, actual: &Type) -> bool {
+        self.compatible(expected, actual)
+            && match (expected, actual) {
+                (Type::Vector { .. }, Type::Pointer { .. }) => false,
+                (Type::Alternative(members), Type::Pointer { .. }) => {
+                    members.iter().any(|member| self.storable(member, actual))
+                }
+                _ => true,
+            }
     }
 
     pub(crate) fn member_owner(&self, class: &str, name: &str) -> Option<String> {

@@ -158,21 +158,44 @@ pub(super) fn is_value_in_module(
                 _ => false,
             }
         }
-        // `ELEMENT[n][m]`: a fixed vector of exactly `n` elements, each an
-        // `ELEMENT[m]`.
+        // `ELEMENT[n][m]`: a vector of exactly `n` elements, or of any number
+        // when `[n]` is `[]`, each an `ELEMENT[m]`.
         test if test.ends_with(']')
             && let Some(open) = test.find('[') =>
         {
             let close = open + test[open..].find(']').expect("closing bracket");
             let element = format!("{}{}", &test[..open], &test[close + 1..]);
+            let length = &test[open + 1..close];
             matches!(value, Value::Vector(items)
-            if test[open + 1..close].parse::<usize>() == Ok(items.len())
+            if may_hold_elements(items, &element)
+                && (length.is_empty() || length.parse::<usize>() == Ok(items.len()))
                 && items.iter().all(|item| {
                     is_value_in_module(item, &element, classes, library_modules, functions, None)
                 }))
         }
         _ => is_opaque_or_object_value(value, test, classes, library_modules, functions),
     }
+}
+
+/// Whether a vector with no elements may be one of `element`, a test name with
+/// the dimensions below. Any other vector shows it by its elements.
+fn may_hold_elements(items: &bn_value::Elements, element: &str) -> bool {
+    if !items.is_empty() {
+        return true;
+    }
+    let name = element.split_once('[').map_or(element, |(name, _)| name);
+    let element = bn_types::scalar_test_type(name).unwrap_or_else(|| Type::Named(name.to_owned()));
+    items
+        .member()
+        .is_none_or(|member| Some(member) == vector_code(element))
+}
+
+/// The `member_code` of a vector of this `element`.
+pub(crate) fn vector_code(element: Type) -> Option<u32> {
+    bn_types::alternatives::member_code(&Type::Vector {
+        element: Box::new(element),
+        dimensions: Vec::new(),
+    })
 }
 
 fn is_opaque_or_object_value(

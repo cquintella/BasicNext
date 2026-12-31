@@ -1,0 +1,24 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// T[] as a parameter, with more dimensions, and in an IS test.
+
+FUNCTION Total(values AS INTEGER[]) AS INTEGER
+    LET sum AS INTEGER = 0
+    FOR EACH value AS INTEGER IN values
+        sum += value
+    END FOR
+    RETURN sum
+END FUNCTION
+
+FUNCTION Rows(grid AS INTEGER[][2]) AS INTEGER
+    RETURN LEN(grid)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET held AS INTEGER[2] OR NULL = [3, 4]
+    PRINT Total([1, 2, 3]), Rows([[1, 2], [3, 4]])
+    PRINT held IS INTEGER[], held IS NOT INTEGER[]
+END FUNCTION

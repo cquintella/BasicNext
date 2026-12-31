@@ -176,10 +176,40 @@ impl Analyzer {
 }
 
 /// The members of an alternative left where a test for `test_type` is `truth`.
+/// Whether a value of type `subject` may be what `IS` `test` asks for.
+pub(crate) fn may_hold(subject: &Type, test: &Type) -> bool {
+    match (subject, test) {
+        (Type::Alternative(members), Type::Vector { .. } | Type::Pointer { .. }) => {
+            members.iter().any(|member| answers(member, test))
+        }
+        (Type::Alternative(_), _) => compatible(subject, test),
+        _ => answers(subject, test),
+    }
+}
+
+/// Whether `test` names `member`. A vector test names the declared dimensions,
+/// or any first one with `T[]` (0.7.md, "Testing a vector").
+fn answers(member: &Type, test: &Type) -> bool {
+    match (member, test) {
+        (
+            Type::Vector {
+                element: held,
+                dimensions: declared,
+            },
+            Type::Vector {
+                element: tested,
+                dimensions,
+            },
+        ) => open_dimensions(dimensions, declared) && compatible(held, tested),
+        (Type::Vector { .. }, _) | (_, Type::Vector { .. }) => false,
+        _ => compatible(member, test),
+    }
+}
+
 fn narrowed_type(alternatives: &[Type], test_type: &Type, truth: bool) -> Type {
     let choices: Vec<Type> = alternatives
         .iter()
-        .filter(|alternative| compatible(alternative, test_type) == truth)
+        .filter(|alternative| answers(alternative, test_type) == truth)
         .cloned()
         .collect();
     match choices.as_slice() {

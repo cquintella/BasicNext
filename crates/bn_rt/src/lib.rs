@@ -80,7 +80,9 @@ pub use host_abi::{
 };
 pub use stack_abi::bn_rt_stack_check;
 pub use string::c_string;
-pub use vector_abi::{Row, bn_rt_vector_nest};
+pub use vector_abi::{
+    Row, bn_rt_vector_dimensions, bn_rt_vector_gather, bn_rt_vector_nest, bn_rt_vector_store,
+};
 
 pub use bn_core_fs::FsEntryPolicy;
 pub use console::{

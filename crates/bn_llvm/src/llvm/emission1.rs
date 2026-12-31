@@ -150,13 +150,9 @@ pub(crate) fn lower_scalar_instruction(
         Instruction::Default {
             destination,
             ty,
-            dimensions,
             dynamic_dimensions,
             ..
-        } if dynamic_dimensions.len() == 1
-            && matches!(ty, Type::Vector { .. })
-            && (dimensions.is_empty() || struct_elements::mixed_row_type(module, ty).is_some()) =>
-        {
+        } if !dynamic_dimensions.is_empty() && vectors::is_dynamic_vector(ty) => {
             emission1_dynamic::lower_dynamic_default(
                 text,
                 module,
@@ -164,7 +160,7 @@ pub(crate) fn lower_scalar_instruction(
                 block_id,
                 *destination,
                 ty,
-                dynamic_dimensions[0],
+                dynamic_dimensions,
                 state,
             );
         }
@@ -382,6 +378,35 @@ pub(crate) fn lower_scalar_instruction(
             }
             _ => unreachable!("validated scalar default type"),
         },
+        Instruction::CheckDimensions {
+            vector,
+            member,
+            dimensions,
+            ..
+        } => emission1_dynamic::lower_check_dimensions(
+            text, analysis, block_id, *vector, *member, dimensions, state,
+        ),
+        Instruction::Store {
+            symbol,
+            value,
+            previous: Some(previous),
+            ty,
+            ..
+        } if vectors::is_dynamic_vector(ty) => {
+            let target = format!("dynstore{}", text.fresh_tag());
+            let slot = O::reg(format!("s{}", symbols[symbol]));
+            text.assign(&target, I::load(crate::layout::vector_ty(), slot));
+            crate::dynamic_shapes::lower_store(
+                text,
+                module,
+                block_id,
+                &O::reg(target),
+                &O::reg(format!("v{}", value.0)),
+                ty,
+                arc_ops::holds_references(module, ty).then_some(*previous),
+                state,
+            );
+        }
         Instruction::Store {
             symbol,
             value,
@@ -539,11 +564,28 @@ pub(crate) fn lower_scalar_instruction(
             text,
             module,
             block_id,
-            *destination,
-            *source,
+            &destination.0.to_string(),
+            &O::reg(format!("v{}", source.0)),
             ty,
             state,
         ),
+        Instruction::Copy {
+            destination,
+            source,
+            ty,
+            ..
+        } if crate::dynamic_buffers::has_member(ty) => {
+            crate::dynamic_buffers::lower_alternative_copy(
+                text,
+                module,
+                analysis,
+                block_id,
+                *destination,
+                *source,
+                ty,
+                state,
+            );
+        }
         Instruction::Copy {
             destination,
             source,

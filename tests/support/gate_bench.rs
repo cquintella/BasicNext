@@ -713,15 +713,24 @@ fn needs_lock(owner: Owner) -> bool {
 
 /// Runs one case for every row and fails once, naming each failed row.
 fn every_row(specs: &[GateSpec], id: CaseId) {
+    every_verdict(specs, |spec, bench| {
+        let failed = case(spec, id, bench).err();
+        failed.map(|problem| (id, problem)).into_iter().collect()
+    });
+}
+
+/// Runs `check`, which gives the failed cases of a row, for every row.
+fn every_verdict(
+    specs: &[GateSpec],
+    check: impl Fn(&GateSpec, &mut Workbench) -> Vec<(CaseId, String)>,
+) {
     let mut bench = Workbench::new();
-    let failures: Vec<String> = specs
-        .iter()
-        .filter_map(|spec| {
-            case(spec, id, &mut bench)
-                .err()
-                .map(|problem| format!("{} {id:?}: {problem}", spec.id))
-        })
-        .collect();
+    let mut failures = Vec::new();
+    for spec in specs {
+        for (id, problem) in check(spec, &mut bench) {
+            failures.push(format!("{} {id:?}: {problem}", spec.id));
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -748,13 +757,25 @@ fn c1(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
     }
 }
 
-pub fn c2_a_seeded_violation_is_rejected_by_its_rule_alone(specs: &[GateSpec]) {
-    every_row(specs, CaseId::C2);
+/// C2 and C3 look at one and the same verdict, so each row runs its checker
+/// once for both.
+pub fn c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component(
+    specs: &[GateSpec],
+) {
+    every_verdict(specs, |spec, bench| {
+        let verdict = bench.with(spec.owner, spec.violation);
+        let alone = rejected_alone(spec, &verdict).map_err(|problem| (CaseId::C2, problem));
+        let named = component_named(spec, &verdict).map_err(|problem| (CaseId::C3, problem));
+        [alone, named].into_iter().filter_map(Result::err).collect()
+    });
 }
 
 fn c2(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
-    let verdict = bench.with(spec.owner, spec.violation);
-    let found = rules(&verdict);
+    rejected_alone(spec, &bench.with(spec.owner, spec.violation))
+}
+
+fn rejected_alone(spec: &GateSpec, verdict: &Verdict) -> Result<(), String> {
+    let found = rules(verdict);
     if !found.is_empty() && found.iter().all(|rule| *rule == spec.id) {
         Ok(())
     } else {
@@ -762,13 +783,13 @@ fn c2(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
     }
 }
 
-pub fn c3_every_rejection_names_the_seeded_component(specs: &[GateSpec]) {
-    every_row(specs, CaseId::C3);
+fn c3(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
+    component_named(spec, &bench.with(spec.owner, spec.violation))
 }
 
-fn c3(spec: &GateSpec, bench: &mut Workbench) -> Result<(), String> {
-    match bench.with(spec.owner, spec.violation) {
-        Verdict::Rejected(rejections) if names(&rejections, spec.id, spec.component) => Ok(()),
+fn component_named(spec: &GateSpec, verdict: &Verdict) -> Result<(), String> {
+    match verdict {
+        Verdict::Rejected(rejections) if names(rejections, spec.id, spec.component) => Ok(()),
         other => Err(format!(
             "expected rejections naming {}: {other:?}",
             spec.component

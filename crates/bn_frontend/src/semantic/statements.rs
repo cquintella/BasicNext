@@ -109,7 +109,7 @@ impl Analyzer {
                     }
                     if let Some(initializer) = initializer {
                         let actual = self.expression_as(initializer, &ty, locals)?;
-                        if !self.compatible(&ty, &actual) {
+                        if !self.storable(&ty, &actual) {
                             return Err(if pointer_literal_length_mismatch(&ty, &actual) {
                                 error(
                                     DiagId::POINTER_LENGTH_MISMATCH,
@@ -134,7 +134,7 @@ impl Analyzer {
                     for (index, additional_name) in additional_names.iter().enumerate() {
                         if let Some(additional_initializer) = additional_initializers.get(index) {
                             let actual = self.expression_as(additional_initializer, &ty, locals)?;
-                            if !self.compatible(&ty, &actual) {
+                            if !self.storable(&ty, &actual) {
                                 return Err(value_mismatch(
                                     &ty,
                                     &actual,
@@ -179,7 +179,7 @@ impl Analyzer {
                     // (`ast::Statement::assignment`): one rule for both forms.
                     let target_type = self.assignment_target(target, locals)?;
                     let result_type = self.expression_as(value, &target_type, locals)?;
-                    if !self.compatible(&target_type, &result_type) {
+                    if !self.storable(&target_type, &result_type) {
                         return Err(
                             if pointer_literal_length_mismatch(&target_type, &result_type) {
                                 error(

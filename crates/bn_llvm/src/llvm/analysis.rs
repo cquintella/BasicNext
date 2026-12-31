@@ -105,6 +105,19 @@ pub(crate) fn analyze_function<'a>(
                 }
                 intrinsics.insert(crate::runtime_abi::memmove());
             }
+            // An assignment to a vector of computed dimensions copies the
+            // elements, and what they were when the IR releases it.
+            if let Instruction::Store { ty, previous, .. }
+            | Instruction::SetIndex { ty, previous, .. } = instruction
+                && let Some(previous) = previous
+                && vectors::is_dynamic_vector(ty)
+            {
+                uses_heap = true;
+                intrinsics.insert(crate::runtime_abi::memmove());
+                if arc_ops::holds_references(module, ty) {
+                    dynamic_vector_buffers.insert(*previous);
+                }
+            }
             match instruction {
                 Instruction::Retain {
                     destination,
@@ -208,8 +221,7 @@ pub(crate) fn analyze_function<'a>(
                             && dynamic_dimensions.len() == 1
                             && llvm_type(element).is_some()))
                     || vectors::nested_default(ty, dimensions, dynamic_dimensions)
-                    || (struct_elements::mixed_row_type(module, ty).is_some()
-                        && dynamic_dimensions.len() == 1) =>
+                    || (vectors::is_dynamic_vector(ty) && !dynamic_dimensions.is_empty()) =>
                 {
                     if !dynamic_dimensions.is_empty() {
                         uses_heap = true;
@@ -252,7 +264,7 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::Copy {
                     destination, ty, ..
-                } if vectors::is_dynamic_vector(ty) => {
+                } if vectors::is_dynamic_vector(ty) || crate::dynamic_buffers::has_member(ty) => {
                     uses_heap = true;
                     intrinsics.insert(crate::runtime_abi::memmove());
                     dynamic_vector_buffers.insert(*destination);
@@ -454,6 +466,7 @@ pub(crate) fn analyze_function<'a>(
                     uses_heap = true;
                 }
                 Instruction::EnsureClass { .. }
+                | Instruction::CheckDimensions { .. }
                 | Instruction::EndBinding { .. }
                 | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
@@ -548,8 +561,14 @@ pub(crate) fn analyze_function<'a>(
             for used in bn_ir::instruction_uses(instruction) {
                 *value_uses.entry(used).or_insert(0) += 1;
             }
-            if let Instruction::Store { value, ty, .. } = instruction
-                && vectors::is_dynamic_vector(ty)
+            if let Instruction::Store {
+                value,
+                previous,
+                ty,
+                ..
+            } = instruction
+                && (previous.is_none() && vectors::is_dynamic_vector(ty)
+                    || crate::dynamic_buffers::has_member(ty))
                 && (!dynamic_vector_buffers.contains(value)
                     || !dynamic_vector_targets.insert(*value))
             {
@@ -636,6 +655,10 @@ pub(crate) fn analyze_function<'a>(
         .values()
         .chain(symbols.values())
         .any(|ty| arc_ops::contains_string(module, ty));
+    uses_bn_rt |= values
+        .values()
+        .chain(symbols.values())
+        .any(|ty| vectors::is_dynamic_vector(ty) && crate::dynamic_shapes::rank(ty) > 1);
     uses_bn_rt |= symbols.values().any(vectors::carries_nested_vector)
         || vectors::carries_nested_vector(&function.return_type)
         || (function.blocks.iter().flat_map(|block| &block.instructions)).any(|instruction| {

@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Fixed vectors of two or more dimensions in compiled programs (0.7.md,
+//! Vectors of two or more dimensions in compiled programs (0.7.md,
 //! value semantics): links the rows of a binding's own
 //! storage and copies the elements of another vector of the same shape into
 //! it, so no binding shares a row with another.
@@ -34,6 +34,10 @@ impl Shape<'_> {
     /// The bytes of one innermost row.
     fn leaf_row_bytes(&self) -> usize {
         self.dimensions[self.dimensions.len() - 1] as usize * self.element_bytes
+    }
+
+    fn has_no_element(&self) -> bool {
+        self.dimensions.contains(&0)
     }
 
     fn total_bytes_valid(&self) -> bool {
@@ -141,30 +145,132 @@ pub extern "C" fn bn_rt_vector_nest(
     if rows.is_null()
         || !rows.is_aligned()
         || leaves.is_null()
-        || dimensions.is_null()
-        || !dimensions.is_aligned()
         || (!source.is_null() && !source.is_aligned())
-        || rank < 2
     {
         return;
     }
-    let Ok(element_bytes) = usize::try_from(element_bytes) else {
+    let call = ();
+    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
         return;
     };
-    // SAFETY: `bnc` passes `rank` dimensions in a stack array that lives
-    // for the call.
-    let dimensions = unsafe { std::slice::from_raw_parts(dimensions, rank as usize) };
-    let shape = Shape {
-        dimensions,
-        element_bytes,
-    };
-    if !shape.total_bytes_valid() {
-        return;
-    }
     link(rows, leaves, &shape);
     if !source.is_null() && source != rows.cast_const() {
         copy_leaves(source, 0, leaves, &shape);
     }
+}
+
+/// The dimensions of a call: `rank` of them, at least two; `None` for a pointer
+/// that `bnc` never passes.
+#[allow(unsafe_code)] // Reads the caller's array.
+fn passed_shape(
+    dimensions: *const u32,
+    rank: u32,
+    element_bytes: u64,
+    _call: &(),
+) -> Option<Shape<'_>> {
+    if dimensions.is_null() || !dimensions.is_aligned() || rank < 2 {
+        return None;
+    }
+    // SAFETY: `bnc` passes `rank` dimensions in a stack array that lives for
+    // the call, which `_call` bounds.
+    let dimensions = unsafe { std::slice::from_raw_parts(dimensions, rank as usize) };
+    let shape = Shape {
+        dimensions,
+        element_bytes: usize::try_from(element_bytes).ok()?,
+    };
+    shape.total_bytes_valid().then_some(shape)
+}
+
+/// Writes to `dimensions` the `rank` dimensions of the vector of `length` rows
+/// at `rows`. The rows of a level have one length, so the first one tells it;
+/// below a level without rows, which has no element, the dimensions are 0.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_vector_dimensions(
+    rows: *const Row,
+    length: i32,
+    rank: u32,
+    dimensions: *mut u32,
+) {
+    if dimensions.is_null() || !dimensions.is_aligned() {
+        return;
+    }
+    let (mut rows, mut length) = (rows, u32::try_from(length).unwrap_or(0));
+    for level in 0..rank as usize {
+        // SAFETY: `bnc` passes room for `rank` dimensions.
+        let slot = unsafe { dimensions.add(level) };
+        // SAFETY: `slot` is aligned and inside that room.
+        unsafe { slot.write(length) };
+        if level + 1 == rank as usize {
+            break;
+        }
+        if length == 0 || rows.is_null() || !rows.is_aligned() {
+            length = 0;
+            continue;
+        }
+        // SAFETY: this level is not the last and has a row.
+        let row = unsafe { rows.read() };
+        length = u32::try_from(row.length).unwrap_or(0);
+        // The last level holds elements, which the loop never reads as rows.
+        #[allow(clippy::cast_ptr_alignment)]
+        let next = row.elements.cast::<Row>().cast_const();
+        rows = next;
+    }
+}
+
+/// Copies to `leaves` the elements of the vector whose outermost rows are
+/// `source`, of `rank` >= 2 `dimensions`, one after the other.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_vector_gather(
+    leaves: *mut u8,
+    source: *const Row,
+    dimensions: *const u32,
+    rank: u32,
+    element_bytes: u64,
+) {
+    let call = ();
+    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
+        return;
+    };
+    if leaves.is_null() || source.is_null() || !source.is_aligned() || shape.has_no_element() {
+        return;
+    }
+    copy_leaves(source, 0, leaves, &shape);
+}
+
+/// Copies the elements of `source` over those of `target`, two vectors of the
+/// same `dimensions`; the rows of `target` stay, and its elements follow one
+/// another, as in every vector that `bn_rt_vector_nest` made and its rows.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_vector_store(
+    target: *const Row,
+    source: *const Row,
+    dimensions: *const u32,
+    rank: u32,
+    element_bytes: u64,
+) {
+    let call = ();
+    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
+        return;
+    };
+    let unusable = |rows: *const Row| rows.is_null() || !rows.is_aligned();
+    if unusable(target) || unusable(source) || shape.has_no_element() {
+        return;
+    }
+    let mut rows = target;
+    for _ in 2..shape.dimensions.len() {
+        // SAFETY: every dimension is above 0, so each level has a first row,
+        // and this one is not the innermost: it leads to rows.
+        let row = unsafe { rows.read() };
+        #[allow(clippy::cast_ptr_alignment)]
+        let next = row.elements.cast::<Row>().cast_const();
+        rows = next;
+    }
+    // SAFETY: `rows` is the first innermost row.
+    let first = unsafe { rows.read() }.elements;
+    copy_leaves(source, 0, first, &shape);
 }
 
 #[cfg(test)]

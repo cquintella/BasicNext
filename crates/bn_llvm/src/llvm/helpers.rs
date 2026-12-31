@@ -608,6 +608,9 @@ pub(crate) fn instruction_name(instruction: &Instruction) -> &'static str {
         Instruction::Release { .. } => "release",
         Instruction::SetMember { .. } => "member stores",
         Instruction::SetField { .. } => "field stores",
+        Instruction::CheckDimensions { .. } => {
+            bn_catalog::text("llvm", "instruction.check_dimensions")
+        }
         Instruction::EnsureClass { .. } => "class initialization",
         Instruction::LoadStatic { .. } => "static loads",
         Instruction::StoreStatic { .. } => "static stores",

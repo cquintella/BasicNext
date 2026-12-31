@@ -24,22 +24,39 @@ impl ExpressionTyping for Analyzer {
             return self.struct_literal_as(expression, values, expected, &fields, locals);
         }
         if matches!(&expression.kind, ExpressionKind::Vector { values } if values.is_empty())
-            && matches!(expected, Type::Vector { .. })
+            && let Type::Vector {
+                element,
+                dimensions,
+            } = expected
         {
-            self.record_expression(expression.id, expression.span, expected, None);
-            return Ok(expected.clone());
+            // The literal has no row, and so no length of its own below: the
+            // declared ones hold, but for those left to run time.
+            let dimensions = dimensions
+                .iter()
+                .enumerate()
+                .map(|(level, dimension)| match *dimension {
+                    _ if level == 0 => 0,
+                    bn_types::RUNTIME_DIMENSION => 0,
+                    length => length,
+                })
+                .collect();
+            let literal = Type::Vector {
+                element: element.clone(),
+                dimensions,
+            };
+            self.record_expression(expression.id, expression.span, &literal, None);
+            return Ok(literal);
         }
         if let (
-            ExpressionKind::Vector { .. },
+            ExpressionKind::Vector { values },
             Type::Vector {
                 element,
                 dimensions,
             },
         ) = (&expression.kind, expected)
-            && let Some(shape) = self.declared_vector_shape(expression, element, dimensions.len())
-            && shape.len() == dimensions.len()
+            && self.has_rank(expression, element, dimensions.len())
         {
-            return self.vector_literal_as(expression, element, &shape, locals);
+            return self.vector_literal_as(expression, values, element, dimensions, locals);
         }
         let actual = self.expression(expression, locals)?;
         // An opaque task handle leaves the result type to the surrounding
@@ -200,68 +217,7 @@ impl Analyzer {
                 .map(|symbol| symbol.ty.clone())
                 .ok_or_else(|| undefined_name(name, "expression lookup", expression.span)),
             ExpressionKind::Vector { values } => {
-                if vector_shape(expression).is_none() {
-                    return Err(type_mismatch(
-                        "rectangular vector",
-                        "inconsistent dimensions",
-                        "vector literal",
-                        expression.span,
-                    ));
-                }
-                let mut element_type = Type::Unknown;
-                for value in values {
-                    let actual = self.expression(value, locals)?;
-                    // The rule of 0.7.md, "Vector literals take a declared
-                    // destination": a scalar element is checked against the
-                    // first element's type by the assignment rules; rows keep
-                    // their own check.
-                    let rows = matches!(element_type, Type::Vector { .. });
-                    let expected = if rows {
-                        element_type.clone()
-                    } else {
-                        default_literal_type(element_type.clone())
-                    };
-                    let fits = if rows {
-                        comparable(&expected, &actual)
-                    } else {
-                        self.compatible(&expected, &actual)
-                    };
-                    if element_type == Type::Unknown {
-                        element_type = actual;
-                    } else if !fits {
-                        return Err(value_mismatch(
-                            &expected,
-                            &actual,
-                            VECTOR_LITERAL_ELEMENT,
-                            value.span,
-                        ));
-                    }
-                }
-                if matches!(element_type, Type::IntegerLiteral(_)) {
-                    for value in values {
-                        self.settle_integer_constant(value, VECTOR_LITERAL_ELEMENT)?;
-                    }
-                }
-                if element_type == Type::Unknown {
-                    return Err(type_mismatch(
-                        "inferable element type",
-                        "empty vector",
-                        "vector literal",
-                        expression.span,
-                    ));
-                }
-                let element_type = match element_type {
-                    Type::Vector { element, .. } => *element,
-                    element => element,
-                };
-                Ok(Type::Vector {
-                    element: Box::new(default_literal_type(element_type)),
-                    dimensions: vector_shape(expression)
-                        .expect("validated vector shape")
-                        .into_iter()
-                        .map(|dimension| u64::try_from(dimension).expect("usize fits u64"))
-                        .collect(),
-                })
+                self.undeclared_vector_literal(expression, values, locals)
             }
             ExpressionKind::New {
                 type_name,

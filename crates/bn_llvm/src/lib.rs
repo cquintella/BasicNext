@@ -529,6 +529,10 @@ use layout::{function_return_llvm, is_native_pointer, is_native_vector, is_regio
 #[path = "llvm/emission1.rs"]
 mod emission1;
 use emission1::lower_scalar_instruction;
+#[path = "llvm/dynamic_buffers.rs"]
+mod dynamic_buffers;
+#[path = "llvm/dynamic_shapes.rs"]
+mod dynamic_shapes;
 #[path = "llvm/emission1_dynamic.rs"]
 mod emission1_dynamic;
 #[path = "llvm/emission2.rs"]

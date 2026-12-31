@@ -5,38 +5,53 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 //
 // Reads Markdown chapters of the Basic Next book, converts them to XHTML 5,
-// and packages publications:
+// and packages publications using the Basic Next standard library:
 //   - EPUB 3 digital publication with generated cover, metadata, NCX fallback,
-//     styling, and images (using BNCompress.ZipArchive and BNCrypto.SHA256).
-//   - Standalone single-page HTML document (BasicNext_Book.html).
+//     styling, and images (BNCompress.ZipArchive and BNCrypto.SHA256).
+//   - Standalone single-page HTML document.
+//   - Build manifest in JSON with SHA-256 artifact checksums and optional
+//     book.json config (BNJson and BNCrypto.HashFile).
+//   - Per-chapter metrics, descriptive statistics, and CSV export (BNData).
+//   - Structured RFC 5424 build and HTTP access logging (BNLog).
 //   - Book inspection & code snippet validation mode (--check).
-//   - Remote download option from GitHub (--github / --download).
+//   - Native HTTPS download from GitHub (BNWeb.Client, BNLog, and BNJson).
 //
 // Usage:
 //   bni run examples/bookbuilder.bn -- [options] [bookDir] [outputDir] [version]
 //
 // Options:
 //   --help, -h             Show usage information
-//   --github [url]         Download book sources from GitHub
+//   --github [url]         Download book sources from GitHub via BNWeb
 //   --download [url]       Alias for --github
 //   --book, -b <dir>       Path to Markdown sources (auto-detected if omitted)
+//   --config, -c <file>    Optional JSON config file (defaults to <bookDir>/book.json)
 //   --out, -o <dir>        Output directory (default: .)
 //   --version, -v <ver>    Book version (auto-detected from Cargo.toml if omitted)
 //   --epub                 Generate EPUB 3 publication
 //   --html                 Generate standalone single-page HTML
-//   --all                  Generate both EPUB 3 and HTML (default)
-//   --check                Validate chapter files and scan code snippets
+//   --json                 Generate JSON build manifest (BNJson)
+//   --csv                  Export per-chapter metrics table as CSV (BNData)
+//   --all                  Generate EPUB 3, HTML, and JSON manifest (default)
+//   --check                Validate chapter files, code snippets, and chapter stats
+//   --log-file <file>      Write structured RFC 5424 syslog build log (BNLog)
+//   --log-level <level>    Log threshold: error, warn, info, debug
+//   --verbose              Enable debug build logging on stderr
 
 IMPORT HOST.FileSystem AS FS
 IMPORT HOST.Clock AS Clock
-IMPORT HOST.Exec AS Exec
 IMPORT BNCompress AS Compress
 IMPORT BNCrypto AS Crypto
+IMPORT BNData AS Data
+IMPORT BNJson AS Json
+IMPORT BNLog AS Log
 IMPORT BNString AS S
+IMPORT BNWeb AS Web
 
 CONST DEFAULT_BOOK_DIR AS STRING = "docs/book/en"
 CONST DEFAULT_OUTPUT_DIR AS STRING = "."
 CONST DEFAULT_GITHUB_REPO AS STRING = "https://github.com/cquintella/basicnext-book"
+CONST MAX_DOWNLOAD_BYTES AS INTEGER = 16777216
+CONST MAX_API_BYTES AS INTEGER = 262144
 CONST VERSION_FILE AS STRING = "Cargo.toml"
 CONST LOGO_FILE AS STRING = "logo.png"
 CONST BOOK_AUTHOR AS STRING = "Carlos Alvaro Quintella"
@@ -46,7 +61,7 @@ CONST BOOK_RIGHTS AS STRING = "Copyright Carlos Alvaro Quintella. Distributed un
 CONST REPOSITORY_URL AS STRING = "https://github.com/cquintella/BasicNext/blob/main/docs/book/"
 CONST OUTPUT_PREFIX AS STRING = "basic-next-book-en-"
 CONST CONTENT_DIR AS STRING = "OEBPS/"
-CONST BN_KEYWORDS AS STRING = "|AND|AS|ASYNC|AWAIT|CLASS|CONST|CONSTRUCTOR|CONTINUE|DESTRUCTOR|DIV|EACH|ELSE|END|EXIT|EXPORT|EXTENDS|FOR|FUNCTION|HOST|IF|IMPLEMENTS|IMPORT|IN|INPUT|INTERFACE|IS|LEN|LET|NEW|NOT|OR|OVERRIDE|PARALLEL|PRINT|PRIVATE|PROTECTED|PUBLIC|RELEASE|REPEAT|RETURN|SELF|SHL|SHR|SIZEOF|STATIC|STEP|STOP|STRUCT|SUPER|SYSTEM|THEN|TO|UNTIL|WEAK|WHILE|XOR|"
+CONST BN_KEYWORDS AS STRING = "|AND|AS|ASYNC|AWAIT|CLASS|CONST|CONSTRUCTOR|CONTINUE|DESTRUCTOR|DIV|EACH|ELSE|END|EPRINT|EXIT|EXPORT|EXTENDS|FOR|FUNCTION|HOST|IF|IMPLEMENTS|IMPORT|IN|INPUT|INTERFACE|IS|LEN|LET|NEW|NOT|OR|OVERRIDE|PARALLEL|PRINT|PRIVATE|PROTECTED|PUBLIC|RELEASE|REPEAT|RETURN|SELF|SHL|SHR|SIZEOF|STATIC|STEP|STOP|STRUCT|SUPER|SYSTEM|THEN|TO|UNTIL|WEAK|WHILE|XOR|"
 CONST BN_TYPES AS STRING = "|BOOLEAN|BYTE|DATE|FLOAT|FLOAT32|FLOAT64|INT8|INT16|INT32|INT64|INTEGER|POINTER|STRING|TIME|TIMESTAMP|TIMEZONE|UINT16|UINT32|UINT64|VOID|Error|"
 CONST BN_LITERALS AS STRING = "|TRUE|FALSE|NULL|NA|EOF|NAN|INF|"
 CONST ROLE_PREFACE AS STRING = "preface"
@@ -56,9 +71,8 @@ CONST ROLE_APPENDIX AS STRING = "appendix"
 CONST TEXT_PIECE AS INTEGER = 512
 
 // ---------------------------------------------------------------------------
-// STRING is a sequence of Unicode scalars: LEN, s[i], FOR EACH, ASC and
-// CHAR. There is no slice and no method on STRING, so a slice or a search is
-// a loop over those operations; case mapping is BNString.ToLower.
+// STRING helpers backed by BNString (Trim, IsEmpty, IndexOf, Contains,
+// ToLower, Tokenizer) alongside scalar slicing over primary STRING values.
 // ---------------------------------------------------------------------------
 
 // CHAR is the language's newline. A string literal cannot hold one.
@@ -151,7 +165,17 @@ FUNCTION IndexOfFrom(text AS STRING, needle AS STRING, from AS INTEGER) AS INTEG
 END FUNCTION
 
 FUNCTION IndexOf(text AS STRING, needle AS STRING) AS INTEGER
-    RETURN IndexOfFrom(text, needle, 0)
+    LET s AS S.String = NEW S.String(text)
+    LET found AS INTEGER OR NA = s.IndexOf(needle)
+    IF found IS INTEGER THEN
+        RETURN found
+    END IF
+    RETURN -1
+END FUNCTION
+
+FUNCTION ContainsText(text AS STRING, needle AS STRING) AS BOOLEAN
+    LET s AS S.String = NEW S.String(text)
+    RETURN s.Contains(needle)
 END FUNCTION
 
 FUNCTION LastIndexOf(text AS STRING, needle AS STRING) AS INTEGER
@@ -170,6 +194,9 @@ FUNCTION TrimLeft(text AS STRING) AS STRING
     WHILE start < LEN(text) AND IsSpace(text[start])
         start += 1
     END WHILE
+    IF start = 0 THEN
+        RETURN text
+    END IF
     RETURN FromIndex(text, start)
 END FUNCTION
 
@@ -178,15 +205,20 @@ FUNCTION TrimRight(text AS STRING) AS STRING
     WHILE finish > 0 AND IsSpace(text[finish - 1])
         finish -= 1
     END WHILE
+    IF finish = LEN(text) THEN
+        RETURN text
+    END IF
     RETURN Mid(text, 0, finish)
 END FUNCTION
 
 FUNCTION Trim(text AS STRING) AS STRING
-    RETURN TrimRight(TrimLeft(text))
+    LET s AS S.String = NEW S.String(text)
+    RETURN s.Trim().ToString()
 END FUNCTION
 
 FUNCTION IsBlank(text AS STRING) AS BOOLEAN
-    RETURN LEN(Trim(text)) = 0
+    LET s AS S.String = NEW S.String(text)
+    RETURN s.Trim().IsEmpty()
 END FUNCTION
 
 FUNCTION Repeat(text AS STRING, times AS INTEGER) AS STRING
@@ -244,12 +276,13 @@ FUNCTION RemoveIndentation(line AS STRING, width AS INTEGER) AS STRING
     RETURN FromIndex(line, at)
 END FUNCTION
 
-FUNCTION DigitsValue(text AS STRING, start AS INTEGER, count AS INTEGER) AS INTEGER
-    LET value AS INTEGER = 0
-    FOR at = start TO start + count - 1
-        value = value * 10 + (CodeOf(text[at]) - 48)
-    END FOR
-    RETURN value
+// Strict decimal integer parsing via BNString.ToNumber.
+FUNCTION ParsePositiveInt(text AS STRING, fallback AS INTEGER) AS INTEGER
+    LET parsed AS INTEGER OR INT64 OR FLOAT OR NA = S.ToNumber(text)
+    IF parsed IS INTEGER THEN
+        RETURN parsed
+    END IF
+    RETURN fallback
 END FUNCTION
 
 FUNCTION EscapeXml(text AS STRING) AS STRING
@@ -503,7 +536,8 @@ FUNCTION AddDeflated(archive AS Compress.ZipArchive, name AS STRING, content AS 
     RETURN archive.AddText(name, content.Content())
 END FUNCTION
 
-// One ReadAll, then a slice per line. Mid copies each line once.
+// One ReadAll, then split natively with BNString.Tokenizer on LF and trim
+// trailing whitespace/CR per line.
 FUNCTION ReadTextLines(path AS STRING) AS StringList OR Error
     LET opened AS FS.File OR Error = FS.Open(path, FS.READ)
     IF opened IS Error THEN
@@ -518,22 +552,26 @@ FUNCTION ReadTextLines(path AS STRING) AS StringList OR Error
         RETURN closed
     END IF
     LET lines AS StringList = NEW StringList()
-    LET start AS INTEGER = 0
-    LET at AS INTEGER = 0
+    IF LEN(whole) = 0 THEN
+        RETURN lines
+    END IF
     LET feed AS STRING = LineFeed()
-    WHILE at < LEN(whole)
-        LET ch AS STRING = whole[at]
-        IF ch = feed OR CodeOf(ch) = 13 THEN
-            lines.Add(TrimRight(Mid(whole, start, at - start)))
-            IF CodeOf(ch) = 13 AND at + 1 < LEN(whole) AND whole[at + 1] = feed THEN
-                at += 1
-            END IF
-            start = at + 1
+    LET tokens AS S.Tokenizer OR NULL = S.Tokenizer.New(whole, feed)
+    IF tokens IS NULL THEN
+        lines.Add(TrimRight(whole))
+        RETURN lines
+    END IF
+    LET finished AS BOOLEAN = FALSE
+    WHILE NOT finished
+        LET part AS STRING OR EOF = tokens.Next()
+        IF part IS STRING THEN
+            lines.Add(TrimRight(part))
+        ELSE
+            finished = TRUE
         END IF
-        at += 1
     END WHILE
-    IF start < LEN(whole) THEN
-        lines.Add(TrimRight(Mid(whole, start, LEN(whole) - start)))
+    IF EndsWith(whole, feed) AND lines.Count() > 0 THEN
+        lines.RemoveLast()
     END IF
     RETURN lines
 END FUNCTION
@@ -639,6 +677,12 @@ CLASS BookPart
     PUBLIC xhtmlName AS STRING = ""
     PUBLIC label AS STRING = ""
     PUBLIC role AS STRING = ""
+    PUBLIC lineCount AS INTEGER = 0
+    PUBLIC wordCount AS INTEGER = 0
+    PUBLIC sectionCount AS INTEGER = 0
+    PUBLIC totalSnippets AS INTEGER = 0
+    PUBLIC runnableSnippets AS INTEGER = 0
+    PUBLIC fragmentSnippets AS INTEGER = 0
     PUBLIC headings AS HeadingCollector = NEW HeadingCollector()
     PUBLIC page AS Text = NEW Text()
     PUBLIC bodyHtml AS Text = NEW Text()
@@ -957,12 +1001,32 @@ FUNCTION Span(cssClass AS STRING, text AS STRING) AS STRING
     RETURN "<span class=\"" + cssClass + "\">" + EscapeXml(text) + "</span>"
 END FUNCTION
 
+// Cached BNString.String lookup tables avoid repeated handle allocations during
+// Basic Next code-block highlighting.
+CLASS SyntaxTables
+    PRIVATE STATIC keywords AS S.String OR NULL = NULL
+    PRIVATE STATIC types AS S.String OR NULL = NULL
+    PRIVATE STATIC literals AS S.String OR NULL = NULL
+
+    PUBLIC STATIC FUNCTION WordClass(word AS STRING) AS STRING
+        IF SyntaxTables.keywords IS NULL THEN
+            SyntaxTables.keywords = NEW S.String(BN_KEYWORDS)
+            SyntaxTables.types = NEW S.String(BN_TYPES)
+            SyntaxTables.literals = NEW S.String(BN_LITERALS)
+        END IF
+        LET key AS STRING = "|" + word + "|"
+        LET kw AS S.String OR NULL = SyntaxTables.keywords
+        IF kw IS S.String AND kw.Contains(key) THEN RETURN "k"
+        LET ty AS S.String OR NULL = SyntaxTables.types
+        IF ty IS S.String AND ty.Contains(key) THEN RETURN "t"
+        LET lit AS S.String OR NULL = SyntaxTables.literals
+        IF lit IS S.String AND lit.Contains(key) THEN RETURN "l"
+        RETURN ""
+    END FUNCTION
+END CLASS
+
 FUNCTION WordClass(word AS STRING) AS STRING
-    LET key AS STRING = "|" + word + "|"
-    IF IndexOf(BN_KEYWORDS, key) >= 0 THEN RETURN "k"
-    IF IndexOf(BN_TYPES, key) >= 0 THEN RETURN "t"
-    IF IndexOf(BN_LITERALS, key) >= 0 THEN RETURN "l"
-    RETURN ""
+    RETURN SyntaxTables.WordClass(word)
 END FUNCTION
 
 FUNCTION StringLiteralEnd(line AS STRING, at AS INTEGER) AS INTEGER
@@ -1097,7 +1161,7 @@ END FUNCTION
 
 FUNCTION IsTableDelimiter(line AS STRING) AS BOOLEAN
     LET trimmed AS STRING = Trim(line)
-    IF NOT StartsWith(trimmed, "|") OR IndexOf(trimmed, "-") < 0 THEN
+    IF NOT StartsWith(trimmed, "|") OR NOT ContainsText(trimmed, "-") THEN
         RETURN FALSE
     END IF
     FOR EACH ch IN trimmed
@@ -1345,7 +1409,7 @@ CLASS MarkdownConverter
         LET opening AS STRING = "<ul>"
         IF ordered THEN
             listTag = "ol"
-            LET first AS INTEGER = DigitsValue(TrimLeft(SELF.Current()), 0, ListMarkerWidth(SELF.Current()) - 2)
+            LET first AS INTEGER = ParsePositiveInt(Mid(TrimLeft(SELF.Current()), 0, ListMarkerWidth(SELF.Current()) - 2), 1)
             opening = "<ol>"
             IF first <> 1 THEN
                 opening = "<ol start=\"" + (first AS STRING) + "\">"
@@ -1575,7 +1639,7 @@ FUNCTION SvgText(out AS Text, y AS INTEGER, size AS INTEGER, fill AS STRING, fam
 END FUNCTION
 
 // logoHref is relative to the file that holds this SVG.
-FUNCTION RenderCoverSvg(out AS Text, facts AS CoverFacts, logoHref AS STRING) AS VOID
+FUNCTION RenderCoverSvg(out AS Text, facts AS CoverFacts, logoHref AS STRING, hasLogo AS BOOLEAN) AS VOID
     LET serif AS STRING = "Georgia, 'Times New Roman', serif"
     LET sans AS STRING = "'Helvetica Neue', Arial, sans-serif"
     out.Line("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" version=\"1.1\" viewBox=\"0 0 1200 1800\" width=\"100%\" height=\"100%\" preserveAspectRatio=\"xMidYMid meet\">")
@@ -1583,10 +1647,13 @@ FUNCTION RenderCoverSvg(out AS Text, facts AS CoverFacts, logoHref AS STRING) AS
     out.Line("<defs><linearGradient id=\"bg\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#0b1d36\"/><stop offset=\"1\" stop-color=\"#16426e\"/></linearGradient></defs>")
     out.Line("<rect width=\"1200\" height=\"1800\" fill=\"url(#bg)\"/>")
     out.Line("<rect x=\"60\" y=\"60\" width=\"1080\" height=\"1680\" fill=\"none\" stroke=\"#f2b632\" stroke-width=\"4\" rx=\"24\"/>")
-    out.Line("<circle cx=\"600\" cy=\"560\" r=\"330\" fill=\"#ffffff\"/>")
-    out.Line("<image x=\"330\" y=\"290\" width=\"540\" height=\"540\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"" + logoHref + "\"/>")
+    LET y AS INTEGER = 660
+    IF hasLogo THEN
+        out.Line("<circle cx=\"600\" cy=\"560\" r=\"330\" fill=\"#ffffff\"/>")
+        out.Line("<image x=\"330\" y=\"290\" width=\"540\" height=\"540\" preserveAspectRatio=\"xMidYMid meet\" xlink:href=\"" + logoHref + "\"/>")
+        y = 1060
+    END IF
     LET titleLines AS StringList = TitleLines(facts.title)
-    LET y AS INTEGER = 1060
     FOR index = 0 TO titleLines.Count() - 1
         SvgText(out, y, 84, "#ffffff", serif, "bold", titleLines.Get(index))
         y += 104
@@ -1599,10 +1666,10 @@ FUNCTION RenderCoverSvg(out AS Text, facts AS CoverFacts, logoHref AS STRING) AS
     out.Line("</svg>")
 END FUNCTION
 
-FUNCTION RenderCoverPage(out AS Text, facts AS CoverFacts) AS VOID
+FUNCTION RenderCoverPage(out AS Text, facts AS CoverFacts, hasLogo AS BOOLEAN) AS VOID
     OpenXhtml(out, "Cover", "cover")
     out.Line("<section epub:type=\"cover\" class=\"cover\">")
-    RenderCoverSvg(out, facts, "images/logo.png")
+    RenderCoverSvg(out, facts, "images/logo.png", hasLogo)
     out.Line("</section>")
     CloseXhtml(out)
 END FUNCTION
@@ -1770,20 +1837,20 @@ FUNCTION SpineItem(out AS Text, href AS STRING) AS VOID
     out.Line("<itemref idref=\"" + ManifestId(href) + "\"/>")
 END FUNCTION
 
-FUNCTION RenderMetadata(out AS Text, facts AS PackageFacts) AS VOID
+FUNCTION RenderMetadata(out AS Text, facts AS PackageFacts, cfg AS BookConfig) AS VOID
     out.Line("<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">")
     out.Line("<dc:identifier id=\"book-id\">" + facts.identifier + "</dc:identifier>")
     out.Line("<dc:title id=\"title\">" + EscapeXml(facts.title) + "</dc:title>")
     out.Line("<meta refines=\"#title\" property=\"title-type\">main</meta>")
     out.Line("<dc:title id=\"edition\">Version " + EscapeXml(facts.version) + "</dc:title>")
     out.Line("<meta refines=\"#edition\" property=\"title-type\">edition</meta>")
-    out.Line("<dc:creator id=\"author\">" + EscapeXml(BOOK_AUTHOR) + "</dc:creator>")
+    out.Line("<dc:creator id=\"author\">" + EscapeXml(cfg.author) + "</dc:creator>")
     out.Line("<meta refines=\"#author\" property=\"role\" scheme=\"marc:relators\">aut</meta>")
-    out.Line("<meta refines=\"#author\" property=\"file-as\">" + EscapeXml(BOOK_AUTHOR_SORT) + "</meta>")
+    out.Line("<meta refines=\"#author\" property=\"file-as\">" + EscapeXml(cfg.authorSort) + "</meta>")
     out.Line("<dc:language>en</dc:language>")
     out.Line("<dc:date>" + facts.generatedDate + "</dc:date>")
-    out.Line("<dc:publisher>" + EscapeXml(BOOK_PUBLISHER) + "</dc:publisher>")
-    out.Line("<dc:rights>" + EscapeXml(BOOK_RIGHTS) + "</dc:rights>")
+    out.Line("<dc:publisher>" + EscapeXml(cfg.publisher) + "</dc:publisher>")
+    out.Line("<dc:rights>" + EscapeXml(cfg.rights) + "</dc:rights>")
     out.Line("<dc:subject>Programming languages</dc:subject>")
     out.Line("<dc:subject>Basic Next</dc:subject>")
     out.Line("<dc:description>The official tutorial of the Basic Next programming language, edition for version " + EscapeXml(facts.version) + ".</dc:description>")
@@ -1800,17 +1867,19 @@ FUNCTION RenderMetadata(out AS Text, facts AS PackageFacts) AS VOID
     out.Line("</metadata>")
 END FUNCTION
 
-FUNCTION RenderPackage(out AS Text, facts AS PackageFacts, outline AS BookOutline, resources AS ResourceRegistry) AS VOID
+FUNCTION RenderPackage(out AS Text, facts AS PackageFacts, cfg AS BookConfig, outline AS BookOutline, resources AS ResourceRegistry, hasLogo AS BOOLEAN) AS VOID
     out.Line(XmlDeclaration())
     out.Line("<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"book-id\" xml:lang=\"en\" prefix=\"schema: http://schema.org/\">")
-    RenderMetadata(out, facts)
+    RenderMetadata(out, facts, cfg)
     out.Line("<manifest>")
     ManifestItem(out, "toc.ncx", "")
     ManifestItem(out, "nav.xhtml", "nav")
     ManifestItem(out, "cover.xhtml", "svg")
     ManifestItem(out, "css/book.css", "")
     ManifestItem(out, "images/cover.svg", "cover-image")
-    ManifestItem(out, "images/logo.png", "")
+    IF hasLogo THEN
+        ManifestItem(out, "images/logo.png", "")
+    END IF
     FOR index = 0 TO resources.packaged.Count() - 1
         ManifestItem(out, resources.packaged.Get(index), "")
     END FOR
@@ -1855,6 +1924,15 @@ FUNCTION StableUuid(seed AS STRING) AS STRING
     LET hex AS STRING = Crypto.SHA256(seed)
     LET variantDigit AS STRING = "89ab"[CodeOf(hex[16]) % 4]
     RETURN "urn:uuid:" + Mid(hex, 0, 8) + "-" + Mid(hex, 8, 4) + "-8" + Mid(hex, 13, 3) + "-" + variantDigit + Mid(hex, 17, 3) + "-" + Mid(hex, 20, 12)
+END FUNCTION
+
+// Artifact SHA-256 digest computed directly from disk via BNCrypto.HashFile.
+FUNCTION FileSha256(path AS STRING) AS STRING OR Error
+    LET digest AS Crypto.Bytes OR Error = Crypto.HashFile(path)
+    IF digest IS Error THEN
+        RETURN digest
+    END IF
+    RETURN digest.ToHex()
 END FUNCTION
 
 // ---------------------------------------------------------------------------
@@ -1918,16 +1996,62 @@ FUNCTION RenderCss(out AS Text) AS VOID
 END FUNCTION
 
 // ---------------------------------------------------------------------------
-// Program.
+// Book configuration (optional book.json loaded via BNJson)
 // ---------------------------------------------------------------------------
 
-FUNCTION ArgumentOr(index AS INTEGER, fallback AS STRING) AS STRING
-    IF LEN(HOST.Args) > index THEN
-        IF HOST.Args[index] <> "" THEN
-            RETURN HOST.Args[index]
-        END IF
+CLASS BookConfig
+    PUBLIC title AS STRING = ""
+    PUBLIC author AS STRING = BOOK_AUTHOR
+    PUBLIC authorSort AS STRING = BOOK_AUTHOR_SORT
+    PUBLIC publisher AS STRING = BOOK_PUBLISHER
+    PUBLIC rights AS STRING = BOOK_RIGHTS
+    PUBLIC version AS STRING = ""
+    PUBLIC githubRepo AS STRING = DEFAULT_GITHUB_REPO
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION ReadJsonStringOr(doc AS Json.Json, key AS STRING, fallback AS STRING) AS STRING
+    IF NOT Json.Json.Has(doc, key) THEN
+        RETURN fallback
+    END IF
+    LET value AS STRING OR Error = Json.Json.GetString(doc, key)
+    IF value IS STRING AND value <> "" THEN
+        RETURN value
     END IF
     RETURN fallback
+END FUNCTION
+
+FUNCTION LoadBookConfig(path AS STRING) AS BookConfig OR Error
+    LET cfg AS BookConfig = NEW BookConfig()
+    IF path = "" OR NOT FileExists(path) THEN
+        RETURN cfg
+    END IF
+    LET opened AS FS.File OR Error = FS.Open(path, FS.READ)
+    IF opened IS Error THEN
+        RETURN opened
+    END IF
+    LET raw AS STRING OR Error = opened.ReadAll()
+    LET closed AS VOID OR Error = opened.Close()
+    IF raw IS Error THEN
+        RETURN raw
+    END IF
+    IF closed IS Error THEN
+        RETURN closed
+    END IF
+    LET parsed AS Json.Json OR Error = Json.Json.Parse(raw)
+    IF parsed IS Error THEN
+        RETURN parsed
+    END IF
+    cfg.title = ReadJsonStringOr(parsed, "title", cfg.title)
+    cfg.author = ReadJsonStringOr(parsed, "author", cfg.author)
+    cfg.authorSort = ReadJsonStringOr(parsed, "authorSort", cfg.authorSort)
+    cfg.publisher = ReadJsonStringOr(parsed, "publisher", cfg.publisher)
+    cfg.rights = ReadJsonStringOr(parsed, "rights", cfg.rights)
+    cfg.version = ReadJsonStringOr(parsed, "version", cfg.version)
+    cfg.githubRepo = ReadJsonStringOr(parsed, "githubRepo", cfg.githubRepo)
+    RETURN cfg
 END FUNCTION
 
 // ---------------------------------------------------------------------------
@@ -1942,12 +2066,18 @@ FUNCTION FileExists(path AS STRING) AS BOOLEAN
     RETURN FALSE
 END FUNCTION
 
-FUNCTION ResolveLogoFile() AS STRING
+FUNCTION ResolveLogoFile(bookDir AS STRING) AS STRING
     IF FileExists("logo.png") THEN RETURN "logo.png"
     IF FileExists("../logo.png") THEN RETURN "../logo.png"
     IF FileExists("docs/logos/logo.png") THEN RETURN "docs/logos/logo.png"
     IF FileExists("../docs/logos/logo.png") THEN RETURN "../docs/logos/logo.png"
     IF FileExists("../../docs/logos/logo.png") THEN RETURN "../../docs/logos/logo.png"
+    IF bookDir <> "" THEN
+        LET candidate AS STRING = NormalizePath(bookDir + "/../../logos/logo.png")
+        IF FileExists(candidate) THEN RETURN candidate
+        LET sibling AS STRING = NormalizePath(bookDir + "/../logos/logo.png")
+        IF FileExists(sibling) THEN RETURN sibling
+    END IF
     RETURN "logo.png"
 END FUNCTION
 
@@ -2008,129 +2138,467 @@ FUNCTION WorkspaceVersion(cargoPath AS STRING) AS STRING OR Error
 END FUNCTION
 
 // ---------------------------------------------------------------------------
-// GitHub Download using HOST.Exec and BNCompress
+// Structured Build Logging (BNLog)
 // ---------------------------------------------------------------------------
 
-FUNCTION DownloadFromGitHub(repoUrl AS STRING, targetDir AS STRING) AS VOID OR Error
-    PRINT "Fetching book sources from GitHub: ", repoUrl
-    LET dirEnsured AS VOID OR Error = EnsureDirectory(targetDir)
-    IF dirEnsured IS Error THEN
-        // If parent fails, attempt git/curl anyway
-    END IF
+FUNCTION ParseLogLevel(name AS STRING, fallback AS INTEGER) AS INTEGER
+    LET lower AS STRING = S.ToLower(Trim(name))
+    IF lower = "emerg" THEN RETURN Log.Level.EMERG
+    IF lower = "alert" THEN RETURN Log.Level.ALERT
+    IF lower = "crit" THEN RETURN Log.Level.CRIT
+    IF lower = "error" THEN RETURN Log.Level.ERROR
+    IF lower = "warn" OR lower = "warning" THEN RETURN Log.Level.WARN
+    IF lower = "notice" THEN RETURN Log.Level.NOTICE
+    IF lower = "info" THEN RETURN Log.Level.INFO
+    IF lower = "debug" THEN RETURN Log.Level.DEBUG
+    RETURN fallback
+END FUNCTION
 
-    // 1. Try git clone
-    LET gitArgs AS STRING[5]
-    gitArgs[0] = "clone"
-    gitArgs[1] = "--depth"
-    gitArgs[2] = "1"
-    gitArgs[3] = repoUrl
-    gitArgs[4] = targetDir
-    LET gitResult AS Exec.Result OR Error = Exec.Run("git", gitArgs)
-    IF gitResult IS Exec.Result AND gitResult.ReturnCode = 0 THEN
-        PRINT "Successfully cloned repository into ", targetDir
+FUNCTION OpenBuildLogger(logFile AS STRING, logLevel AS STRING, verbose AS BOOLEAN) AS Log.Logger OR Error
+    LET defaultLevel AS INTEGER = Log.Level.WARN
+    IF logFile <> "" THEN
+        defaultLevel = Log.Level.INFO
+    END IF
+    IF verbose THEN
+        defaultLevel = Log.Level.DEBUG
+    END IF
+    LET level AS INTEGER = ParseLogLevel(logLevel, defaultLevel)
+    IF logFile <> "" THEN
+        LET fileLog AS Log.Logger OR Error = Log.Logger.ToFile("bookbuilder", "localhost", Log.FORMAT_SYSLOG, logFile)
+        IF fileLog IS Error THEN
+            RETURN fileLog
+        END IF
+        fileLog.SetLevel(level)
+        RETURN fileLog
+    END IF
+    LET pipeLog AS Log.Logger = Log.Logger.ToPipe("bookbuilder", "localhost", Log.FORMAT_SYSLOG, Log.PIPE_STDERR)
+    pipeLog.SetLevel(level)
+    RETURN pipeLog
+END FUNCTION
+
+FUNCTION LogInfo(logger AS Log.Logger, message AS STRING) AS VOID
+    LET ignored AS VOID OR Error = logger.Info(message)
+    IF ignored IS Error THEN
         RETURN
     END IF
+END FUNCTION
 
-    // 2. Fallback: curl zip archive
-    PRINT "git clone not available or failed; attempting curl archive download..."
-    LET zipFile AS STRING = targetDir + ".zip"
-    LET archiveUrl AS STRING = repoUrl + "/archive/refs/heads/main.zip"
-    LET curlArgs AS STRING[4]
-    curlArgs[0] = "-fsSL"
-    curlArgs[1] = archiveUrl
-    curlArgs[2] = "-o"
-    curlArgs[3] = zipFile
-    LET curlResult AS Exec.Result OR Error = Exec.Run("curl", curlArgs)
-    IF curlResult IS Exec.Result AND curlResult.ReturnCode = 0 THEN
-        PRINT "Downloaded archive. Extracting with BNCompress..."
-        LET zipArchive AS Compress.ZipArchive OR Error = Compress.ZipArchive.Open(zipFile)
-        IF zipArchive IS Compress.ZipArchive THEN
-            LET extracted AS VOID OR Error = zipArchive.ExtractAll(targetDir)
-            zipArchive.Close()
-            FS.DeleteFile(zipFile)
-            IF extracted IS Error THEN
-                RETURN extracted
-            END IF
-            PRINT "Extracted archive into ", targetDir
-            RETURN
-        ELSE IF zipArchive IS Error THEN
-            RETURN zipArchive
+FUNCTION LogWarn(logger AS Log.Logger, message AS STRING) AS VOID
+    LET ignored AS VOID OR Error = logger.Warn(message)
+    IF ignored IS Error THEN
+        RETURN
+    END IF
+END FUNCTION
+
+FUNCTION LogDebug(logger AS Log.Logger, message AS STRING) AS VOID
+    LET ignored AS VOID OR Error = logger.Debug(message)
+    IF ignored IS Error THEN
+        RETURN
+    END IF
+END FUNCTION
+
+FUNCTION CloseLogger(logger AS Log.Logger) AS VOID
+    LET ignored AS VOID OR Error = logger.Close()
+    IF ignored IS Error THEN
+        RETURN
+    END IF
+END FUNCTION
+
+// ---------------------------------------------------------------------------
+// GitHub Download using BNWeb.Client, BNLog, BNJson, and BNCompress
+// ---------------------------------------------------------------------------
+
+FUNCTION GitHubDefaultBranch(client AS Web.Client, headers AS Web.Headers, repoUrl AS STRING, logger AS Log.Logger) AS STRING
+    LET prefix AS STRING = "https://github.com/"
+    IF NOT StartsWith(repoUrl, prefix) THEN
+        RETURN "main"
+    END IF
+    LET slug AS STRING = FromIndex(repoUrl, LEN(prefix))
+    IF EndsWith(slug, "/") THEN
+        slug = Mid(slug, 0, LEN(slug) - 1)
+    END IF
+    IF EndsWith(slug, ".git") THEN
+        slug = Mid(slug, 0, LEN(slug) - 4)
+    END IF
+    IF NOT ContainsText(slug, "/") THEN
+        RETURN "main"
+    END IF
+    LET apiUrl AS STRING = "https://api.github.com/repos/" + slug
+    LogDebug(logger, "Querying GitHub repository metadata: " + apiUrl)
+    LET reply AS Web.ClientReply OR Error = client.GetWithHeaders(apiUrl, headers, MAX_API_BYTES)
+    IF reply IS Error THEN
+        LogWarn(logger, "GitHub API lookup failed (" + reply.Message + "); defaulting to branch main")
+        RETURN "main"
+    END IF
+    IF reply.Status() <> 200 THEN
+        LogWarn(logger, "GitHub API returned HTTP " + STR(reply.Status()) + "; defaulting to branch main")
+        RETURN "main"
+    END IF
+    LET body AS STRING OR Error = reply.BodyText(MAX_API_BYTES)
+    IF body IS Error THEN
+        LogWarn(logger, "Failed to read GitHub API response; defaulting to branch main")
+        RETURN "main"
+    END IF
+    LET meta AS Json.Json OR Error = Json.Json.Parse(body)
+    IF meta IS Error THEN
+        LogWarn(logger, "Failed to parse GitHub API JSON; defaulting to branch main")
+        RETURN "main"
+    END IF
+    RETURN ReadJsonStringOr(meta, "default_branch", "main")
+END FUNCTION
+
+FUNCTION DownloadFromGitHub(repoUrl AS STRING, targetDir AS STRING, logger AS Log.Logger) AS VOID OR Error
+    PRINT "Fetching book sources via BNWeb: ", repoUrl
+    LogInfo(logger, "Fetching book sources from " + repoUrl)
+    LET dirEnsured AS VOID OR Error = EnsureDirectory(targetDir)
+    IF dirEnsured IS Error THEN
+        RETURN dirEnsured
+    END IF
+
+    LET cleanUrl AS STRING = Trim(repoUrl)
+    IF EndsWith(cleanUrl, "/") THEN
+        cleanUrl = Mid(cleanUrl, 0, LEN(cleanUrl) - 1)
+    END IF
+    IF EndsWith(cleanUrl, ".git") THEN
+        cleanUrl = Mid(cleanUrl, 0, LEN(cleanUrl) - 4)
+    END IF
+
+    LET clientRes AS Web.Client OR Error = Web.Client.New(logger)
+    IF clientRes IS Error THEN
+        RETURN clientRes
+    END IF
+    LET client AS Web.Client = clientRes
+    LET retry AS Web.RetryPolicy OR Error = Web.RetryPolicy.OnTransport(3, 500)
+    IF retry IS Web.RetryPolicy THEN
+        LET ignoredRetry AS VOID OR Error = client.UseRetry(retry)
+        IF ignoredRetry IS Error THEN
+            LogWarn(logger, "Could not configure BNWeb retry policy: " + ignoredRetry.Message)
         END IF
     END IF
-    PRINT "Warning: Could not download repository automatically."
+
+    LET hdrRes AS Web.Headers OR Error = Web.Headers.New()
+    IF hdrRes IS Error THEN
+        LET closedOnHdr AS VOID OR Error = client.Close()
+        IF closedOnHdr IS Error THEN
+            LogWarn(logger, "Closing BNWeb client failed: " + closedOnHdr.Message)
+        END IF
+        RETURN hdrRes
+    END IF
+    LET headers AS Web.Headers = hdrRes
+    LET setUa AS VOID OR Error = headers.Set("User-Agent", "basicnext-bookbuilder")
+    IF setUa IS Error THEN
+        LET closedOnUa AS VOID OR Error = client.Close()
+        IF closedOnUa IS Error THEN
+            LogWarn(logger, "Closing BNWeb client failed: " + closedOnUa.Message)
+        END IF
+        RETURN setUa
+    END IF
+    LET setAccept AS VOID OR Error = headers.Set("Accept", "application/vnd.github+json")
+    IF setAccept IS Error THEN
+        LET closedOnAccept AS VOID OR Error = client.Close()
+        IF closedOnAccept IS Error THEN
+            LogWarn(logger, "Closing BNWeb client failed: " + closedOnAccept.Message)
+        END IF
+        RETURN setAccept
+    END IF
+
+    LET branch AS STRING = GitHubDefaultBranch(client, headers, cleanUrl, logger)
+    LET archiveUrl AS STRING = cleanUrl + "/archive/refs/heads/" + branch + ".zip"
+    LET zipFile AS STRING = targetDir + "/book-source.zip"
+    PRINT "Downloading ", archiveUrl, " ..."
+    LogInfo(logger, "Downloading archive " + archiveUrl)
+    LET dlReply AS Web.ClientReply OR Error = client.DownloadReplaceWithHeaders(archiveUrl, zipFile, headers, MAX_DOWNLOAD_BYTES)
+    LET closedClient AS VOID OR Error = client.Close()
+    IF closedClient IS Error THEN
+        LogWarn(logger, "Closing BNWeb client reported error: " + closedClient.Message)
+    END IF
+    IF dlReply IS Error THEN
+        RETURN dlReply
+    END IF
+    IF dlReply.Status() < 200 OR dlReply.Status() >= 300 THEN
+        RETURN NEW Error("Bookbuilder", dlReply.Status(), "DownloadFromGitHub", "HTTP download failed with status " + STR(dlReply.Status()), archiveUrl)
+    END IF
+
+    PRINT "Downloaded archive (", dlReply.BodySize(), " bytes). Extracting with BNCompress..."
+    LogInfo(logger, "Downloaded " + STR(dlReply.BodySize()) + " bytes; extracting into " + targetDir)
+    LET zipArchive AS Compress.ZipArchive OR Error = Compress.ZipArchive.Open(zipFile)
+    IF zipArchive IS Error THEN
+        RETURN zipArchive
+    END IF
+    LET extracted AS VOID OR Error = zipArchive.ExtractAll(targetDir)
+    LET closedZip AS VOID OR Error = zipArchive.Close()
+    LET deletedZip AS VOID OR Error = FS.DeleteFile(zipFile)
+    IF deletedZip IS Error THEN
+        LogWarn(logger, "Could not delete temporary archive " + zipFile)
+    END IF
+    IF extracted IS Error THEN
+        RETURN extracted
+    END IF
+    IF closedZip IS Error THEN
+        RETURN closedZip
+    END IF
+    PRINT "Extracted archive into ", targetDir
     RETURN
 END FUNCTION
 
 // ---------------------------------------------------------------------------
-// Inspection and Snippet Validation
+// Chapter Metrics, Inspection, and Descriptive Statistics (BNData)
 // ---------------------------------------------------------------------------
 
-FUNCTION CheckBook(outline AS BookOutline, bookDir AS STRING) AS VOID
-    PRINT "--- Validating Book Outline and Code Snippets ---"
-    LET totalParts AS INTEGER = 0
+CLASS BookStats
+    PUBLIC partCount AS INTEGER = 0
+    PUBLIC missingFiles AS INTEGER = 0
+    PUBLIC totalLines AS INTEGER = 0
+    PUBLIC totalWords AS INTEGER = 0
+    PUBLIC totalSnippets AS INTEGER = 0
+    PUBLIC runnableSnippets AS INTEGER = 0
+    PUBLIC fragmentSnippets AS INTEGER = 0
+    PUBLIC meanLines AS FLOAT = 0.0
+    PUBLIC medianLines AS FLOAT = 0.0
+    PUBLIC minLines AS FLOAT = 0.0
+    PUBLIC maxLines AS FLOAT = 0.0
+    PUBLIC meanWords AS FLOAT = 0.0
+    PUBLIC medianWords AS FLOAT = 0.0
+    PUBLIC stdevWords AS FLOAT = 0.0
+    PUBLIC meanSnippets AS FLOAT = 0.0
+    PUBLIC maxSnippets AS FLOAT = 0.0
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION CountWordsInLine(line AS STRING) AS INTEGER
+    LET words AS INTEGER = 0
+    LET inWord AS BOOLEAN = FALSE
+    FOR EACH ch IN line
+        IF IsSpace(ch) THEN
+            inWord = FALSE
+        ELSE IF NOT inWord THEN
+            words += 1
+            inWord = TRUE
+        END IF
+    END FOR
+    RETURN words
+END FUNCTION
+
+FUNCTION AnalyzePartMetrics(part AS BookPart, lines AS StringList) AS VOID
+    part.lineCount = lines.Count()
+    LET words AS INTEGER = 0
+    LET sections AS INTEGER = 0
     LET totalSnippets AS INTEGER = 0
     LET runnableSnippets AS INTEGER = 0
+    LET i AS INTEGER = 0
+    WHILE i < lines.Count()
+        LET rawLine AS STRING = lines.Get(i)
+        words += CountWordsInLine(rawLine)
+        LET trimmed AS STRING = Trim(rawLine)
+        IF IsFence(rawLine) THEN
+            LET opening AS STRING = TrimLeft(rawLine)
+            LET fence AS STRING = Repeat(opening[0], RunLength(opening, 0))
+            LET isBnSnippet AS BOOLEAN = StartsWith(trimmed, "```basic") OR StartsWith(trimmed, "```bn")
+            IF isBnSnippet THEN
+                totalSnippets += 1
+            END IF
+            LET isRunnable AS BOOLEAN = FALSE
+            LET j AS INTEGER = i + 1
+            WHILE j < lines.Count() AND NOT StartsWith(TrimLeft(lines.Get(j)), fence)
+                LET codeLine AS STRING = lines.Get(j)
+                words += CountWordsInLine(codeLine)
+                IF isBnSnippet THEN
+                    LET codeTrimmed AS STRING = Trim(codeLine)
+                    IF StartsWith(codeTrimmed, "PACKAGE ") OR StartsWith(codeTrimmed, "IMPORT ") OR StartsWith(codeTrimmed, "FUNCTION Start") THEN
+                        isRunnable = TRUE
+                    END IF
+                END IF
+                j += 1
+            END WHILE
+            IF j < lines.Count() THEN
+                words += CountWordsInLine(lines.Get(j))
+            END IF
+            IF isBnSnippet AND isRunnable THEN
+                runnableSnippets += 1
+            END IF
+            i = j
+        ELSE IF HeadingLevel(rawLine) = 2 THEN
+            sections += 1
+        END IF
+        i += 1
+    END WHILE
+    part.wordCount = words
+    part.sectionCount = sections
+    part.totalSnippets = totalSnippets
+    part.runnableSnippets = runnableSnippets
+    part.fragmentSnippets = totalSnippets - runnableSnippets
+END FUNCTION
+
+FUNCTION CountParts(outline AS BookOutline) AS INTEGER
+    LET count AS INTEGER = 0
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        count += 1
+        node = node.following
+    END WHILE
+    RETURN count
+END FUNCTION
+
+FUNCTION BuildMetricsTable(outline AS BookOutline) AS Data.DataFrame OR Error
+    LET table AS Data.DataFrame = NEW Data.DataFrame()
+    LET count AS INTEGER = CountParts(outline)
+    IF count = 0 THEN
+        RETURN table
+    END IF
+
+    LET sources AS STRING[count]
+    LET roles AS STRING[count]
+    LET lineCounts AS INTEGER[count]
+    LET wordCounts AS INTEGER[count]
+    LET sectionCounts AS INTEGER[count]
+    LET snippetCounts AS INTEGER[count]
+    LET runnableCounts AS INTEGER[count]
+    LET fragmentCounts AS INTEGER[count]
+
+    LET idx AS INTEGER = 0
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        sources[idx] = node.sourceName
+        roles[idx] = node.role
+        lineCounts[idx] = node.lineCount
+        wordCounts[idx] = node.wordCount
+        sectionCounts[idx] = node.sectionCount
+        snippetCounts[idx] = node.totalSnippets
+        runnableCounts[idx] = node.runnableSnippets
+        fragmentCounts[idx] = node.fragmentSnippets
+        idx += 1
+        node = node.following
+    END WHILE
+
+    LET e1 AS VOID OR Error = table.AddStringColumn("source", sources)
+    IF e1 IS Error THEN RETURN e1
+    LET e2 AS VOID OR Error = table.AddStringColumn("role", roles)
+    IF e2 IS Error THEN RETURN e2
+    LET e3 AS VOID OR Error = table.AddIntegerColumn("lines", lineCounts)
+    IF e3 IS Error THEN RETURN e3
+    LET e4 AS VOID OR Error = table.AddIntegerColumn("words", wordCounts)
+    IF e4 IS Error THEN RETURN e4
+    LET e5 AS VOID OR Error = table.AddIntegerColumn("sections", sectionCounts)
+    IF e5 IS Error THEN RETURN e5
+    LET e6 AS VOID OR Error = table.AddIntegerColumn("code_blocks", snippetCounts)
+    IF e6 IS Error THEN RETURN e6
+    LET e7 AS VOID OR Error = table.AddIntegerColumn("runnable_snippets", runnableCounts)
+    IF e7 IS Error THEN RETURN e7
+    LET e8 AS VOID OR Error = table.AddIntegerColumn("fragment_snippets", fragmentCounts)
+    IF e8 IS Error THEN RETURN e8
+    RETURN table
+END FUNCTION
+
+FUNCTION SafeFloatStat(stat AS FLOAT OR Error) AS FLOAT
+    IF stat IS FLOAT AND NOT (stat IS NAN) AND NOT (stat IS INF) AND NOT (-stat IS INF) THEN
+        RETURN stat
+    END IF
+    RETURN 0.0
+END FUNCTION
+
+FUNCTION SummarizeStats(outline AS BookOutline, table AS Data.DataFrame) AS BookStats
+    LET stats AS BookStats = NEW BookStats()
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        stats.partCount += 1
+        stats.totalLines += node.lineCount
+        stats.totalWords += node.wordCount
+        stats.totalSnippets += node.totalSnippets
+        stats.runnableSnippets += node.runnableSnippets
+        stats.fragmentSnippets += node.fragmentSnippets
+        node = node.following
+    END WHILE
+    IF table.RowCount() > 0 THEN
+        stats.meanLines = SafeFloatStat(table.Mean("lines"))
+        stats.medianLines = SafeFloatStat(table.Median("lines"))
+        stats.minLines = SafeFloatStat(table.Min("lines"))
+        stats.maxLines = SafeFloatStat(table.Max("lines"))
+        stats.meanWords = SafeFloatStat(table.Mean("words"))
+        stats.medianWords = SafeFloatStat(table.Median("words"))
+        stats.stdevWords = SafeFloatStat(table.Stdev("words"))
+        stats.meanSnippets = SafeFloatStat(table.Mean("code_blocks"))
+        stats.maxSnippets = SafeFloatStat(table.Max("code_blocks"))
+    END IF
+    RETURN stats
+END FUNCTION
+
+FUNCTION WriteStatsCsv(path AS STRING, table AS Data.DataFrame) AS VOID OR Error
+    LET csvFile AS FS.File OR Error = FS.Open(path, FS.WRITE)
+    IF csvFile IS Error THEN
+        RETURN csvFile
+    END IF
+    LET written AS VOID OR Error = Data.WriteCSV(csvFile, table, TRUE, ",")
+    LET closed AS VOID OR Error = csvFile.Close()
+    IF written IS Error THEN
+        RETURN written
+    END IF
+    RETURN closed
+END FUNCTION
+
+FUNCTION CheckBook(outline AS BookOutline, bookDir AS STRING, logger AS Log.Logger) AS Data.DataFrame OR Error
+    PRINT "--- Validating Book Outline and Code Snippets ---"
+    LogInfo(logger, "Running inspection over " + bookDir)
     LET missingFiles AS INTEGER = 0
     LET node AS BookPart OR NULL = outline.parts.first
     WHILE node IS BookPart
-        totalParts += 1
         LET fullPath AS STRING = bookDir + "/" + node.sourceName
         LET lines AS StringList OR Error = ReadTextLines(fullPath)
         IF lines IS Error THEN
             PRINT "  [ERROR] Cannot read: ", node.sourceName
+            LogWarn(logger, "Missing or unreadable chapter: " + node.sourceName)
             missingFiles += 1
         ELSE
-            LET i AS INTEGER = 0
-            WHILE i < lines.Count()
-                LET line AS STRING = Trim(lines.Get(i))
-                IF StartsWith(line, "```basic") OR StartsWith(line, "```bn") THEN
-                    totalSnippets += 1
-                    LET isRunnable AS BOOLEAN = FALSE
-                    LET j AS INTEGER = i + 1
-                    WHILE j < lines.Count() AND NOT StartsWith(Trim(lines.Get(j)), "```")
-                        LET codeLine AS STRING = Trim(lines.Get(j))
-                        IF StartsWith(codeLine, "PACKAGE ") OR StartsWith(codeLine, "IMPORT ") OR StartsWith(codeLine, "FUNCTION Start") THEN
-                            isRunnable = TRUE
-                        END IF
-                        j += 1
-                    END WHILE
-                    IF isRunnable THEN
-                        runnableSnippets += 1
-                    END IF
-                    i = j
-                END IF
-                i += 1
-            END WHILE
+            AnalyzePartMetrics(node, lines)
         END IF
         node = node.following
     END WHILE
 
+    LET table AS Data.DataFrame OR Error = BuildMetricsTable(outline)
+    IF table IS Error THEN
+        RETURN table
+    END IF
+    LET stats AS BookStats = SummarizeStats(outline, table)
+    stats.missingFiles = missingFiles
+
     PRINT "Inspection Report:"
-    PRINT "  Total sections/chapters in TOC: ", totalParts
+    PRINT "  Total sections/chapters in TOC: ", stats.partCount
     IF missingFiles > 0 THEN
         PRINT "  Missing chapters: ", missingFiles
     ELSE
         PRINT "  All chapter files present and readable: YES"
     END IF
-    PRINT "  Total Basic Next code blocks: ", totalSnippets
-    PRINT "  Runnable snippets (Start/PACKAGE/IMPORT): ", runnableSnippets
-    PRINT "  Fragment snippets: ", totalSnippets - runnableSnippets
+    PRINT "  Total lines: ", stats.totalLines, " (mean ", stats.meanLines, ", median ", stats.medianLines, ", range ", stats.minLines, "..", stats.maxLines, ")"
+    PRINT "  Total words: ", stats.totalWords, " (mean ", stats.meanWords, ", median ", stats.medianWords, ", stdev ", stats.stdevWords, ")"
+    PRINT "  Total Basic Next code blocks: ", stats.totalSnippets, " (mean ", stats.meanSnippets, ", max ", stats.maxSnippets, ")"
+    PRINT "  Runnable snippets (Start/PACKAGE/IMPORT): ", stats.runnableSnippets
+    PRINT "  Fragment snippets: ", stats.fragmentSnippets
     PRINT "-------------------------------------------------"
+    LogInfo(logger, "Inspection finished: " + STR(stats.partCount) + " parts, " + STR(stats.totalSnippets) + " code blocks, " + STR(missingFiles) + " missing")
+    RETURN table
 END FUNCTION
 
-FUNCTION Report(step AS STRING, failure AS Error) AS INTEGER
+FUNCTION Report(logger AS Log.Logger, step AS STRING, failure AS Error) AS INTEGER
+    LET logged AS VOID OR Error = logger.LogError(Log.Level.ERROR, failure)
+    IF logged IS Error THEN
+        // Continue reporting on stdout even if log sink failed.
+    END IF
     PRINT "error: ", step, ": ", failure.Message
+    CloseLogger(logger)
     RETURN 1
 END FUNCTION
 
-FUNCTION RenderParts(outline AS BookOutline, bookDir AS STRING, links AS LinkRewriter) AS VOID OR Error
+FUNCTION RenderParts(outline AS BookOutline, bookDir AS STRING, links AS LinkRewriter, logger AS Log.Logger) AS VOID OR Error
     LET node AS BookPart OR NULL = outline.parts.first
     WHILE node IS BookPart
         LET lines AS StringList OR Error = ReadTextLines(bookDir + "/" + node.sourceName)
         IF lines IS Error THEN
             RETURN lines
         END IF
+        AnalyzePartMetrics(node, lines)
         RenderPart(node, lines, links)
+        LogDebug(logger, "Converted " + node.sourceName + " -> " + node.xhtmlName + " (" + STR(node.lineCount) + " lines, " + STR(node.wordCount) + " words)")
         PRINT "  converted ", node.sourceName, " -> ", node.xhtmlName
         node = node.following
     END WHILE
@@ -2213,7 +2681,7 @@ END FUNCTION
 // EPUB Packaging
 // ---------------------------------------------------------------------------
 
-FUNCTION WriteEpub(path AS STRING, outline AS BookOutline, facts AS PackageFacts, cover AS CoverFacts, resources AS ResourceRegistry, logoFile AS STRING) AS VOID OR Error
+FUNCTION WriteEpub(path AS STRING, outline AS BookOutline, facts AS PackageFacts, cfg AS BookConfig, cover AS CoverFacts, resources AS ResourceRegistry, logoFile AS STRING) AS VOID OR Error
     LET created AS Compress.ZipArchive OR Error = Compress.ZipArchive.Create(path)
     IF created IS Error THEN
         RETURN created
@@ -2225,17 +2693,18 @@ FUNCTION WriteEpub(path AS STRING, outline AS BookOutline, facts AS PackageFacts
     END IF
     LET container AS Text = NEW Text()
     RenderContainer(container)
+    LET hasLogo AS BOOLEAN = FileExists(logoFile)
     LET packageDocument AS Text = NEW Text()
-    RenderPackage(packageDocument, facts, outline, resources)
+    RenderPackage(packageDocument, facts, cfg, outline, resources, hasLogo)
     LET ncx AS Text = NEW Text()
     RenderNcx(ncx, outline, facts.identifier)
     LET nav AS Text = NEW Text()
     RenderNav(nav, outline)
     LET coverPage AS Text = NEW Text()
-    RenderCoverPage(coverPage, cover)
+    RenderCoverPage(coverPage, cover, hasLogo)
     LET coverImage AS Text = NEW Text()
     coverImage.Line(XmlDeclaration())
-    RenderCoverSvg(coverImage, cover, "logo.png")
+    RenderCoverSvg(coverImage, cover, "logo.png", hasLogo)
     LET css AS Text = NEW Text()
     RenderCss(css)
     LET steps AS VOID OR Error = AddAll(archive, container, packageDocument, ncx, nav, coverPage, coverImage, css, logoFile)
@@ -2286,7 +2755,10 @@ FUNCTION AddAll(archive AS Compress.ZipArchive, container AS Text, packageDocume
     IF cssAdded IS Error THEN
         RETURN cssAdded
     END IF
-    RETURN archive.AddFile(CONTENT_DIR + "images/logo.png", logoFile)
+    IF FileExists(logoFile) THEN
+        RETURN archive.AddFile(CONTENT_DIR + "images/logo.png", logoFile)
+    END IF
+    RETURN
 END FUNCTION
 
 FUNCTION AddResources(archive AS Compress.ZipArchive, resources AS ResourceRegistry) AS VOID OR Error
@@ -2300,18 +2772,149 @@ FUNCTION AddResources(archive AS Compress.ZipArchive, resources AS ResourceRegis
 END FUNCTION
 
 // ---------------------------------------------------------------------------
+// JSON Build Manifest (BNJson + BNCrypto checksums + BNData stats)
+// ---------------------------------------------------------------------------
+
+FUNCTION WriteManifestJson(path AS STRING, outline AS BookOutline, facts AS PackageFacts, cfg AS BookConfig, bookDir AS STRING, epubPath AS STRING, epubSha256 AS STRING, htmlPath AS STRING, htmlSha256 AS STRING, csvPath AS STRING, resources AS ResourceRegistry, bookStats AS BookStats) AS VOID OR Error
+    LET root AS Json.Json = Json.Json.Object()
+    LET r1 AS VOID OR Error = Json.Json.SetString(root, "title", facts.title)
+    IF r1 IS Error THEN RETURN r1
+    LET r2 AS VOID OR Error = Json.Json.SetString(root, "author", cfg.author)
+    IF r2 IS Error THEN RETURN r2
+    LET r3 AS VOID OR Error = Json.Json.SetString(root, "publisher", cfg.publisher)
+    IF r3 IS Error THEN RETURN r3
+    LET r4 AS VOID OR Error = Json.Json.SetString(root, "version", facts.version)
+    IF r4 IS Error THEN RETURN r4
+    LET r5 AS VOID OR Error = Json.Json.SetString(root, "identifier", facts.identifier)
+    IF r5 IS Error THEN RETURN r5
+    LET r6 AS VOID OR Error = Json.Json.SetString(root, "generatedDate", facts.generatedDate)
+    IF r6 IS Error THEN RETURN r6
+    LET r7 AS VOID OR Error = Json.Json.SetString(root, "modified", facts.modified)
+    IF r7 IS Error THEN RETURN r7
+    LET r8 AS VOID OR Error = Json.Json.SetString(root, "sourceDir", bookDir)
+    IF r8 IS Error THEN RETURN r8
+
+    LET artifacts AS Json.Json = Json.Json.Object()
+    IF epubPath <> "" THEN
+        LET ae AS VOID OR Error = Json.Json.SetString(artifacts, "epub", epubPath)
+        IF ae IS Error THEN RETURN ae
+        IF epubSha256 <> "" THEN
+            LET aes AS VOID OR Error = Json.Json.SetString(artifacts, "epubSha256", epubSha256)
+            IF aes IS Error THEN RETURN aes
+        END IF
+    END IF
+    IF htmlPath <> "" THEN
+        LET ah AS VOID OR Error = Json.Json.SetString(artifacts, "html", htmlPath)
+        IF ah IS Error THEN RETURN ah
+        IF htmlSha256 <> "" THEN
+            LET ahs AS VOID OR Error = Json.Json.SetString(artifacts, "htmlSha256", htmlSha256)
+            IF ahs IS Error THEN RETURN ahs
+        END IF
+    END IF
+    IF csvPath <> "" THEN
+        LET ac AS VOID OR Error = Json.Json.SetString(artifacts, "csv", csvPath)
+        IF ac IS Error THEN RETURN ac
+    END IF
+    LET r9 AS VOID OR Error = Json.Json.SetJson(root, "artifacts", artifacts)
+    IF r9 IS Error THEN RETURN r9
+
+    LET chapters AS Json.Json = Json.Json.Array()
+    LET node AS BookPart OR NULL = outline.parts.first
+    WHILE node IS BookPart
+        LET entry AS Json.Json = Json.Json.Object()
+        LET c1 AS VOID OR Error = Json.Json.SetString(entry, "source", node.sourceName)
+        IF c1 IS Error THEN RETURN c1
+        LET c2 AS VOID OR Error = Json.Json.SetString(entry, "xhtml", node.xhtmlName)
+        IF c2 IS Error THEN RETURN c2
+        LET c3 AS VOID OR Error = Json.Json.SetString(entry, "title", node.Title())
+        IF c3 IS Error THEN RETURN c3
+        LET c4 AS VOID OR Error = Json.Json.SetString(entry, "role", node.role)
+        IF c4 IS Error THEN RETURN c4
+        LET c5 AS VOID OR Error = Json.Json.SetInteger(entry, "lines", node.lineCount AS INT64)
+        IF c5 IS Error THEN RETURN c5
+        LET c6 AS VOID OR Error = Json.Json.SetInteger(entry, "words", node.wordCount AS INT64)
+        IF c6 IS Error THEN RETURN c6
+        LET c7 AS VOID OR Error = Json.Json.SetInteger(entry, "codeBlocks", node.totalSnippets AS INT64)
+        IF c7 IS Error THEN RETURN c7
+        LET c8 AS VOID OR Error = Json.Json.SetInteger(entry, "runnableSnippets", node.runnableSnippets AS INT64)
+        IF c8 IS Error THEN RETURN c8
+
+        LET sections AS Json.Json = Json.Json.Array()
+        FOR idx = 0 TO node.headings.sectionTitles.Count() - 1
+            LET sc AS VOID OR Error = Json.Json.AppendString(sections, node.headings.sectionTitles.Get(idx))
+            IF sc IS Error THEN RETURN sc
+        END FOR
+        LET c9 AS VOID OR Error = Json.Json.SetJson(entry, "sections", sections)
+        IF c9 IS Error THEN RETURN c9
+
+        LET ca AS VOID OR Error = Json.Json.AppendJson(chapters, entry)
+        IF ca IS Error THEN RETURN ca
+        node = node.following
+    END WHILE
+    LET r10 AS VOID OR Error = Json.Json.SetJson(root, "chapters", chapters)
+    IF r10 IS Error THEN RETURN r10
+
+    LET stats AS Json.Json = Json.Json.Object()
+    LET s1 AS VOID OR Error = Json.Json.SetInteger(stats, "partCount", bookStats.partCount AS INT64)
+    IF s1 IS Error THEN RETURN s1
+    LET s2 AS VOID OR Error = Json.Json.SetInteger(stats, "resourceCount", resources.sources.Count() AS INT64)
+    IF s2 IS Error THEN RETURN s2
+    LET s3 AS VOID OR Error = Json.Json.SetInteger(stats, "totalLines", bookStats.totalLines AS INT64)
+    IF s3 IS Error THEN RETURN s3
+    LET s4 AS VOID OR Error = Json.Json.SetInteger(stats, "totalWords", bookStats.totalWords AS INT64)
+    IF s4 IS Error THEN RETURN s4
+    LET s5 AS VOID OR Error = Json.Json.SetInteger(stats, "totalSnippets", bookStats.totalSnippets AS INT64)
+    IF s5 IS Error THEN RETURN s5
+    LET s6 AS VOID OR Error = Json.Json.SetInteger(stats, "runnableSnippets", bookStats.runnableSnippets AS INT64)
+    IF s6 IS Error THEN RETURN s6
+    LET s7 AS VOID OR Error = Json.Json.SetInteger(stats, "fragmentSnippets", bookStats.fragmentSnippets AS INT64)
+    IF s7 IS Error THEN RETURN s7
+    LET s8 AS VOID OR Error = Json.Json.SetFloat(stats, "meanWordsPerChapter", bookStats.meanWords)
+    IF s8 IS Error THEN RETURN s8
+    LET s9 AS VOID OR Error = Json.Json.SetFloat(stats, "medianWordsPerChapter", bookStats.medianWords)
+    IF s9 IS Error THEN RETURN s9
+    LET r11 AS VOID OR Error = Json.Json.SetJson(root, "stats", stats)
+    IF r11 IS Error THEN RETURN r11
+
+    LET encoded AS STRING OR Error = Json.Json.Stringify(root)
+    IF encoded IS Error THEN
+        RETURN encoded
+    END IF
+    LET outFile AS FS.File OR Error = FS.Open(path, FS.WRITE)
+    IF outFile IS Error THEN
+        RETURN outFile
+    END IF
+    LET writeRes AS VOID OR Error = outFile.Write(encoded + LineFeed())
+    IF writeRes IS Error THEN
+        LET closedOnErr AS VOID OR Error = outFile.Close()
+        IF closedOnErr IS Error THEN
+            RETURN writeRes
+        END IF
+        RETURN writeRes
+    END IF
+    RETURN outFile.Close()
+END FUNCTION
+
+// ---------------------------------------------------------------------------
 // CLI Argument Parsing & Program Start
 // ---------------------------------------------------------------------------
 
 CLASS CliOptions
     PUBLIC bookDir AS STRING = ""
+    PUBLIC configPath AS STRING = ""
     PUBLIC outputDir AS STRING = DEFAULT_OUTPUT_DIR
     PUBLIC version AS STRING = ""
     PUBLIC buildEpub AS BOOLEAN = FALSE
     PUBLIC buildHtml AS BOOLEAN = FALSE
+    PUBLIC buildJson AS BOOLEAN = FALSE
+    PUBLIC buildCsv AS BOOLEAN = FALSE
     PUBLIC checkOnly AS BOOLEAN = FALSE
     PUBLIC downloadGitHub AS BOOLEAN = FALSE
     PUBLIC githubUrl AS STRING = DEFAULT_GITHUB_REPO
+    PUBLIC githubUrlExplicit AS BOOLEAN = FALSE
+    PUBLIC logFile AS STRING = ""
+    PUBLIC logLevel AS STRING = ""
+    PUBLIC verbose AS BOOLEAN = FALSE
     PUBLIC showHelp AS BOOLEAN = FALSE
 
     PUBLIC FUNCTION CONSTRUCTOR()
@@ -2325,15 +2928,21 @@ FUNCTION PrintHelp() AS VOID
     PRINT ""
     PRINT "Options:"
     PRINT "  --help, -h             Show this help message"
-    PRINT "  --github [url]         Download book sources from GitHub"
+    PRINT "  --github [url]         Download book sources from GitHub via BNWeb"
     PRINT "  --download [url]       Alias for --github"
     PRINT "  --book, -b <dir>       Path to Markdown sources (auto-detected if omitted)"
+    PRINT "  --config, -c <file>    Optional JSON config file (default: <bookDir>/book.json)"
     PRINT "  --out, -o <dir>        Output directory for artifacts (default: .)"
     PRINT "  --version, -v <ver>    Specify book version (default: from Cargo.toml)"
     PRINT "  --epub                 Generate EPUB 3 publication"
     PRINT "  --html                 Generate standalone single-page HTML"
-    PRINT "  --all                  Generate both EPUB 3 and HTML (default)"
-    PRINT "  --check                Validate chapter files and scan code snippets"
+    PRINT "  --json                 Generate JSON build manifest (BNJson)"
+    PRINT "  --csv                  Export per-chapter metrics table as CSV (BNData)"
+    PRINT "  --all                  Generate EPUB 3, HTML, and JSON manifest (default)"
+    PRINT "  --check                Validate chapter files, code snippets, and chapter stats"
+    PRINT "  --log-file <file>      Write RFC 5424 syslog build log (BNLog)"
+    PRINT "  --log-level <level>    Log threshold: error, warn, info, debug"
+    PRINT "  --verbose              Enable debug build logging on stderr"
     PRINT ""
     PRINT "Defaults:"
     PRINT "  Source directory: probes docs/book/en, ../docs/book/en, ../../docs/book/en"
@@ -2341,12 +2950,12 @@ FUNCTION PrintHelp() AS VOID
     PRINT "  Version: workspace version from Cargo.toml"
 END FUNCTION
 
-FUNCTION ParseArguments() AS CliOptions
+FUNCTION ParseArguments(cliArgs AS StringList) AS CliOptions
     LET opts AS CliOptions = NEW CliOptions()
     LET positionalCount AS INTEGER = 0
-    LET index AS INTEGER = 1
-    WHILE index < LEN(HOST.Args)
-        LET arg AS STRING = HOST.Args[index]
+    LET index AS INTEGER = 0
+    WHILE index < cliArgs.Count()
+        LET arg AS STRING = cliArgs.Get(index)
         IF arg = "--help" OR arg = "-h" THEN
             opts.showHelp = TRUE
             RETURN opts
@@ -2356,24 +2965,41 @@ FUNCTION ParseArguments() AS CliOptions
             opts.buildEpub = TRUE
         ELSE IF arg = "--html" THEN
             opts.buildHtml = TRUE
+        ELSE IF arg = "--json" THEN
+            opts.buildJson = TRUE
+        ELSE IF arg = "--csv" THEN
+            opts.buildCsv = TRUE
         ELSE IF arg = "--all" THEN
             opts.buildEpub = TRUE
             opts.buildHtml = TRUE
+            opts.buildJson = TRUE
+        ELSE IF arg = "--verbose" THEN
+            opts.verbose = TRUE
         ELSE IF arg = "--github" OR arg = "--download" THEN
             opts.downloadGitHub = TRUE
-            IF index + 1 < LEN(HOST.Args) AND NOT StartsWith(HOST.Args[index + 1], "-") THEN
+            IF index + 1 < cliArgs.Count() AND NOT StartsWith(cliArgs.Get(index + 1), "-") THEN
                 index += 1
-                opts.githubUrl = HOST.Args[index]
+                opts.githubUrl = cliArgs.Get(index)
+                opts.githubUrlExplicit = TRUE
             END IF
-        ELSE IF (arg = "--book" OR arg = "-b") AND index + 1 < LEN(HOST.Args) THEN
+        ELSE IF (arg = "--book" OR arg = "-b") AND index + 1 < cliArgs.Count() THEN
             index += 1
-            opts.bookDir = HOST.Args[index]
-        ELSE IF (arg = "--out" OR arg = "-o") AND index + 1 < LEN(HOST.Args) THEN
+            opts.bookDir = cliArgs.Get(index)
+        ELSE IF (arg = "--config" OR arg = "-c") AND index + 1 < cliArgs.Count() THEN
             index += 1
-            opts.outputDir = HOST.Args[index]
-        ELSE IF (arg = "--version" OR arg = "-v") AND index + 1 < LEN(HOST.Args) THEN
+            opts.configPath = cliArgs.Get(index)
+        ELSE IF (arg = "--out" OR arg = "-o") AND index + 1 < cliArgs.Count() THEN
             index += 1
-            opts.version = HOST.Args[index]
+            opts.outputDir = cliArgs.Get(index)
+        ELSE IF (arg = "--version" OR arg = "-v") AND index + 1 < cliArgs.Count() THEN
+            index += 1
+            opts.version = cliArgs.Get(index)
+        ELSE IF arg = "--log-file" AND index + 1 < cliArgs.Count() THEN
+            index += 1
+            opts.logFile = cliArgs.Get(index)
+        ELSE IF arg = "--log-level" AND index + 1 < cliArgs.Count() THEN
+            index += 1
+            opts.logLevel = cliArgs.Get(index)
         ELSE IF NOT StartsWith(arg, "-") THEN
             positionalCount += 1
             IF positionalCount = 1 THEN
@@ -2387,18 +3013,42 @@ FUNCTION ParseArguments() AS CliOptions
         index += 1
     END WHILE
 
-    IF NOT opts.buildEpub AND NOT opts.buildHtml AND NOT opts.checkOnly THEN
+    IF NOT opts.buildEpub AND NOT opts.buildHtml AND NOT opts.buildJson AND NOT opts.buildCsv AND NOT opts.checkOnly THEN
         opts.buildEpub = TRUE
         opts.buildHtml = TRUE
+        opts.buildJson = TRUE
     END IF
     RETURN opts
 END FUNCTION
 
 FUNCTION Start() AS INTEGER
-    LET opts AS CliOptions = ParseArguments()
+    LET cliArgs AS StringList = NEW StringList()
+    FOR argIndex = 1 TO LEN(HOST.Args) - 1
+        cliArgs.Add(HOST.Args[argIndex])
+    END FOR
+
+    LET opts AS CliOptions = ParseArguments(cliArgs)
     IF opts.showHelp THEN
         PrintHelp()
         RETURN 0
+    END IF
+
+    LET loggerRes AS Log.Logger OR Error = OpenBuildLogger(opts.logFile, opts.logLevel, opts.verbose)
+    IF loggerRes IS Error THEN
+        PRINT "error: opening log file ", opts.logFile, ": ", loggerRes.Message
+        RETURN 1
+    END IF
+    LET logger AS Log.Logger = loggerRes
+    LogInfo(logger, "Basic Next Bookbuilder starting")
+
+    LET cfg AS BookConfig = NEW BookConfig()
+    IF opts.configPath <> "" THEN
+        LET earlyCfg AS BookConfig OR Error = LoadBookConfig(opts.configPath)
+        IF earlyCfg IS Error THEN
+            RETURN Report(logger, "reading config " + opts.configPath, earlyCfg)
+        END IF
+        cfg = earlyCfg
+        LogInfo(logger, "Loaded configuration from " + opts.configPath)
     END IF
 
     IF opts.downloadGitHub THEN
@@ -2406,26 +3056,45 @@ FUNCTION Start() AS INTEGER
         IF opts.bookDir <> "" THEN
             targetDownloadDir = opts.bookDir
         END IF
-        LET downloadRes AS VOID OR Error = DownloadFromGitHub(opts.githubUrl, targetDownloadDir)
+        LET downloadUrl AS STRING = opts.githubUrl
+        IF NOT opts.githubUrlExplicit AND cfg.githubRepo <> "" THEN
+            downloadUrl = cfg.githubRepo
+        END IF
+        LET downloadRes AS VOID OR Error = DownloadFromGitHub(downloadUrl, targetDownloadDir, logger)
         IF downloadRes IS Error THEN
-            RETURN Report("downloading from GitHub", downloadRes)
+            RETURN Report(logger, "downloading from GitHub", downloadRes)
         END IF
         opts.bookDir = targetDownloadDir
     END IF
 
     LET bookDir AS STRING = ResolveBookDir(opts.bookDir)
     IF NOT FileExists(bookDir + "/toc.md") THEN
+        LogWarn(logger, "Cannot find toc.md in " + bookDir)
         PRINT "error: cannot find toc.md in '", bookDir, "'. Use --book or --github."
+        CloseLogger(logger)
         RETURN 1
+    END IF
+
+    IF opts.configPath = "" AND FileExists(bookDir + "/book.json") THEN
+        LET autoCfgPath AS STRING = bookDir + "/book.json"
+        LET loadedCfg AS BookConfig OR Error = LoadBookConfig(autoCfgPath)
+        IF loadedCfg IS Error THEN
+            RETURN Report(logger, "reading config " + autoCfgPath, loadedCfg)
+        END IF
+        cfg = loadedCfg
+        LogInfo(logger, "Loaded configuration from " + autoCfgPath)
     END IF
 
     LET outputDir AS STRING = opts.outputDir
     LET ensuredOut AS VOID OR Error = EnsureDirectory(outputDir)
     IF ensuredOut IS Error THEN
-        RETURN Report("creating output directory " + outputDir, ensuredOut)
+        RETURN Report(logger, "creating output directory " + outputDir, ensuredOut)
     END IF
 
     LET version AS STRING = opts.version
+    IF version = "" AND cfg.version <> "" THEN
+        version = cfg.version
+    END IF
     IF version = "" THEN
         LET versionFile AS STRING = ResolveVersionFile()
         LET detected AS STRING OR Error = WorkspaceVersion(versionFile)
@@ -2436,10 +3105,11 @@ FUNCTION Start() AS INTEGER
         END IF
     END IF
 
-    LET logoFile AS STRING = ResolveLogoFile()
+    LET logoFile AS STRING = ResolveLogoFile(bookDir)
     LET logoExists AS BOOLEAN = FileExists(logoFile)
     IF NOT logoExists AND opts.buildEpub THEN
-        PRINT "warning: logo file not found (tried '", logoFile, "'); EPUB cover image may be missing"
+        LogWarn(logger, "Logo file not found (" + logoFile + "); rendering typographic cover")
+        PRINT "warning: logo file not found (tried '", logoFile, "'); rendering typographic cover"
     END IF
 
     LET now AS STRING = Timestamp.Format(Clock.Now())
@@ -2448,47 +3118,109 @@ FUNCTION Start() AS INTEGER
 
     LET tocLines AS StringList OR Error = ReadTextLines(bookDir + "/toc.md")
     IF tocLines IS Error THEN
-        RETURN Report("reading toc.md", tocLines)
+        RETURN Report(logger, "reading toc.md", tocLines)
     END IF
     LET outline AS BookOutline = ReadOutline(tocLines)
+    IF cfg.title <> "" THEN
+        outline.title = cfg.title
+    END IF
 
     IF opts.checkOnly THEN
-        CheckBook(outline, bookDir)
+        LET checkTable AS Data.DataFrame OR Error = CheckBook(outline, bookDir, logger)
+        IF checkTable IS Error THEN
+            RETURN Report(logger, "inspecting book", checkTable)
+        END IF
+        IF opts.buildCsv THEN
+            LET checkCsvPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + "-stats.csv"
+            LET wroteCheckCsv AS VOID OR Error = WriteStatsCsv(checkCsvPath, checkTable)
+            IF wroteCheckCsv IS Error THEN
+                RETURN Report(logger, "writing " + checkCsvPath, wroteCheckCsv)
+            END IF
+            LogInfo(logger, "Wrote chapter metrics CSV to " + checkCsvPath)
+            PRINT "wrote ", checkCsvPath
+        END IF
+        CloseLogger(logger)
         RETURN 0
     END IF
 
     PRINT "Basic Next Bookbuilder — packaging book version ", version
     PRINT "  Source directory: ", bookDir
     PRINT "  Output directory: ", outputDir
+    LogInfo(logger, "Packaging version " + version + " from " + bookDir + " into " + outputDir)
 
     LET resources AS ResourceRegistry = NEW ResourceRegistry()
     LET links AS LinkRewriter = NEW LinkRewriter(bookDir, outline.parts.names, resources)
-    LET rendered AS VOID OR Error = RenderParts(outline, bookDir, links)
+    LET rendered AS VOID OR Error = RenderParts(outline, bookDir, links, logger)
     IF rendered IS Error THEN
-        RETURN Report("converting chapters", rendered)
+        RETURN Report(logger, "converting chapters", rendered)
     END IF
+
+    LET metricsTable AS Data.DataFrame OR Error = BuildMetricsTable(outline)
+    IF metricsTable IS Error THEN
+        RETURN Report(logger, "building chapter metrics table", metricsTable)
+    END IF
+    LET bookStats AS BookStats = SummarizeStats(outline, metricsTable)
 
     LET facts AS PackageFacts = NEW PackageFacts(StableUuid("basic-next-book-en-" + version), outline.title, version, generatedDate, modified)
-    LET cover AS CoverFacts = NEW CoverFacts(outline.title, BOOK_AUTHOR, version, generatedDate)
+    LET cover AS CoverFacts = NEW CoverFacts(outline.title, cfg.author, version, generatedDate)
 
+    LET epubPath AS STRING = ""
+    LET epubSha256 AS STRING = ""
     IF opts.buildEpub THEN
-        LET epubPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + ".epub"
-        LET writtenEpub AS VOID OR Error = WriteEpub(epubPath, outline, facts, cover, resources, logoFile)
+        epubPath = outputDir + "/" + OUTPUT_PREFIX + version + ".epub"
+        LET writtenEpub AS VOID OR Error = WriteEpub(epubPath, outline, facts, cfg, cover, resources, logoFile)
         IF writtenEpub IS Error THEN
-            RETURN Report("writing " + epubPath, writtenEpub)
+            RETURN Report(logger, "writing " + epubPath, writtenEpub)
         END IF
-        PRINT "wrote ", epubPath
+        LET epubDigest AS STRING OR Error = FileSha256(epubPath)
+        IF epubDigest IS Error THEN
+            RETURN Report(logger, "hashing " + epubPath, epubDigest)
+        END IF
+        epubSha256 = epubDigest
+        LogInfo(logger, "Wrote EPUB " + epubPath + " sha256=" + epubSha256)
+        PRINT "wrote ", epubPath, " (sha256: ", Mid(epubSha256, 0, 12), "...)"
     END IF
 
+    LET htmlPath AS STRING = ""
+    LET htmlSha256 AS STRING = ""
     IF opts.buildHtml THEN
-        LET htmlPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + ".html"
+        htmlPath = outputDir + "/" + OUTPUT_PREFIX + version + ".html"
         LET writtenHtml AS VOID OR Error = WriteHtml(htmlPath, outline, cover)
         IF writtenHtml IS Error THEN
-            RETURN Report("writing " + htmlPath, writtenHtml)
+            RETURN Report(logger, "writing " + htmlPath, writtenHtml)
         END IF
-        PRINT "wrote ", htmlPath
+        LET htmlDigest AS STRING OR Error = FileSha256(htmlPath)
+        IF htmlDigest IS Error THEN
+            RETURN Report(logger, "hashing " + htmlPath, htmlDigest)
+        END IF
+        htmlSha256 = htmlDigest
+        LogInfo(logger, "Wrote HTML " + htmlPath + " sha256=" + htmlSha256)
+        PRINT "wrote ", htmlPath, " (sha256: ", Mid(htmlSha256, 0, 12), "...)"
     END IF
 
+    LET csvPath AS STRING = ""
+    IF opts.buildCsv THEN
+        csvPath = outputDir + "/" + OUTPUT_PREFIX + version + "-stats.csv"
+        LET writtenCsv AS VOID OR Error = WriteStatsCsv(csvPath, metricsTable)
+        IF writtenCsv IS Error THEN
+            RETURN Report(logger, "writing " + csvPath, writtenCsv)
+        END IF
+        LogInfo(logger, "Wrote CSV " + csvPath)
+        PRINT "wrote ", csvPath
+    END IF
+
+    IF opts.buildJson THEN
+        LET jsonPath AS STRING = outputDir + "/" + OUTPUT_PREFIX + version + ".json"
+        LET writtenJson AS VOID OR Error = WriteManifestJson(jsonPath, outline, facts, cfg, bookDir, epubPath, epubSha256, htmlPath, htmlSha256, csvPath, resources, bookStats)
+        IF writtenJson IS Error THEN
+            RETURN Report(logger, "writing " + jsonPath, writtenJson)
+        END IF
+        LogInfo(logger, "Wrote JSON manifest " + jsonPath)
+        PRINT "wrote ", jsonPath
+    END IF
+
+    LogInfo(logger, "Book build complete")
+    CloseLogger(logger)
     PRINT "Book build complete."
     RETURN 0
 END FUNCTION

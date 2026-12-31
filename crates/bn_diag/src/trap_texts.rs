@@ -44,6 +44,9 @@ pub const HOST_ARGS_CONTEXT: &str = "HOST.Args";
 pub const FOR_STEP_ZERO: &str = bn_catalog::frontend::MSG_FOR_STEP_CANNOT_BE_ZERO;
 /// "FLOAT64 value does not fit FLOAT32"
 pub const FLOAT64_TO_FLOAT32: &str = bn_catalog::frontend::MSG_FLOAT64_VALUE_DOES_NOT_FIT_FLOAT32;
+/// "vector dimension must be a non-negative size"
+pub const VECTOR_DIMENSION_NEGATIVE: &str =
+    bn_catalog::llvm::MSG_VECTOR_DIMENSION_MUST_BE_A_NON_NEGATIVE_SIZE;
 /// "exit code must be in 0..255"
 pub const EXIT_CODE_RANGE: &str = bn_catalog::frontend::MSG_EXIT_CODE_MUST_BE_IN_0_255;
 
