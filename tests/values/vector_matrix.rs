@@ -45,7 +45,7 @@ const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
     ("element Point / alternative", "TYPE_MISMATCH"),
 ];
 
-/// Known LeakSanitizer failures of the matrix, each owned by B664.
+/// Known `LeakSanitizer` failures of the matrix, each owned by B664.
 const KNOWN_LEAK_FAILURES: KnownFailures = &[
     ("element Point / field class", "LeakSanitizer"),
     ("element Bag / field class", "LeakSanitizer"),

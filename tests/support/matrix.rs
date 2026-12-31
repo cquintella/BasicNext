@@ -195,9 +195,9 @@ pub fn run_cell_on_three_modes(
             "cell{index}{suffix}{}",
             std::env::consts::EXE_SUFFIX
         ));
-        let mut build = bnc();
+        let mut command = bnc();
         let mut built = run(
-            build.args(options).arg(&path).arg("-o").arg(&artifact),
+            command.args(options).arg(&path).arg("-o").arg(&artifact),
             None,
             CELL_TIMEOUT,
         )

@@ -99,6 +99,7 @@ fn literal(values: &[i64]) -> String {
 }
 
 /// One program, the model's output for it, and its seed.
+#[expect(clippy::too_many_lines, reason = "one arm for each statement")]
 fn program(seed: u64) -> (String, String) {
     let mut random = Random(
         seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -161,7 +162,8 @@ fn program(seed: u64) -> (String, String) {
                 let target = random.next(3);
                 let source = random.next(3);
                 let _ = writeln!(body, "    {} = {}", ONE_NAMES[target], ONE_NAMES[source]);
-                model.one[target] = model.one[source].clone();
+                let values = model.one[source].clone();
+                model.one[target] = values;
             }
             2 => {
                 // Element store.
@@ -204,14 +206,16 @@ fn program(seed: u64) -> (String, String) {
                     "    {}[{row}] = {}[{source_row}]",
                     TWO_NAMES[target], TWO_NAMES[source]
                 );
-                model.two[target][row] = model.two[source][source_row].clone();
+                let values = model.two[source][source_row].clone();
+                model.two[target][row] = values;
             }
             6 => {
                 // Whole-matrix assignment.
                 let target = random.next(2);
                 let source = random.next(2);
                 let _ = writeln!(body, "    {} = {}", TWO_NAMES[target], TWO_NAMES[source]);
-                model.two[target] = model.two[source].clone();
+                let rows = model.two[source].clone();
+                model.two[target] = rows;
             }
             7 => {
                 // Vector literal of rows, exchanging or copying rows.
@@ -221,7 +225,8 @@ fn program(seed: u64) -> (String, String) {
                     model.two[1] = vec![model.two[0][1].clone(), model.two[0][0].clone()];
                 } else {
                     let _ = writeln!(body, "    h = [g[0], g[1]]");
-                    model.two[1] = model.two[0].clone();
+                    let rows = model.two[0].clone();
+                    model.two[1] = rows;
                 }
             }
             8 => {
@@ -244,7 +249,7 @@ fn program(seed: u64) -> (String, String) {
                     ONE_NAMES[target]
                 );
                 if let Some(value) = &model.alt {
-                    model.one[target] = value.clone();
+                    model.one[target].clone_from(value);
                 }
             }
             10 => {

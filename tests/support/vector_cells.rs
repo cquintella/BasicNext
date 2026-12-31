@@ -229,6 +229,7 @@ impl Spec {
 }
 
 /// The setup of a vector value in `place`, with or without its initializer.
+#[expect(clippy::too_many_lines, reason = "one arm for each place")]
 fn place_code(spec: &Spec, place: &str, with_init: bool) -> Option<PlaceCode> {
     let (ty, init) = (&spec.ty, &spec.init);
     let code = |decls: String, prelude: String, val: &str, target: Option<&str>| PlaceCode {
@@ -258,8 +259,8 @@ fn place_code(spec: &Spec, place: &str, with_init: bool) -> Option<PlaceCode> {
             }
             let mut c = code(String::new(), String::new(), "p", None);
             c.parameter_open = Some(spec.open_ty.clone());
-            c.test_ty = spec.open_ty.clone();
-            c.runner_arg = init.clone();
+            c.test_ty.clone_from(&spec.open_ty);
+            c.runner_arg.clone_from(init);
             Some(c)
         }
         "field class" => Some(code(
@@ -423,6 +424,7 @@ pub const PLACES: &[&str] = &[
 
 /// One operation in one place for the fixed `INTEGER[2]` (or `[2][2]` for a
 /// row store) vector. `None` where the rules make the pair inapplicable.
+#[expect(clippy::too_many_lines, reason = "one arm for each operation")]
 fn operation_cell(op: &str, place: &str, one: &Spec, matrix: &Spec) -> Option<Cell> {
     let spec = match op {
         "store-row" | "literal-rows" => matrix,
@@ -436,7 +438,7 @@ fn operation_cell(op: &str, place: &str, one: &Spec, matrix: &Spec) -> Option<Ce
         return None;
     }
     match op {
-        "declare" => {
+        "declare" | "len" => {
             let p = place_code(spec, place, true)?;
             let body = format!("PRINT LEN({})", p.val);
             let (d, s) = assemble(&p, &body, true);
@@ -500,7 +502,7 @@ fn operation_cell(op: &str, place: &str, one: &Spec, matrix: &Spec) -> Option<Ce
             let (d, s) = assemble(&p, &body, true);
             Some(cell(name, "", &d, &s, &spec.row_store_print))
         }
-        "literal" | "literal-rows" => {
+        "literal" | "literal-rows" | "print" => {
             let p = place_code(spec, place, true)?;
             let body = format!("PRINT {}", p.val);
             let (d, s) = assemble(&p, &body, true);
@@ -565,18 +567,6 @@ fn operation_cell(op: &str, place: &str, one: &Spec, matrix: &Spec) -> Option<Ce
             let body = format!("LET [a, b] = {}\nPRINT a, b", p.val);
             let (d, s) = assemble(&p, &body, true);
             Some(cell(name, "", &d, &s, "11 22"))
-        }
-        "len" => {
-            let p = place_code(spec, place, true)?;
-            let body = format!("PRINT LEN({})", p.val);
-            let (d, s) = assemble(&p, &body, true);
-            Some(cell(name, "", &d, &s, &spec.len.to_string()))
-        }
-        "print" => {
-            let p = place_code(spec, place, true)?;
-            let body = format!("PRINT {}", p.val);
-            let (d, s) = assemble(&p, &body, true);
-            Some(cell(name, "", &d, &s, &spec.init))
         }
         "release" => {
             let p = place_code(spec, place, true)?;
@@ -736,7 +726,7 @@ fn type_spelling(dims: &[usize], open_first: bool, names: bool) -> String {
         } else if open_first && level == 0 {
             text.push_str("[]");
         } else {
-            let _ = write!(&mut text, "[{dimension}]");
+            write!(&mut text, "[{dimension}]").expect("write to a String");
         }
     }
     text
@@ -828,7 +818,7 @@ fn applicable(op: &str, kind: &str, rank: usize, length: usize) -> bool {
     }
 }
 
-#[allow(clippy::too_many_lines)]
+#[expect(clippy::too_many_lines, reason = "one arm for each operation")]
 fn dimension_cell(op: &str, kind: &str, dims: &[usize], tag: &str) -> Option<Cell> {
     let spec = int_spec(kind, dims);
     let name = format!(
@@ -862,7 +852,6 @@ fn dimension_cell(op: &str, kind: &str, dims: &[usize], tag: &str) -> Option<Cel
     };
     let body = match op {
         "declare" | "len" => format!("PRINT LEN({})", p.val),
-        "default" => format!("PRINT {}", p.val),
         "assign" | "assign-self" => {
             let target = p.target.as_ref()?.clone();
             if op == "assign" {
@@ -890,7 +879,7 @@ fn dimension_cell(op: &str, kind: &str, dims: &[usize], tag: &str) -> Option<Cel
                 render(&row_values, &dims[1..])
             )
         }
-        "literal" | "literal-rows" | "print" => format!("PRINT {}", p.val),
+        "default" | "literal" | "literal-rows" | "print" => format!("PRINT {}", p.val),
         "pass" => {
             let take = format!(
                 "FUNCTION Take(v AS {}) AS INTEGER\n    LET total AS INTEGER = 0\n    FOR EACH x IN v\n        total = total + x\n    END FOR\n    RETURN total\nEND FUNCTION\n",
@@ -914,19 +903,14 @@ fn dimension_cell(op: &str, kind: &str, dims: &[usize], tag: &str) -> Option<Cel
                 .map(|index| format!("b{index}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let target = names.replace(", ", ", ");
             if dims.len() == 1 {
-                let print = (0..count)
-                    .map(|index| format!("b{index}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                format!("LET [{target}] = {}\nPRINT {print}", p.val)
+                format!("LET [{names}] = {}\nPRINT {names}", p.val)
             } else {
                 let print = (0..count)
                     .map(|index| format!("LEN(b{index})"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("LET [{target}] = {}\nPRINT {print}", p.val)
+                format!("LET [{names}] = {}\nPRINT {print}", p.val)
             }
         }
         "release" => format!("RELEASE {}\nPRINT \"ok\"", p.val),
@@ -1037,7 +1021,7 @@ pub fn dimension_cells() -> Vec<Cell> {
             }
         }
         let (count, index, covered) = best.expect("a row covers an uncovered pair");
-        assert!(count > 0);
+        assert!(count > 0, "the chosen row covers a new pair");
         for item in covered {
             uncovered.remove(&item);
         }
