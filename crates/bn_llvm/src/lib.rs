@@ -392,6 +392,7 @@ pub fn lower_validated_module_with_link_metadata(
 /// lower the already validated module.
 pub fn validate_for(validated: &ValidatedModule, target: Target) -> Result<(), Diagnostic> {
     let module = validated.as_module();
+    module.refuse_native_without_library()?;
     let Some(start) = module.entry() else {
         return Err(support_fact(
             DiagId::TARGET_UNSUPPORTED_ENTRYPOINT,

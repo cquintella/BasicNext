@@ -110,6 +110,8 @@ mod math_expressions;
 mod narrowing;
 #[path = "programs/native_handle_interface.rs"]
 mod native_handle_interface;
+#[path = "programs/native_without_library.rs"]
+mod native_without_library;
 #[path = "programs/nesting_limits.rs"]
 mod nesting_limits;
 #[path = "programs/opaque_widening.rs"]

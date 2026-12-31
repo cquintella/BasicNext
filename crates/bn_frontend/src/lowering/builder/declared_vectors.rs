@@ -124,7 +124,7 @@ impl Builder<'_> {
         });
     }
 
-    fn constant(&mut self, value: Constant, ty: Type, span: Span) -> ValueId {
+    pub(crate) fn constant(&mut self, value: Constant, ty: Type, span: Span) -> ValueId {
         let destination = self.value();
         self.emit(Instruction::Constant {
             destination,

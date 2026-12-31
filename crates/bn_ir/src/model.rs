@@ -307,6 +307,10 @@ pub struct Module {
     /// its contract states, not the use.
     pub filesystem_import: Option<Span>,
     pub console_import: Option<Span>,
+    /// The first native member (an empty body in a class that `EXTENDS
+    /// HOST.NativeHandle`) of a module without a binding descriptor. No
+    /// library serves it, so no backend runs the program.
+    pub native_without_library: Option<crate::NativeWithoutLibrary>,
 }
 
 /// The stream a `PRINT`-family statement writes (0.7.md, "Console

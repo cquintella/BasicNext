@@ -125,6 +125,7 @@ library_stop.reached_from = {called}: {detail}
 # Native provider shared-object loader (bn_native_loader).
 loader.env_library_path = BN_LIBRARY_PATH
 loader.win_trusted_installer = NT SERVICE\\TrustedInstaller
+loader.error.no_descriptor = native member '{member}' has no library: its module has no binding descriptor
 loader.refused_line = error[LIBRARY_LOAD_REFUSED]: {detail}
 loader.error.library_path_env = BN_LIBRARY_PATH is set and not allowed for native providers
 loader.error.invalid_archive = `{archive}` is not a valid native library archive name

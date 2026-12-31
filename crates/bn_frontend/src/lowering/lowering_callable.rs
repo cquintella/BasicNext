@@ -87,7 +87,7 @@ pub(crate) fn lower_callable(
         builder.emit_base_destructor(&base, span)?;
     }
     if !builder.terminated() {
-        builder.terminate(Terminator::Return { value: None });
+        end_body(&mut builder, name, statements, span);
     }
     let mut declared = Vec::new();
     if let Some((receiver, ty)) = &builder.receiver {
@@ -124,6 +124,30 @@ pub(crate) fn lower_callable(
         jumps,
         span,
     })
+}
+
+/// Ends a body that reaches its end: it returns, or it is a native member.
+fn end_body(builder: &mut Builder<'_>, name: &str, statements: &[Statement], span: Span) {
+    let native = name
+        .strip_prefix(&*builder.prefix)
+        .unwrap_or(name)
+        .split_once('.')
+        .is_some_and(|(class, member)| {
+            super::is_native_member(builder.model, class, member, statements)
+        });
+    if !native {
+        builder.terminate(Terminator::Return { value: None });
+        return;
+    }
+    // No library serves it: every backend refuses the program before `Start`
+    // (`Module::refuse_native_without_library`), so its body only has to be
+    // well formed.
+    let code = builder.constant(
+        Constant::Integer("1".into()),
+        Type::Integer(bn_types::IntegerType::Int32),
+        span,
+    );
+    builder.terminate(Terminator::Stop { code });
 }
 
 fn collect_weak_symbols(model: &SemanticModel, statements: &[Statement]) -> HashSet<SymbolId> {

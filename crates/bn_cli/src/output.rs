@@ -32,10 +32,15 @@ pub fn tool_error() -> ExitCode {
 }
 
 /// The exit status of a run that stopped with the error `code`: a denied
-/// execution policy is the tool's failure, any other error the program's.
+/// execution policy and a refused library are failures of the tool, any other
+/// error one of the program.
 #[must_use]
 pub fn runtime_error_status(code: &str) -> u8 {
-    if code == bn_diag::DiagId::EXECUTION_POLICY_DENIED.code() {
+    let refused = [
+        bn_diag::DiagId::EXECUTION_POLICY_DENIED,
+        bn_diag::DiagId::LIBRARY_LOAD_REFUSED,
+    ];
+    if refused.iter().any(|refusal| refusal.code() == code) {
         TOOL_ERROR_STATUS
     } else {
         LANGUAGE_ERROR_STATUS
