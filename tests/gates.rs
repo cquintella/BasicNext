@@ -36,6 +36,8 @@ mod core_library_names;
 mod dependency_gate;
 #[path = "gates/grammar_unambiguous.rs"]
 mod grammar_unambiguous;
+#[path = "gates/language_autonomy.rs"]
+mod language_autonomy;
 #[path = "gates/migration_ledger.rs"]
 mod migration_ledger;
 #[path = "gates/no_python.rs"]

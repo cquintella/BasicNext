@@ -8,7 +8,7 @@
 [`docs/book/en/10_memory.md`](https://github.com/cquintella/basicnext-book/blob/main/en/10_memory.md)
 still documents **manual** `NEW` / `DELETE` (0.3-era teaching). For Basic Next
 **0.5.0**, that chapter is **superseded** by the ARC contract in
-`language-0.5.0.md`. Do not treat book ch.7 as normative for 0.5.0 lifetime.
+[`0.7.md`](0.7.md). Do not treat book ch.7 as normative for 0.5.0 lifetime.
 
 A short overlay note also sits at the top of that book file pointing here.
 

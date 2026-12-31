@@ -902,6 +902,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &["a_planted_ambiguity_is_rejected_with_a_witness"],
     ),
     rust(
+        "LANGUAGE-AUTONOMY",
+        "tests/gates/language_autonomy.rs",
+        "no_version_of_the_language_cites_the_files_of_another",
+        GATES_TARGET,
+        "language",
+        NONE,
+        &["a_citation_of_another_version_is_found_and_other_numbers_are_not"],
+    ),
+    rust(
         "SUPPRESSIONS",
         "tests/gates/suppressions.rs",
         "every_suppression_is_listed_with_its_reason",

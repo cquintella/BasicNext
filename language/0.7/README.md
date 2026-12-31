@@ -1,6 +1,6 @@
 # Basic Next 0.7 language tree
 
-**Authority for the 0.7.x line**, in order. Opened 2026-11-30 as a copy of the frozen 0.6 tree (`../0.6/`), which opened 2026-09-21. Toolchain surface: `bni` (interpreter) and `bnc` (native compiler) replacing `bn`. S1' introduces `++` / `--` as prefix and postfix expressions (§ [0.6.0 language additions](0.7.md#060-language-additions)).
+**Authority for the 0.7.x line**, in order. This tree stands alone: no rule depends on the text of an earlier version (BDFL decision, 2026-12-31). Toolchain surface: `bni` (interpreter) and `bnc` (native compiler) replacing `bn`. S1' introduces `++` / `--` as prefix and postfix expressions (§ [0.6.0 language additions](0.7.md#060-language-additions)).
 
 ## Core language authority
 
@@ -27,4 +27,4 @@
 | [`temporal.md`](temporal.md) | Scalar types `DATE`, `TIME`, and `TIMESTAMP` operations |
 | [`value-memory-abi.md`](value-memory-abi.md) | Native runtime ABI contract and symbol catalog |
 
-For 0.7.x language changes, edit this tree; `../0.6/` is frozen.
+For 0.7.x language changes, edit this tree.

@@ -610,6 +610,19 @@ const TREE_RULES: &[GateSpec] = &[
         unavailable: Unavailable::Steps(&[Step::Remove("language/0.7/0.7.ebnf")]),
     },
     GateSpec {
+        id: "LANGUAGE-AUTONOMY",
+        owner: gates("language_autonomy::no_version_of_the_language_cites_the_files_of_another"),
+        violation: &[Step::Replace(
+            HOST_NET,
+            "\n",
+            "\nThe rule is that of `language/0.1/0.1.md`.\n",
+        )],
+        component: HOST_NET,
+        member: Member::FixedScope("README.md", "See `language/0.1/0.1.md`.\n"),
+        stale: Stale::Registration,
+        unavailable: Unavailable::Steps(&[Step::Remove("language")]),
+    },
+    GateSpec {
         id: "SUPPRESSIONS",
         owner: gates("suppressions::every_suppression_is_listed_with_its_reason"),
         violation: &[Step::Write(PROBE, "#[allow(dead_code)]\nfn probe() {}\n")],
