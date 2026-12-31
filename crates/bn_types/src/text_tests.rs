@@ -46,3 +46,25 @@ fn scalar_text_matches_the_print_contract() {
     );
     assert_eq!(error(1, "", "failed", ""), "Error 1: failed");
 }
+
+#[test]
+fn a_class_prints_its_short_name_or_the_secret_mask() {
+    for (class, text) in [
+        ("Thing", "Thing"),
+        ("#0.Thing", "Thing"),
+        ("BNCrypto.SecretKey", "***"),
+        ("#3.PrivateKey", "***"),
+        ("Secret", "***"),
+        ("SecretKeys", "SecretKeys"),
+    ] {
+        assert_eq!(super::class_name(class), text, "{class}");
+    }
+    for (name, text) in [
+        ("#12.Point", "Point"),
+        ("Point", "Point"),
+        ("HOST.Net.Address", "HOST.Net.Address"),
+        ("#broken", "#broken"),
+    ] {
+        assert_eq!(super::declared_name(name), text, "{name}");
+    }
+}

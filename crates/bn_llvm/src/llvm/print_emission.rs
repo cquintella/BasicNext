@@ -28,6 +28,7 @@ fn print_helper(format: &str) -> &'static str {
     match format {
         ".bn_fmt_int" => "bn_rt_print_int",
         ".bn_fmt_uint" => "bn_rt_print_uint",
+        ".bn_fmt_class" => "bn_rt_print_class",
         _ => "bn_rt_print_cstr",
     }
 }
@@ -397,7 +398,7 @@ fn object_class_pointer(
 }
 
 /// Prints the runtime class of `object`, or `static_label` when the value has
-/// no runtime class (a `STRUCT`, placeholder or masked secret class).
+/// no runtime class (a `STRUCT`).
 fn print_object_class(
     text: &mut crate::ir::LlvmModule,
     object: LlvmOperand,
@@ -414,7 +415,7 @@ fn print_object_class(
     } else {
         let target = object_class_pointer(text, object, count);
         vec![
-            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_str")),
+            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_class")),
             (LlvmType::Ptr, target),
         ]
     };
@@ -623,13 +624,10 @@ pub(crate) fn lower_print_value(
         })
     {
         let short_name = name.rsplit('.').next().unwrap_or(name);
-        let static_label = if matches!(short_name, "Secret" | "SecretKey" | "PrivateKey") {
-            Some("***")
-        } else if alternatives.iter().any(|item| is_struct_type(module, item)) {
-            Some(short_name)
-        } else {
-            None
-        };
+        let static_label = alternatives
+            .iter()
+            .any(|item| is_struct_type(module, item))
+            .then_some(short_name);
         let count = state.print_count;
         let is_null = format!("printnullcond{count}");
         text.assign(
@@ -678,13 +676,7 @@ pub(crate) fn lower_print_value(
     {
         let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
         let count = state.print_count;
-        let static_label = if matches!(short_name, "Secret" | "SecretKey" | "PrivateKey") {
-            Some("***")
-        } else if is_struct_type(module, ty) {
-            Some(short_name)
-        } else {
-            None
-        };
+        let static_label = is_struct_type(module, ty).then_some(short_name);
         print_object_class(
             text,
             own.clone(),
@@ -712,13 +704,7 @@ pub(crate) fn lower_print_value(
     {
         let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
         let count = state.print_count;
-        let static_label = if matches!(short_name, "Secret" | "SecretKey" | "PrivateKey") {
-            Some("***")
-        } else if is_struct_type(module, ty) {
-            Some(short_name)
-        } else {
-            None
-        };
+        let static_label = is_struct_type(module, ty).then_some(short_name);
         print_object_class(
             text,
             own.clone(),

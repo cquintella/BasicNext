@@ -30,25 +30,9 @@ pub fn render(value: &Value) -> String {
         Value::TcpListener(_) => "HOST.Net.TCPListener".into(),
         Value::UdpSocket(_) => "HOST.Net.UDPSocket".into(),
         Value::Handle { type_name } => type_name.to_string(),
-        Value::Record { record } => record.type_name().to_string(),
-        Value::Object { class, .. } => {
-            let short = class.rsplit('.').next().unwrap_or(class.as_ref());
-            if matches!(short, "Secret" | "SecretKey" | "PrivateKey") {
-                "***".into()
-            } else {
-                short.to_string()
-            }
-        }
-        // As an object of its class: the short class name.
-        Value::LibraryHandle { class, .. } => {
-            let kind = &class.kind;
-            let short = kind.rsplit('.').next().unwrap_or(kind.as_ref());
-            if matches!(short, "Secret" | "SecretKey" | "PrivateKey") {
-                "***".into()
-            } else {
-                short.to_string()
-            }
-        }
+        Value::Record { record } => bn_types::text::declared_name(record.type_name()).into(),
+        Value::Object { class, .. } => bn_types::text::class_name(class).into(),
+        Value::LibraryHandle { class, .. } => bn_types::text::class_name(&class.kind).into(),
         Value::Pointer { .. } => "POINTER".into(),
         Value::File(_) => "FS.File".into(),
         Value::Date(days) => crate::temporal::format_date(*days),

@@ -110,3 +110,30 @@ pub fn unhex(hex: &str) -> Option<String> {
         .collect::<Option<Vec<u8>>>()?;
     String::from_utf8(bytes).ok()
 }
+
+/// Classes whose objects never show what they are.
+const SECRET_CLASSES: [&str; 3] = ["Secret", "SecretKey", "PrivateKey"];
+
+/// What stands for an object of a secret class.
+const SECRET_TEXT: &str = "***";
+
+/// What `PRINT` writes for an object of `class`: the name without its module,
+/// or `***` for a secret class.
+#[must_use]
+pub fn class_name(class: &str) -> &str {
+    let short = class.rsplit('.').next().unwrap_or(class);
+    if SECRET_CLASSES.contains(&short) {
+        SECRET_TEXT
+    } else {
+        short
+    }
+}
+
+/// A type name as the program writes it: without the `#<n>.` that the
+/// toolchain puts before the name of an imported type.
+#[must_use]
+pub fn declared_name(name: &str) -> &str {
+    name.strip_prefix('#')
+        .and_then(|rest| rest.split_once('.'))
+        .map_or(name, |(_, declared)| declared)
+}

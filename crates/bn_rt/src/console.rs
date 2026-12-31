@@ -800,6 +800,20 @@ pub extern "C" fn bn_rt_print_cstr(text: *const c_char) {
     let _ = write_print_bytes(bytes);
 }
 
+/// Adds what `PRINT` writes for an object of the class named by a
+/// NUL-terminated text to the open line.
+#[allow(unsafe_code)] // C ABI export: reads a NUL-terminated string from LLVM code.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_print_class(class: *const c_char) {
+    if class.is_null() {
+        return;
+    }
+    // SAFETY: the caller passes the NUL-terminated class name of a descriptor,
+    // a constant of the program.
+    let class = unsafe { CStr::from_ptr(class) }.to_string_lossy();
+    let _ = write_print_bytes(bn_types::text::class_name(&class).as_bytes());
+}
+
 /// Adds a signed integer, in decimal, to the open line.
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
 #[unsafe(no_mangle)]
