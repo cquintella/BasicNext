@@ -374,33 +374,19 @@ fn line_breakpoint_stops_once_per_iteration_in_a_loop() {
         execute_program(&worker_program, &worker_session, &worker_breakpoints)
     });
 
-    let mut stop_count = 0;
-    let (lock, condvar) = &*session;
-    loop {
-        let mut state = lock.lock().unwrap();
-        while !state.paused && !state.terminate {
-            let res = condvar
-                .wait_timeout(state, std::time::Duration::from_millis(50))
-                .unwrap();
-            state = res.0;
-            if res.1.timed_out() {
-                break;
-            }
-        }
-        if state.paused && state.frame.as_ref().is_some_and(|f| f.line == 4) {
-            stop_count += 1;
-            drop(state);
-            resume_session(&session, None);
-        } else {
-            break;
-        }
+    // A slow machine may take long to come to each stop: the wait is for the
+    // stop itself, and a missing or an extra one fails instead of hanging.
+    for turn in 1..=3 {
+        wait_for_pause(&session);
+        let line = session.0.lock().unwrap().frame.as_ref().map(|f| f.line);
+        assert_eq!(line, Some(4), "stop {turn}");
+        resume_session(&session, None);
     }
-    let exit_code = worker.join().unwrap().unwrap();
-    assert_eq!(exit_code, 0);
-    assert_eq!(
-        stop_count, 3,
-        "expected 3 stops on line 4 (one per iteration), but stopped {stop_count} times"
-    );
+    while !worker.is_finished() {
+        assert!(!session.0.lock().unwrap().paused, "a stop after the loop");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(worker.join().unwrap(), Ok(0));
     let _ = std::fs::remove_dir_all(&directory);
 }
 
