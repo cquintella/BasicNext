@@ -102,6 +102,8 @@ msg.operand_of = operand of {operator}
 msg.floating_point_literal = floating-point literal
 msg.float32_value = FLOAT32 value
 msg.parameter_component = component of parameter '{name}' (parameters are constant)
+msg.parameter_help = copy the parameter into a local and change the copy: LET copy AS {type} = {name}
+msg.open_parameter_help = declare a local vector of the length you need, copy the elements of {name} into it and change the local
 
 # Interpreter runtime texts.
 msg.integer_overflow_cause = integer overflow

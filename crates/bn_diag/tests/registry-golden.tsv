@@ -94,7 +94,7 @@ TARGET_UNSUPPORTED_ENTRYPOINT	target-unsupported-entrypoint	Error	target:Text,de
 TARGET_UNSUPPORTED_HOST	target-unsupported-host	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_OP	target-unsupported-op	Error	target:Text,detail:Text
 TARGET_UNSUPPORTED_TYPE	target-unsupported-type	Error	target:Text,detail:Text
-TYPE_MISMATCH	type-mismatch	Error	expected:Text,actual:Text,context:Text
+TYPE_MISMATCH	type-mismatch	Error	expected:Text,actual:Text,context:Text,help:Text
 TYPE_NAME_AS_VALUE	TYPE_NAME_AS_VALUE	Error	message:Text
 UNINITIALIZED_VALUE	UNINITIALIZED_VALUE	Error	message:Text
 UNKNOWN_TYPE	UNKNOWN_TYPE	Error	message:Text

@@ -61,6 +61,8 @@ mod new_disambiguation;
 mod numeric_literal_range;
 #[path = "frontend/open_parameter.rs"]
 mod open_parameter;
+#[path = "frontend/parameter_help.rs"]
+mod parameter_help;
 #[path = "frontend/parser.rs"]
 mod parser;
 #[path = "frontend/precedence.rs"]

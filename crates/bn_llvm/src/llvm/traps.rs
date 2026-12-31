@@ -427,6 +427,9 @@ fn render_set(payload: &str, render: &dyn Fn(&Diagnostic) -> String) -> Option<S
             let arguments = id
                 .argument_schema()
                 .iter()
+                .filter(|argument| {
+                    argument.required || fixed.iter().any(|(name, _)| *name == argument.name)
+                })
                 .map(|argument| {
                     let value = fixed
                         .iter()
