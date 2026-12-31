@@ -258,7 +258,7 @@ impl Extent {
         &self,
         text: &mut LlvmModule,
         block_id: BlockId,
-        dest: u32,
+        dest: &str,
         state: &mut EmissionState,
     ) {
         if self.levels.is_empty() {
@@ -347,17 +347,19 @@ pub(crate) fn emit_calloc(
 }
 
 /// Stops with `VECTOR_LENGTH_MISMATCH` unless `held` are the `declared`
-/// dimensions. Below a dimension of 0 there are no rows to differ.
+/// dimensions, where `compared` is true. Below a dimension of 0 there are no
+/// rows to differ.
 pub(crate) fn emit_same(
     text: &mut LlvmModule,
     block_id: BlockId,
-    declared: &Dimensions,
+    declared: &[O],
     held: &Dimensions,
+    compared: O,
     state: &mut EmissionState,
 ) {
     let mut differs = O::bool(false);
-    let mut inhabited = O::bool(true);
-    for (declared, held) in declared.lengths.iter().zip(&held.lengths) {
+    let mut inhabited = compared;
+    for (declared, held) in declared.iter().zip(&held.lengths) {
         let tag = text.fresh_tag();
         let r = |name: &str| O::reg(format!("dynsame{name}{tag}"));
         let other = I::icmp(ICmpCond::Ne, T::I64, declared.clone(), held.clone());
@@ -406,9 +408,10 @@ pub(crate) fn lower_store(
     let rank = rank(ty);
     let into = Dimensions::of(text, target, rank);
     let from = Dimensions::of(text, source, rank);
-    emit_same(text, block_id, &into, &from, state);
+    emit_same(text, block_id, &into.lengths, &from, O::bool(true), state);
     if let Some(previous) = previous {
-        emission1_dynamic::lower_dynamic_copy(text, module, block_id, previous, target, ty, state);
+        let previous = previous.0.to_string();
+        emission1_dynamic::lower_dynamic_copy(text, module, block_id, &previous, target, ty, state);
     }
     let elements = into.extent(text).elements;
     match (Shape::of(module, ty), rank) {
@@ -436,6 +439,28 @@ pub(crate) fn lower_store(
             let args = vec![(T::Ptr, data(text, target)), (T::Ptr, data(text, source))];
             into.call(text, crate::runtime_abi::VECTOR_STORE.name, args, bytes);
         }
+    }
+}
+
+/// Stops unless the `rows` of a literal, vectors of `rank` dimensions, all have
+/// those of the first one.
+pub(crate) fn emit_same_rows(
+    text: &mut LlvmModule,
+    block_id: BlockId,
+    rows: &[ValueId],
+    rank: usize,
+    state: &mut EmissionState,
+) {
+    let Some((first, others)) = rows.split_first() else {
+        return;
+    };
+    let held = |text: &mut LlvmModule, row: &ValueId| {
+        Dimensions::of(text, &O::reg(format!("v{}", row.0)), rank)
+    };
+    let first = held(text, first);
+    for row in others {
+        let row = held(text, row);
+        emit_same(text, block_id, &first.lengths, &row, O::bool(true), state);
     }
 }
 

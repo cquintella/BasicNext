@@ -137,11 +137,12 @@ impl Executor<'_, '_> {
                     ));
                 }
                 if let Some(owner) = default_function_owner(element) {
-                    return self.default_elements(&owner, dimensions, span);
+                    return self.default_elements(ty, &owner, dimensions, span);
                 }
                 let mut value = self.default_value(element, &[], span)?;
                 for length in dimensions.iter().rev() {
-                    value = Value::vector(bn_runtime::allocation_payload(*length, value, span)?);
+                    let elements = bn_runtime::allocation_payload(*length, value, span)?;
+                    value = Value::vector_of(ty, elements);
                 }
                 Ok(value)
             }
@@ -180,11 +181,12 @@ impl Executor<'_, '_> {
         }
     }
 
-    /// The default of a vector whose elements are values of `owner`: each
+    /// The default of a vector of type `ty` whose elements are values of `owner`: each
     /// element evaluates its own default, first index first. A `STOP` in one
     /// of them leaves the others empty, and the caller's check ends the run.
     fn default_elements(
         &mut self,
+        ty: &Type,
         owner: &str,
         dimensions: &[usize],
         span: Span,
@@ -198,9 +200,9 @@ impl Executor<'_, '_> {
         };
         let mut elements = bn_runtime::allocation_payload(*length, Value::Null, span)?;
         for element in &mut elements {
-            *element = self.default_elements(owner, rest, span)?;
+            *element = self.default_elements(ty, owner, rest, span)?;
         }
-        Ok(Value::vector(elements))
+        Ok(Value::vector_of(ty, elements))
     }
 
     pub(crate) fn default_named(&mut self, ir_name: &str, span: Span) -> Result<Value, Diagnostic> {

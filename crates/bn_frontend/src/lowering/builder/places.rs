@@ -355,7 +355,15 @@ impl Builder<'_> {
                 // The elements go into the vector the declaration made, whose
                 // dimensions they must have.
                 let previous = (counted || is_computed_vector(ty)).then(|| self.value());
-                let value = if counted {
+                let declared = match &place {
+                    AssignPlace::Binding { symbol, indices } if indices.is_empty() => {
+                        self.declared_dimensions.get(symbol).cloned()
+                    }
+                    _ => None,
+                };
+                let value = if let Some(declared) = declared {
+                    self.checked_copy(value, ty, &declared, span)
+                } else if counted {
                     self.owned_value(value, span)
                 } else {
                     value
@@ -564,6 +572,6 @@ impl Builder<'_> {
 }
 
 /// Whether a dimension of `ty` is known only when the program runs.
-fn is_computed_vector(ty: &Type) -> bool {
+pub(super) fn is_computed_vector(ty: &Type) -> bool {
     matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
 }

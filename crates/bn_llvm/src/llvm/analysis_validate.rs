@@ -91,6 +91,12 @@ pub(crate) fn validate_instruction(
         Instruction::Copy { source, ty, .. } if vectors::is_dynamic_vector(ty) => {
             values.get(source).and_then(llvm_type).is_some() && dynamic_copy_supported(module, ty)
         }
+        Instruction::Copy { source, ty, .. } if crate::dynamic_buffers::has_member(ty) => {
+            values.get(source).and_then(llvm_type).is_some()
+                && crate::general_alternative::general_alternative(ty).is_some()
+                && crate::dynamic_buffers::members(ty)
+                    .all(|member| dynamic_copy_supported(module, member))
+        }
         Instruction::Copy { source, ty, .. } => {
             values.get(source).and_then(llvm_type).is_some() && llvm_type(ty).is_some()
         }

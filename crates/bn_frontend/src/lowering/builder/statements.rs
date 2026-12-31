@@ -63,6 +63,7 @@ impl Builder<'_> {
                     .first()
                     .is_some_and(|atom| atom.name == "WEAK");
                 let computed = self.computed_dimensions(type_ref)?;
+                let declared = declared_vectors(&ty, &computed);
                 for (symbol, initializer, binding_span) in bindings {
                     let initialized = initializer.is_some();
                     let mut value = if let Some(initializer) = initializer {
@@ -75,8 +76,13 @@ impl Builder<'_> {
                     if weak {
                         // A weak binding owns nothing.
                         self.weak_locals.insert(symbol);
-                    } else if initialized && !computed.is_empty() {
-                        value = self.declared_copy(value, &ty, &computed, binding_span);
+                    } else if !declared.is_empty() && (initialized || !is_computed_vector(&ty)) {
+                        value = self.checked_copy(value, &ty, &declared, binding_span);
+                        // An assignment to a vector finds its dimensions in the
+                        // vector it replaces; an alternative may hold none.
+                        if !is_computed_vector(&ty) {
+                            self.declared_dimensions.insert(symbol, declared.clone());
+                        }
                         if self.is_arc(&ty) {
                             self.declare_owner(symbol, ty.clone(), binding_span);
                         }
@@ -113,7 +119,11 @@ impl Builder<'_> {
                     let mut place = self.resolve_place(target, self.may_run_code(value))?;
                     self.keep_place(&mut place, value);
                     self.check_destructor_assignment(&place, value)?;
-                    let result = self.expression(value)?;
+                    let mut result = self.expression(value)?;
+                    if self.holds_borrowed_row(value) {
+                        // The rows may be those of the target (`g = [g[1], g[0]]`).
+                        result = self.copied_vector(result, value.span);
+                    }
                     self.patch_await_type(result, target_type.clone());
                     self.assign_place(place, result, &target_type, *span)?;
                     if self.model.completing_targets.contains(&target.id) {

@@ -77,6 +77,80 @@ pub(super) fn check_declared(
     Ok(())
 }
 
+/// The lengths of `vector` for up to `rank` dimensions; one without rows shows
+/// none below them.
+fn lengths(vector: &Value, rank: usize) -> Vec<usize> {
+    let mut lengths = Vec::with_capacity(rank);
+    let mut held = vector;
+    while lengths.len() < rank
+        && let Value::Vector(rows) = held
+    {
+        lengths.push(rows.len());
+        let Some(row) = rows.first() else {
+            break;
+        };
+        held = row;
+    }
+    lengths
+}
+
+/// Stops unless the `rows` of a literal of type `ty` have the same dimensions.
+/// Its type gives those that no row computes.
+pub(super) fn check_rows(ty: &Type, rows: &[Value], span: Span) -> Result<(), Diagnostic> {
+    let Type::Vector { dimensions, .. } = ty else {
+        return Ok(());
+    };
+    let below = dimensions.get(1..).unwrap_or_default();
+    let Some((first, others)) = rows.split_first() else {
+        return Ok(());
+    };
+    if !below.contains(&bn_types::RUNTIME_DIMENSION) {
+        return Ok(());
+    }
+    let declared = lengths(first, below.len());
+    others
+        .iter()
+        .try_for_each(|row| check_declared(row, &declared, span))
+}
+
+/// Whether `held`, the content of an alternative, is its vector of `rank`
+/// dimensions with this `member_code`.
+pub(super) fn holds_member(held: &Value, member: u32, rank: usize) -> bool {
+    let Value::Vector(_) = held else {
+        return false;
+    };
+    let mut leaf = held;
+    let mut depth = 0;
+    while let Value::Vector(rows) = leaf {
+        depth += 1;
+        let Some(row) = rows.first() else {
+            return depth <= rank && rows.member().is_none_or(|held| held == member);
+        };
+        leaf = row;
+    }
+    depth == rank
+        && element_type(leaf)
+            .is_none_or(|element| crate::compare::vector_code(element) == Some(member))
+}
+
+/// A type with the `member_code` of `value`; `None` where a value does not
+/// tell it.
+fn element_type(value: &Value) -> Option<Type> {
+    Some(match value {
+        Value::Integer(_, kind) => Type::Integer(*kind),
+        Value::Float(_, kind) => Type::Float(*kind),
+        Value::Boolean(_) => Type::Boolean,
+        Value::String(_) => Type::String,
+        Value::Date(_) => Type::Named("DATE".into()),
+        Value::Time(_) => Type::Named("TIME".into()),
+        Value::TimeZone(_) => Type::Named("TIMEZONE".into()),
+        Value::Error { .. } => Type::Named("Error".into()),
+        Value::Object { class, .. } => Type::Named(class.to_string()),
+        Value::Record { record } => Type::Named(record.type_name().to_string()),
+        _ => return None,
+    })
+}
+
 /// Stops unless `stored`, which goes over `replaced` in a place of type `ty`,
 /// has its dimensions. The type gives those of any other vector.
 pub(super) fn check_replaced(
@@ -92,16 +166,6 @@ pub(super) fn check_replaced(
     if !dimensions.contains(&bn_types::RUNTIME_DIMENSION) || !matches!(replaced, Value::Vector(_)) {
         return Ok(());
     }
-    let mut lengths = Vec::with_capacity(dimensions.len());
-    let mut held = replaced;
-    while lengths.len() < dimensions.len()
-        && let Value::Vector(rows) = held
-    {
-        lengths.push(rows.len());
-        let Some(row) = rows.first() else {
-            break;
-        };
-        held = row;
-    }
+    let lengths = lengths(replaced, dimensions.len());
     check_declared(stored, &lengths, span)
 }

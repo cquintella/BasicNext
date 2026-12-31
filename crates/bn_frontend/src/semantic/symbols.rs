@@ -145,6 +145,20 @@ impl Analyzer {
         }
     }
 
+    /// Whether a value of type `actual` may be stored in a place of type
+    /// `expected`. A region serves as a vector only as the argument of an open
+    /// parameter, which reads it where it is.
+    pub(crate) fn storable(&self, expected: &Type, actual: &Type) -> bool {
+        self.compatible(expected, actual)
+            && match (expected, actual) {
+                (Type::Vector { .. }, Type::Pointer { .. }) => false,
+                (Type::Alternative(members), Type::Pointer { .. }) => {
+                    members.iter().any(|member| self.storable(member, actual))
+                }
+                _ => true,
+            }
+    }
+
     pub(crate) fn member_owner(&self, class: &str, name: &str) -> Option<String> {
         // The nearest ancestor that declares `name`; otherwise the root of the
         // chain, where an inherited-member error is reported.

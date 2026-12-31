@@ -416,13 +416,6 @@ pub(crate) fn cleanup_owned_memory(
     let cleanup = state.input_cleanup_count;
     state.input_cleanup_count += 1;
     let reg = LlvmOperand::reg;
-    let free = |text: &mut crate::ir::LlvmModule, pointer: String| {
-        text.emit(LlvmInst::call(
-            LlvmType::Void,
-            "free",
-            vec![(LlvmType::Ptr, reg(pointer))],
-        ));
-    };
     let mut struct_symbols = Vec::new();
     #[expect(
         clippy::iter_over_hash_type,
@@ -457,35 +450,8 @@ pub(crate) fn cleanup_owned_memory(
         ));
     }
     struct_elements::emit_frame_end(text, module, state);
-    let mut dynamic_vectors = analysis
-        .dynamic_vector_buffers
-        .iter()
-        .copied()
-        .collect::<Vec<_>>();
-    dynamic_vectors.sort_by_key(|value| value.0);
-    for value in dynamic_vectors {
-        let pointer = format!("dynvecfree{cleanup}_{}", value.0);
-        let load = LlvmInst::load(LlvmType::Ptr, reg(format!("dynvecowned{}", value.0)));
-        text.assign(pointer.clone(), load);
-        let value_ty = analysis.values.get(&value);
-        if value_ty.is_some_and(|ty| crate::dynamic_shapes::rank(ty) > 1) {
-            let rows = format!("dynvecfreerows{cleanup}_{}", value.0);
-            let slot = crate::emission1_dynamic::rows_slot(value.0);
-            text.assign(rows.clone(), LlvmInst::load(LlvmType::Ptr, reg(slot)));
-            free(text, rows);
-        }
-        if let Some(Type::Vector { element, .. }) = value_ty
-            && let Some(owner) = struct_owner(module, element)
-        {
-            let count = format!("dynvecfreelen{cleanup}_{}", value.0);
-            text.assign(
-                count.clone(),
-                LlvmInst::load(LlvmType::I64, reg(format!("dynveclen{}", value.0))),
-            );
-            struct_elements::emit_dynamic_free(text, &owner, reg(pointer), reg(count));
-        } else {
-            free(text, pointer);
-        }
+    for buffer in crate::dynamic_buffers::of(analysis) {
+        buffer.emit_free(text, module);
     }
 }
 

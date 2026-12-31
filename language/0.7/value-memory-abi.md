@@ -91,6 +91,12 @@ The payload of a fixed vector or STRUCT points to storage of its own when
 kept in a binding, parameter, or field. A native function returning such
 an alternative receives a pointer to result storage from the caller. It
 copies the active aggregate there before returning the alternative value.
+
+A local alternative may have a vector of computed dimensions as a member. Its
+field 1 then points at the heap buffer of the copy that the declaration or the
+assignment made, freed when that instruction has copied twice more or when the
+function ends: the content that a store replaces stays readable until its
+references are released.
 References within that aggregate transfer with the returned value. A
 STRUCT in the existing native status layout uses its counted heap box.
 

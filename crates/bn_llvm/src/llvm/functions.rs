@@ -417,23 +417,9 @@ pub(crate) fn emit_function(
                     O::null(),
                 );
             }
-            let mut dynamic_vector_buffers = analysis
-                .dynamic_vector_buffers
-                .iter()
-                .copied()
-                .collect::<Vec<_>>();
-            dynamic_vector_buffers.sort_by_key(|value| value.0);
-            for value in dynamic_vector_buffers {
-                emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
-                let held = analysis.values.get(&value);
-                if held.is_some_and(|ty| crate::dynamic_shapes::rank(ty) > 1) {
-                    let rows = crate::emission1_dynamic::rows_slot(value.0);
-                    emit_flag_slot(text, &rows, T::Ptr, O::null());
-                }
-                if let Some(Type::Vector { element, .. }) = held
-                    && struct_owner(module, element).is_some()
-                {
-                    emit_flag_slot(text, &format!("dynveclen{}", value.0), T::I64, O::int(0));
+            for buffer in crate::dynamic_buffers::of(analysis) {
+                for (slot, ty, empty) in buffer.slots(module) {
+                    emit_flag_slot(text, &slot, ty, empty);
                 }
             }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();

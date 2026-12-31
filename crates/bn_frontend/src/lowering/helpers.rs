@@ -119,17 +119,6 @@ pub(crate) fn ir_error(message: impl Into<String>, span: Span) -> Diagnostic {
 }
 
 pub(crate) fn type_test_name(atom: &TypeAtom) -> String {
-    // A vector test is named `ELEMENT[n]...`, the spelling `bn_interp`'s
-    // `is_value` reads back.
-    if !atom.dimensions.is_empty() {
-        return atom
-            .dimensions
-            .iter()
-            .fold(atom.name.clone(), |name, dimension| match dimension {
-                crate::ast::VectorDimension::Literal { value, .. } => format!("{name}[{value}]"),
-                crate::ast::VectorDimension::Expression(_) => format!("{name}[]"),
-            });
-    }
     // `POINTER TO Log.Logger` keeps the two pointer words spaced. A dot in
     // the element used to join the whole test (`POINTER.TO.Log.Logger`),
     // which `parse_pointer_is` does not read.

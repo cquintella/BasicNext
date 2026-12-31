@@ -514,7 +514,8 @@ pub enum Instruction {
         span: Span,
     },
     /// A copy of a value. The copy of a counted one takes the references of
-    /// `source`, which is consumed.
+    /// `source`, which is consumed. The copy of an alternative owns the vector
+    /// of computed dimensions that it holds.
     Copy {
         destination: ValueId,
         source: ValueId,
@@ -690,6 +691,9 @@ pub enum Instruction {
     /// above `INTEGER` stops as it does in a `Default`.
     CheckDimensions {
         vector: ValueId,
+        /// The `member_code` of the vector that an alternative declares with
+        /// these dimensions: any other content of `vector` has none to compare.
+        member: Option<u32>,
         dimensions: Box<[ValueId]>,
         span: Span,
     },

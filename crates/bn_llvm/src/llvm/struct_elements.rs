@@ -330,7 +330,7 @@ pub(crate) fn emit_dynamic_default(
     text: &mut LlvmModule,
     module: &Module,
     owner: &str,
-    dest: u32,
+    dest: &str,
     buffer: &O,
     count: &O,
     state: &mut EmissionState,
@@ -345,7 +345,7 @@ pub(crate) fn emit_dynamic_default(
 pub(crate) fn emit_dynamic_copy(
     text: &mut LlvmModule,
     owner: &str,
-    dest: u32,
+    dest: &str,
     buffer: &O,
     source: O,
     count: &O,

@@ -10,6 +10,8 @@ use super::*;
 mod builder_state;
 #[path = "builder/construction.rs"]
 pub(super) mod construction;
+#[path = "builder/declared_vectors.rs"]
+mod declared_vectors;
 #[path = "builder/destructuring.rs"]
 mod destructuring;
 #[path = "builder/expression_lowering.rs"]
@@ -30,7 +32,10 @@ mod tested_names;
 mod typed_call;
 
 use crate::lowering::program_lowering::INIT_RUNS_CODE;
+pub(super) use declared_vectors::DeclaredVector;
+use declared_vectors::{declared_vectors, holds_computed_vector};
 pub(super) use expression_lowering::ExpressionLowering;
+use places::is_computed_vector;
 
 impl<'a> Builder<'a> {
     fn emitted_member_owner(&self, owner: String) -> String {
@@ -95,6 +100,7 @@ impl<'a> Builder<'a> {
             parameters: HashSet::new(),
             function_names: HashMap::new(),
             symbol_names: HashMap::new(),
+            declared_dimensions: HashMap::new(),
             jumps: HashMap::new(),
             next_hidden_local: u32::MAX - 1,
         }
@@ -163,8 +169,9 @@ impl<'a> Builder<'a> {
         &mut self,
         type_ref: &TypeReference,
     ) -> Result<Vec<ValueId>, Diagnostic> {
-        let atom = type_ref.alternatives.first();
-        atom.iter()
+        type_ref
+            .alternatives
+            .iter()
             .flat_map(|atom| &atom.dimensions)
             .filter_map(|dimension| match dimension {
                 crate::ast::VectorDimension::Literal { .. } => None,
@@ -173,53 +180,6 @@ impl<'a> Builder<'a> {
                 }
             })
             .collect()
-    }
-
-    /// The copy of `value` that a local of the computed type `ty` keeps, whose
-    /// dimensions are those declared: the literal ones of `ty` and `computed`.
-    pub(super) fn declared_copy(
-        &mut self,
-        value: ValueId,
-        ty: &Type,
-        computed: &[ValueId],
-        span: Span,
-    ) -> ValueId {
-        let Type::Vector { dimensions, .. } = ty else {
-            return value;
-        };
-        let mut computed = computed.iter().copied();
-        let mut declared = Vec::with_capacity(dimensions.len());
-        for dimension in dimensions {
-            declared.push(if *dimension == bn_types::RUNTIME_DIMENSION {
-                let Some(value) = computed.next() else {
-                    return value;
-                };
-                value
-            } else {
-                let literal = self.value();
-                self.emit(Instruction::Constant {
-                    destination: literal,
-                    value: Constant::Integer(dimension.to_string()),
-                    ty: Type::Integer(crate::types::IntegerType::Int32),
-                    span,
-                });
-                literal
-            });
-        }
-        self.emit(Instruction::CheckDimensions {
-            vector: value,
-            dimensions: declared.into(),
-            span,
-        });
-        let stored = self.owned_value(value, span);
-        let copy = self.value();
-        self.emit(Instruction::Copy {
-            destination: copy,
-            source: stored,
-            ty: ty.clone(),
-            span,
-        });
-        copy
     }
 
     pub(super) fn default_value(
@@ -258,7 +218,11 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        let dynamic_dimensions = computed.to_vec();
+        // An alternative starts as one of its members that is no vector.
+        let dynamic_dimensions = match ty {
+            Type::Vector { .. } => computed.to_vec(),
+            _ => Vec::new(),
+        };
         let destination = self.value();
         // Each `STRUCT` element runs its own default, which may `STOP`.
         let runs_defaults = matches!(&ty, Type::Vector { element, .. }

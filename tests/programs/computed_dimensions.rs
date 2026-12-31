@@ -12,7 +12,7 @@ use std::time::Duration;
 use super::support::{self, assert_all_print, assert_all_stop};
 
 /// `Start` with `n = 3` and `m = 2`, which every body reads.
-fn start(body: &str) -> String {
+pub(crate) fn start(body: &str) -> String {
     let mut lines = String::new();
     for line in body.lines() {
         lines.push_str("    ");
@@ -25,12 +25,12 @@ fn start(body: &str) -> String {
     )
 }
 
-fn prints(label: &str, declarations: &str, body: &str, expected: &str) {
+pub(crate) fn prints(label: &str, declarations: &str, body: &str, expected: &str) {
     let program = format!("{declarations}{}", start(body));
     assert_all_print(label, &program, &format!("sizes 3 2\n{expected}"));
 }
 
-fn stops(label: &str, body: &str, expected: &str, code: &str) {
+pub(crate) fn stops(label: &str, body: &str, expected: &str, code: &str) {
     assert_all_stop(label, &start(body), &format!("sizes 3 2\n{expected}"), code);
 }
 
@@ -398,4 +398,29 @@ fn an_impossible_dimension_stops_the_program() {
     ] {
         stops(&format!("computed-impossible-{label}"), body, "", code);
     }
+}
+
+#[test]
+fn vectors_are_compared_with_the_lengths_they_have() {
+    prints(
+        "computed-equality",
+        "",
+        "LET one AS INTEGER = 1
+LET a AS INTEGER[n] = [1, 2, 3]
+LET b AS INTEGER[n] = [1, 2, 3]
+LET fixed AS INTEGER[3] = [1, 2, 4]
+LET short AS INTEGER[one] = [1]
+LET none AS INTEGER[one - 1]
+PRINT a = b, a <> b, a = fixed, fixed = a, a = short, fixed = short, none = none, none = a
+LET s AS STRING[m] = [\"a\" + \"b\", \"c\"]
+LET t AS STRING[2] = [\"ab\", \"c\"]
+PRINT s = t, t = s, s <> t
+LET g AS INTEGER[n][m]
+LET h AS INTEGER[3][m]
+LET k AS INTEGER[n][n]
+PRINT g = h, g = k
+h[2][1] = 5
+PRINT g = h",
+        "TRUE FALSE FALSE FALSE FALSE FALSE TRUE FALSE\nTRUE TRUE FALSE\nTRUE FALSE\nFALSE\n",
+    );
 }

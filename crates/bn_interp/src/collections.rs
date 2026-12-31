@@ -26,7 +26,7 @@ pub fn collect_indices(
     span: Span,
 ) -> Result<Vec<i128>, Diagnostic> {
     let values = match value {
-        Value::Vector(values) => (**values).clone(),
+        Value::Vector(values) => values.to_vec(),
         Value::Pointer { handle, .. } => (0..memory.len(*handle, span)?)
             .map(|index| memory.get(*handle, index, span).cloned())
             .collect::<Result<Vec<_>, _>>()?,

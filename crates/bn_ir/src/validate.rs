@@ -326,7 +326,7 @@ fn validate_instruction_types(
         super::Instruction::Copy { source, ty, .. }
             if value_types
                 .get(source)
-                .is_none_or(|source_type| !types_compatible(source_type, ty)) =>
+                .is_none_or(|source_type| !store_compatible(module, source_type, ty)) =>
         {
             return Err(invalid_ir("copied value does not match its type", span));
         }
@@ -359,12 +359,21 @@ fn validate_instruction_types(
             ));
         }
         super::Instruction::CheckDimensions {
-            vector, dimensions, ..
+            vector,
+            member,
+            dimensions,
+            ..
         } if dimensions
             .iter()
             .any(|value| !is_integer(value_types.get(value)))
-            || !matches!(value_types.get(vector), Some(Type::Vector { dimensions: held, .. })
-                if held.len() == dimensions.len()) =>
+            || dimensions.is_empty()
+            || match value_types.get(vector) {
+                Some(Type::Vector {
+                    dimensions: held, ..
+                }) => held.len() != dimensions.len(),
+                Some(_) => member.is_none(),
+                None => true,
+            } =>
         {
             return Err(invalid_ir(
                 bn_catalog::text("frontend", "ir.checked_dimensions"),

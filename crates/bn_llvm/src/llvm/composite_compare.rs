@@ -37,7 +37,9 @@ pub(crate) fn needs_memcmp(module: &Module, ty: &Type) -> bool {
             dimensions,
         } => {
             let count = dimensions.last().copied().unwrap_or(0);
-            count > VECTOR_COMPARE_UNROLL_LIMIT && integer_element_bytes(element).is_some()
+            count != bn_types::RUNTIME_DIMENSION
+                && count > VECTOR_COMPARE_UNROLL_LIMIT
+                && integer_element_bytes(element).is_some()
                 || needs_memcmp(module, element)
         }
         Type::Alternative(members) => members.iter().any(|member| needs_memcmp(module, member)),
@@ -46,6 +48,37 @@ pub(crate) fn needs_memcmp(module: &Module, ty: &Type) -> bool {
                 .iter()
                 .any(|field| needs_memcmp(module, &field.ty))
         }),
+    }
+}
+
+/// The type to compare values of types `left` and `right` by: a dimension of
+/// two vectors that their types do not both give is read from the values.
+pub(crate) fn common_type(left: &Type, right: &Type) -> Type {
+    let (
+        Type::Vector {
+            element,
+            dimensions,
+        },
+        Type::Vector {
+            dimensions: others, ..
+        },
+    ) = (left, right)
+    else {
+        return left.clone();
+    };
+    Type::Vector {
+        element: element.clone(),
+        dimensions: dimensions
+            .iter()
+            .zip(others)
+            .map(|(one, other)| {
+                if one == other {
+                    *one
+                } else {
+                    bn_types::RUNTIME_DIMENSION
+                }
+            })
+            .collect(),
     }
 }
 
@@ -339,7 +372,7 @@ fn emit_vector_operands_compare(
     let len_eq = format!("vecleneq{tag}");
     text.assign(
         len_eq.clone(),
-        I::icmp(ICmpCond::Eq, T::I32, O::reg(len_l), O::reg(len_r)),
+        I::icmp(ICmpCond::Eq, T::I32, O::reg(&len_l), O::reg(len_r)),
     );
 
     let ptr_eq = format!("vecptreq{tag}");
@@ -381,10 +414,28 @@ fn emit_vector_operands_compare(
             I::icmp(ICmpCond::Eq, T::I32, O::int(0), O::int(0)),
         );
         true_val
+    } else if count == bn_types::RUNTIME_DIMENSION {
+        // Vectors of different lengths have no element to read.
+        let shared = format!("vecshared{tag}");
+        text.assign(
+            &shared,
+            I::select(O::reg(&len_eq), T::I32, O::reg(len_l), O::int(0)),
+        );
+        let shared = O::reg(shared);
+        emit_element_loop(text, module, tag, &child_ty, &ptr_l, &ptr_r, shared, state)
     } else if count > VECTOR_COMPARE_UNROLL_LIMIT && integer_element_bytes(&child_ty).is_some() {
         emit_integer_memcmp(text, tag, &ptr_l, &ptr_r, count, &child_ty)
     } else if count > VECTOR_COMPARE_UNROLL_LIMIT {
-        emit_element_loop(text, module, tag, &child_ty, &ptr_l, &ptr_r, count, state)
+        emit_element_loop(
+            text,
+            module,
+            tag,
+            &child_ty,
+            &ptr_l,
+            &ptr_r,
+            O::uint(count),
+            state,
+        )
     } else {
         emit_unrolled_elements(text, module, tag, &child_ty, &ptr_l, &ptr_r, count, state)
     };
@@ -589,7 +640,7 @@ fn emit_element_loop(
     child_ty: &Type,
     left: &str,
     right: &str,
-    count: u64,
+    count: O,
     state: &mut EmissionState,
 ) -> String {
     let elem_llvm = llvm_type(child_ty).unwrap_or_else(|| {
@@ -633,7 +684,7 @@ fn emit_element_loop(
     let in_range = format!("vecin{tag}");
     text.assign(
         in_range.clone(),
-        I::icmp(ICmpCond::Ult, T::I32, O::reg(&idx), O::uint(count)),
+        I::icmp(ICmpCond::Ult, T::I32, O::reg(&idx), count),
     );
     let go = format!("vecgo{tag}");
     text.assign(

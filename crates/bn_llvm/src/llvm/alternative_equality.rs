@@ -9,7 +9,7 @@
 // the one member they hold.
 #![allow(clippy::wildcard_imports)]
 use super::*;
-use crate::binary::emit_value_compare;
+use crate::binary::{common_type, emit_value_compare};
 use crate::ir::{
     CastOp, FCmpCond, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{Double, I1, I32, I64, Ptr},
@@ -111,10 +111,13 @@ pub(crate) fn emit_alternatives_equal(
     // `NULL`, `NA` and `EOF` are their tag, so only the others are compared.
     let is_unit =
         |member: &Type| matches!(member, Type::Null | Type::NotAvailable | Type::EndOfFile);
-    let compared: Vec<&Type> = (left_members.iter())
-        .filter(|member| {
-            !is_unit(member)
-                && (right_members.iter()).any(|other| member_code(other) == member_code(member))
+    let compared: Vec<Type> = (left_members.iter())
+        .filter(|member| !is_unit(member))
+        .filter_map(|member| {
+            let other = right_members
+                .iter()
+                .find(|other| member_code(other) == member_code(member))?;
+            Some(common_type(member, other))
         })
         .collect();
     let done = label("done");

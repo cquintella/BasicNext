@@ -153,6 +153,15 @@ pub fn function_type_test_name(parameters: &[Type], return_type: &Type) -> Strin
     rendered
 }
 
+/// The `IS` test name of `ty`, by the identity of the types in it: that of a
+/// vector is `ELEMENT[2][3]`, or `ELEMENT[]` for a dimension with no length.
+#[must_use]
+pub fn type_test_name(ty: &Type) -> String {
+    let mut rendered = String::new();
+    write_canonical_type(&mut rendered, ty, 0);
+    rendered
+}
+
 fn write_function_type(out: &mut String, parameters: &[Type], return_type: &Type, depth: usize) {
     if depth >= MAX_TYPE_FORMAT_DEPTH {
         out.push_str("UNKNOWN");

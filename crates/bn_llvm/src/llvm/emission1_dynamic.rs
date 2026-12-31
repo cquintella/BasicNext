@@ -8,6 +8,7 @@
 // elements and, for two or more dimensions, one with the rows, freed when it
 // runs again and when the function ends.
 #![allow(clippy::wildcard_imports, clippy::too_many_arguments)]
+use super::dynamic_buffers::{self, Buffer};
 use super::dynamic_shapes::{self, Dimensions, Extent};
 use super::*;
 use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
@@ -62,7 +63,7 @@ pub(crate) fn lower_dynamic_default(
     let Type::Vector { dimensions, .. } = ty else {
         return;
     };
-    let dest = destination.0;
+    let dest = &destination.0.to_string();
     let mut computed = computed.iter();
     let lengths = dimensions
         .iter()
@@ -118,40 +119,42 @@ pub(crate) fn lower_dynamic_default(
     emit_result(text, dest, start, &dimensions);
 }
 
-/// Stops unless the vector `v{vector}` has the dimensions `declared`.
+/// Stops unless the vector `v{vector}` has the dimensions `declared`; `member`
+/// is the one of an alternative that has them.
 pub(crate) fn lower_check_dimensions(
     text: &mut crate::ir::LlvmModule,
     analysis: &LoweringAnalysis<'_>,
     block_id: BlockId,
     vector: ValueId,
+    member: Option<u32>,
     declared: &[ValueId],
     state: &mut EmissionState,
 ) {
-    let lengths = declared
+    let lengths: Vec<O> = declared
         .iter()
         .map(|id| {
             let tag = format!("check{}", text.fresh_tag());
             emit_length(text, analysis, block_id, &tag, *id, state)
         })
         .collect();
-    let declared = Dimensions::new(text, lengths);
-    let held = O::reg(format!("v{}", vector.0));
-    let held = Dimensions::of(text, &held, declared.lengths.len());
-    dynamic_shapes::emit_same(text, block_id, &declared, &held, state);
+    let Some((held, holds)) = dynamic_buffers::emit_compared(text, analysis, vector, member) else {
+        return;
+    };
+    let held = Dimensions::of(text, &held, lengths.len());
+    dynamic_shapes::emit_same(text, block_id, &lengths, &held, holds, state);
 }
 
-/// `v{destination}`: a copy of the vector value `source`, of type `ty`, in a
+/// `v{dest}`: a copy of the vector value `source`, of type `ty`, in a
 /// buffer of its own. The copy takes the references of the elements it receives.
 pub(crate) fn lower_dynamic_copy(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
-    destination: ValueId,
+    dest: &str,
     source: &O,
     ty: &Type,
     state: &mut EmissionState,
 ) {
-    let dest = destination.0;
     let shape = Shape::of(module, ty);
     let dimensions = Dimensions::of(text, source, dynamic_shapes::rank(ty));
     let extent = dimensions.extent(text);
@@ -200,7 +203,7 @@ pub(crate) fn lower_dynamic_copy(
 fn emit_rows(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
-    dest: u32,
+    dest: &str,
     dimensions: &Dimensions,
     extent: &Extent,
     shape: &Shape,
@@ -210,7 +213,7 @@ fn emit_rows(
     if dimensions.lengths.len() < 2 {
         return leaves.clone();
     }
-    let slot = O::reg(rows_slot(dest));
+    let slot = O::reg(Buffer::rows_slot(dest));
     let previous = format!("dynvecprevrows{dest}");
     text.assign(&previous, I::load(T::Ptr, slot.clone()));
     crate::vectors::free(text, O::reg(previous));
@@ -221,11 +224,6 @@ fn emit_rows(
     text.emit(I::store(T::Ptr, rows.clone(), slot));
     dimensions.emit_nest(text, &rows, leaves, O::null(), shape.slot_bytes());
     rows
-}
-
-/// The slot with the row table that the instruction `dest` owns.
-pub(crate) fn rows_slot(dest: u32) -> String {
-    format!("dynvecrows{dest}")
 }
 
 /// The computed dimension `dim_id` as an `i64`, after the checks that stop the
@@ -317,13 +315,13 @@ fn emit_buffer(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
-    dest: u32,
+    dest: &str,
     shape: &Shape,
     count: &O,
     state: &mut EmissionState,
 ) -> O {
-    let owned_slot = O::reg(format!("dynvecowned{dest}"));
-    let len_slot = O::reg(format!("dynveclen{dest}"));
+    let owned_slot = O::reg(Buffer::elements_slot(dest));
+    let len_slot = O::reg(Buffer::length_slot(dest));
     let previous = format!("dynvecprev{dest}");
     text.assign(&previous, I::load(T::Ptr, owned_slot.clone()));
     let previous = O::reg(previous);
@@ -357,7 +355,7 @@ fn emit_buffer(
 fn emit_defaults(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
-    dest: u32,
+    dest: &str,
     ty: &Type,
     shape: &Shape,
     buf_reg: &O,
@@ -408,7 +406,7 @@ fn emit_defaults(
 }
 
 /// `v{dest}`: the vector value that starts at `start`.
-fn emit_result(text: &mut crate::ir::LlvmModule, dest: u32, start: O, dimensions: &Dimensions) {
+fn emit_result(text: &mut crate::ir::LlvmModule, dest: &str, start: O, dimensions: &Dimensions) {
     let length = format!("dynvecfatlen{dest}");
     let first = dimensions.lengths[0].clone();
     text.assign(&length, I::cast(CastOp::Trunc, T::I64, first, T::I32));

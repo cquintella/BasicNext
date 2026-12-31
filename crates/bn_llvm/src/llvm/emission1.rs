@@ -379,9 +379,12 @@ pub(crate) fn lower_scalar_instruction(
             _ => unreachable!("validated scalar default type"),
         },
         Instruction::CheckDimensions {
-            vector, dimensions, ..
+            vector,
+            member,
+            dimensions,
+            ..
         } => emission1_dynamic::lower_check_dimensions(
-            text, analysis, block_id, *vector, dimensions, state,
+            text, analysis, block_id, *vector, *member, dimensions, state,
         ),
         Instruction::Store {
             symbol,
@@ -561,11 +564,28 @@ pub(crate) fn lower_scalar_instruction(
             text,
             module,
             block_id,
-            *destination,
+            &destination.0.to_string(),
             &O::reg(format!("v{}", source.0)),
             ty,
             state,
         ),
+        Instruction::Copy {
+            destination,
+            source,
+            ty,
+            ..
+        } if crate::dynamic_buffers::has_member(ty) => {
+            crate::dynamic_buffers::lower_alternative_copy(
+                text,
+                module,
+                analysis,
+                block_id,
+                *destination,
+                *source,
+                ty,
+                state,
+            );
+        }
         Instruction::Copy {
             destination,
             source,

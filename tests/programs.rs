@@ -144,7 +144,11 @@ mod task_parity;
 mod temporal_failures;
 #[path = "programs/use_version.rs"]
 mod use_version;
+#[path = "programs/vector_alternatives.rs"]
+mod vector_alternatives;
 #[path = "programs/vector_dimension_literals.rs"]
 mod vector_dimension_literals;
 #[path = "programs/vector_lengths.rs"]
 mod vector_lengths;
+#[path = "programs/vector_rows.rs"]
+mod vector_rows;

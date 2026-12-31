@@ -203,9 +203,21 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
             let tested = rest
                 .trim_end_matches(']')
                 .split("][")
-                .map(str::parse::<u64>)
+                .map(|length| match length {
+                    "" => Ok(bn_types::RUNTIME_DIMENSION),
+                    length => length.parse::<u64>(),
+                })
                 .collect::<Result<Vec<_>, _>>();
-            tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
+            // `[]` leaves the first dimension open.
+            tested.is_ok_and(|tested| {
+                tested.len() == dimensions.len()
+                    && tested.iter().zip(dimensions).enumerate().all(
+                        |(level, (tested, declared))| {
+                            tested == declared
+                                || level == 0 && *tested == bn_types::RUNTIME_DIMENSION
+                        },
+                    )
+            }) && alternative_is(element, name)
         }),
         Type::Pointer { .. } => bn_types::pointers::pointer_member_matches(value_ty, test),
         Type::Function {

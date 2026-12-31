@@ -20,7 +20,9 @@ use runtime_abi::{STR_CMP, STR_EQ};
 
 #[path = "composite_compare.rs"]
 mod composite_compare;
-pub(crate) use composite_compare::{emit_member_equality, emit_value_compare, needs_memcmp};
+pub(crate) use composite_compare::{
+    common_type, emit_member_equality, emit_value_compare, needs_memcmp,
+};
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn emit_runtime_binary(
@@ -212,7 +214,7 @@ pub(crate) fn emit_runtime_binary(
                 operator,
                 left,
                 right,
-                left_ty,
+                &composite_compare::common_type(left_ty, right_ty),
                 state,
             );
         }

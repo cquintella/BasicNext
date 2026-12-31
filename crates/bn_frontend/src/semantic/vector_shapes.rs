@@ -70,39 +70,6 @@ pub(crate) fn pointer_literal_length_mismatch(expected: &Type, actual: &Type) ->
     )
 }
 
-pub(crate) fn vector_shape(expression: &Expression) -> Option<Vec<usize>> {
-    vector_shape_to_depth(expression, usize::MAX)
-}
-
-/// The shape of a bracket literal down to `depth` levels of brackets; the
-/// brackets below that depth belong to the elements (a `STRUCT` literal
-/// inside a vector of `STRUCT`s) and are not measured. `None` when a measured
-/// level is not rectangular.
-pub(crate) fn vector_shape_to_depth(expression: &Expression, depth: usize) -> Option<Vec<usize>> {
-    let ExpressionKind::Vector { values } = &expression.kind else {
-        return Some(Vec::new());
-    };
-    if depth == 0 {
-        return Some(Vec::new());
-    }
-    let mut element_shape = None;
-    for value in values {
-        let shape = vector_shape_to_depth(value, depth - 1)?;
-        if let Some(expected) = &element_shape {
-            if expected != &shape {
-                return None;
-            }
-        } else {
-            element_shape = Some(shape);
-        }
-    }
-    let mut shape = vec![values.len()];
-    if let Some(element_shape) = element_shape {
-        shape.extend(element_shape);
-    }
-    Some(shape)
-}
-
 /// Whether `actual` is a numeric vector or region that a native member reads
 /// as `FLOAT`: it receives the element type with the vector and converts each
 /// element itself (the "Vector parameters" rule of the library contracts). A

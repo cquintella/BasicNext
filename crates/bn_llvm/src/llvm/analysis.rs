@@ -264,7 +264,7 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::Copy {
                     destination, ty, ..
-                } if vectors::is_dynamic_vector(ty) => {
+                } if vectors::is_dynamic_vector(ty) || crate::dynamic_buffers::has_member(ty) => {
                     uses_heap = true;
                     intrinsics.insert(crate::runtime_abi::memmove());
                     dynamic_vector_buffers.insert(*destination);
@@ -567,8 +567,8 @@ pub(crate) fn analyze_function<'a>(
                 ty,
                 ..
             } = instruction
-                && previous.is_none()
-                && vectors::is_dynamic_vector(ty)
+                && (previous.is_none() && vectors::is_dynamic_vector(ty)
+                    || crate::dynamic_buffers::has_member(ty))
                 && (!dynamic_vector_buffers.contains(value)
                     || !dynamic_vector_targets.insert(*value))
             {

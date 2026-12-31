@@ -522,7 +522,8 @@ impl Executor<'_, '_> {
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                set(values, *destination, Value::vector(vector));
+                super::vector_shapes::check_rows(ty, &vector, *span)?;
+                set(values, *destination, Value::vector_of(ty, vector));
             }
             Instruction::Index {
                 destination,
@@ -875,6 +876,7 @@ impl Executor<'_, '_> {
             }
             Instruction::CheckDimensions {
                 vector,
+                member,
                 dimensions,
                 span,
             } => {
@@ -882,11 +884,12 @@ impl Executor<'_, '_> {
                     .iter()
                     .map(|id| super::vector_shapes::dimension(values.get(*id), *span))
                     .collect::<Result<Vec<_>, _>>()?;
-                super::vector_shapes::check_declared(
-                    value(values, *vector, *span)?,
-                    &declared,
-                    *span,
-                )?;
+                let held = value(values, *vector, *span)?;
+                if member.is_none_or(|member| {
+                    super::vector_shapes::holds_member(held, member, declared.len())
+                }) {
+                    super::vector_shapes::check_declared(held, &declared, *span)?;
+                }
             }
             Instruction::EnsureClass { class, span } => self.ensure_class(class, *span)?,
             Instruction::LoadStatic {
