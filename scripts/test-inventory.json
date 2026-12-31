@@ -1720,7 +1720,7 @@
     "bn::test/values::vector_matrix::elements_in_every_place_match_the_rules_on_three_modes",
     "bn::test/values::vector_matrix::dimensions_ranks_and_lengths_are_covered_for_every_operation",
     "bn::test/values::vector_matrix::session_turn_cells_match_the_rules_in_bnr",
-    "bn::test/values::vector_matrix::every_known_failure_names_its_issue",
+    "bn::test/values::vector_matrix::every_known_failure_states_its_reason",
     "bn::test/values::vector_matrix::a_planted_wrong_copy_is_reported_on_every_mode",
     "bn::test/values::vector_matrix::address_sanitizer_finds_no_fault_in_the_matrix",
     "bn::test/values::vector_matrix::the_sanitizer_reports_a_generated_read_of_a_released_buffer",

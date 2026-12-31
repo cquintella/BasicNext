@@ -25,8 +25,8 @@ use support::{
     run,
 };
 
-/// Cells a mode does not run as the rules define, each with the issue that
-/// owns it. A ratchet: remove a cell when it passes; never add one to make a
+/// Cells a mode does not run as the rules define, each with what it
+/// does instead. A ratchet: remove a cell when it passes; never add one to make a
 /// test green.
 const KNOWN_BNI_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_FAILURES: KnownFailures = &[
@@ -43,29 +43,44 @@ const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
     ("element Point / alternative", "TYPE_MISMATCH"),
 ];
 
-/// Known `LeakSanitizer` failures of the matrix, each owned by B664.
+/// Known `LeakSanitizer` failures of the matrix: the class frees no such field.
 const KNOWN_LEAK_FAILURES: KnownFailures = &[
     ("element Point / field class", "LeakSanitizer"),
     ("element Bag / field class", "LeakSanitizer"),
 ];
 
-/// The open issue that owns each known failure of the matrix (a cell is one
-/// known failure when any mode lists it). The test below refuses a ratchet
-/// entry without an issue and an issue without its entry.
-const KNOWN_ISSUES: &[(&str, &str)] = &[
-    ("store-element / alternative", "B648"),
-    ("store-row / alternative", "B648"),
-    ("destructure / session", "B663"),
-    ("element INT16 / alternative", "B662"),
-    ("element Point / alternative", "B662"),
-    ("element Point / field class", "B664"),
-    ("element Bag / field class", "B664"),
-    ("computed declare / session", "B646"),
-    ("computed default / session", "B646"),
-    ("computed assign / session", "B646"),
-    ("computed two dimensions / session", "B646"),
-    ("computed n changes after LET / session", "B646"),
-    ("computed alternative / session", "B646"),
+const STORE_THROUGH_ALTERNATIVE: &str =
+    "bnc stores no element or row through a narrowed alternative";
+const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
+const LITERAL_IN_ALTERNATIVE: &str =
+    "a literal takes its type from its elements in an alternative destination";
+const STRUCT_VECTOR_FIELD: &str =
+    "bnc does not free a class field that is a vector of STRUCT values";
+const COMPUTED_LENGTH_IN_SESSION: &str = "a session does not keep the computed length of a vector";
+
+/// Why each known failure of the matrix is there (a cell is one known failure
+/// when any mode lists it). The test below refuses a ratchet entry without a
+/// reason and a reason without its entry.
+const KNOWN_REASONS: &[(&str, &str)] = &[
+    ("store-element / alternative", STORE_THROUGH_ALTERNATIVE),
+    ("store-row / alternative", STORE_THROUGH_ALTERNATIVE),
+    ("destructure / session", DESTRUCTURED_NAMES),
+    ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
+    ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
+    ("element Point / field class", STRUCT_VECTOR_FIELD),
+    ("element Bag / field class", STRUCT_VECTOR_FIELD),
+    ("computed declare / session", COMPUTED_LENGTH_IN_SESSION),
+    ("computed default / session", COMPUTED_LENGTH_IN_SESSION),
+    ("computed assign / session", COMPUTED_LENGTH_IN_SESSION),
+    (
+        "computed two dimensions / session",
+        COMPUTED_LENGTH_IN_SESSION,
+    ),
+    (
+        "computed n changes after LET / session",
+        COMPUTED_LENGTH_IN_SESSION,
+    ),
+    ("computed alternative / session", COMPUTED_LENGTH_IN_SESSION),
 ];
 
 /// Session cells: `bnr` input lines and the exact standard output.
@@ -201,7 +216,7 @@ const KNOWN_SESSION_FAILURES: KnownFailures = &[
 ];
 
 #[test]
-fn every_known_failure_names_its_issue() {
+fn every_known_failure_states_its_reason() {
     let known = [
         KNOWN_BNI_FAILURES,
         KNOWN_BNC_FAILURES,
@@ -216,9 +231,9 @@ fn every_known_failure_names_its_issue() {
             cells.insert(*cell);
         }
     }
-    let issues: std::collections::BTreeSet<&str> =
-        KNOWN_ISSUES.iter().map(|(cell, _)| *cell).collect();
-    assert_eq!(cells, issues, "every ratchet entry names one open issue");
+    let reasons: std::collections::BTreeSet<&str> =
+        KNOWN_REASONS.iter().map(|(cell, _)| *cell).collect();
+    assert_eq!(cells, reasons, "every ratchet entry has one reason");
 }
 
 fn session_cells() -> Vec<Cell> {

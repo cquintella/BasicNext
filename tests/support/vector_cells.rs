@@ -30,7 +30,7 @@ pub struct Element {
     expr: &'static str,
     expected: &'static str,
     /// A bracket literal of this element is refused in an alternative
-    /// destination (B659); the cell initializes from a variable instead.
+    /// destination; the cell initializes from a variable instead.
     literal_in_alt: bool,
 }
 
