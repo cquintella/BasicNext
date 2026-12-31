@@ -330,3 +330,17 @@ pub(crate) fn typeof_name(ty: &Type) -> String {
         other => display(other),
     }
 }
+
+/// The element of `POINTER TO T OR NULL`, the only alternative that indexes
+/// before `IS` narrows it.
+pub(crate) fn nullable_region_element(members: &[Type]) -> Option<&Type> {
+    match members {
+        [Type::Pointer { element, .. }, Type::Null]
+        | [Type::Null, Type::Pointer { element, .. }]
+            if !is_void(element) =>
+        {
+            Some(element)
+        }
+        _ => None,
+    }
+}

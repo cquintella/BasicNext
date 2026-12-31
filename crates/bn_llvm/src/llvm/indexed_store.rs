@@ -49,13 +49,20 @@ pub(crate) fn emit_region_place_set_index(
     let value_op = coerce_to_type(text, module, value, value_ty, elem_ty);
     let ok = take_continuation(block_id, state);
     let llvm_elem = llvm_type(elem_ty).expect("validated indexed-store element");
-    if let Some(member) = slot_ty.and_then(crate::layout::general_region_member) {
+    if let Some(member) =
+        slot_ty.and_then(|slot| crate::layout::general_region_member(slot, elem_ty))
+    {
         let raw = format!("setgen{tag}");
         text.assign(
             &raw,
             I::load(crate::general_alternative::layout(), place.clone()),
         );
-        crate::general_alternative::extract(text, &format!("setfat{tag}"), &O::reg(raw), member);
+        crate::general_alternative::extract_region(
+            text,
+            &format!("setfat{tag}"),
+            &O::reg(raw),
+            member,
+        );
     } else {
         text.assign(format!("setfat{tag}"), I::load(vector_ty(), place.clone()));
     }

@@ -848,4 +848,4 @@ pub(crate) fn narrow_layout(
 
 #[path = "general_alternative/emission.rs"]
 mod emission;
-pub(crate) use emission::{emit_is, extract};
+pub(crate) use emission::{emit_is, extract, extract_region};

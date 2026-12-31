@@ -47,11 +47,9 @@ fn field_destination(
 }
 
 /// A field whose indexed store writes through a pointer region: a native
-/// pointer, a region alternative or the general alternative's region member.
+/// pointer or `POINTER TO T OR NULL`.
 fn is_region_place_field(ty: &Type) -> bool {
-    is_native_pointer(ty)
-        || is_region_alternative(ty)
-        || crate::layout::general_region_member(ty).is_some()
+    is_native_pointer(ty) || is_region_alternative(ty)
 }
 
 #[allow(clippy::too_many_arguments)]

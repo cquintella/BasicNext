@@ -108,6 +108,8 @@ mod nesting_limits;
 mod parity;
 #[path = "programs/parity_regressions.rs"]
 mod parity_regressions;
+#[path = "programs/pointer_alternative_index.rs"]
+mod pointer_alternative_index;
 #[path = "programs/pointer_vector_or_error.rs"]
 mod pointer_vector_or_error;
 #[path = "programs/print_vectors.rs"]

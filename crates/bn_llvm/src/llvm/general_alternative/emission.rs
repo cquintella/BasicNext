@@ -194,6 +194,43 @@ pub(crate) fn extract(
     }
 }
 
+/// As [`extract`] for the region `member`, with a null pointer when the value
+/// holds another member, so that the region check of an indexed store stops
+/// the program instead of writing through the other member's payload.
+pub(crate) fn extract_region(
+    text: &mut crate::ir::LlvmModule,
+    dest: &str,
+    operand: &LlvmOperand,
+    member: &Type,
+) {
+    let reg = |suffix: &str| format!("{dest}_{suffix}");
+    extract(text, &reg("held"), operand, member);
+    text.assign(reg("tag"), LlvmInst::extract(layout(), operand.clone(), 0));
+    text.assign(
+        reg("isregion"),
+        LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+    );
+    text.assign(
+        reg("pointer"),
+        LlvmInst::select(
+            LlvmOperand::reg(reg("isregion")),
+            Ptr,
+            LlvmOperand::reg(reg("held_vecptr")),
+            LlvmOperand::null(),
+        ),
+    );
+    text.assign(
+        dest,
+        LlvmInst::insert(
+            crate::layout::vector_ty(),
+            LlvmOperand::reg(reg("held")),
+            Ptr,
+            LlvmOperand::reg(reg("pointer")),
+            0,
+        ),
+    );
+}
+
 /// The member `IS test` names, if the alternative has it.
 fn tested_member<'a>(members: &'a [Type], test: &str, test_ty: &Type) -> Option<&'a Type> {
     members.iter().find(|member| {

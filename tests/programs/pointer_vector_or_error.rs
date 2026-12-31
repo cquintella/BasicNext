@@ -367,10 +367,12 @@ END CLASS
 
 FUNCTION Start() AS VOID
     LET box AS Box = NEW Box()
-    IF box.cells IS POINTER TO INTEGER[] THEN
-        box.cells[0] = 4
-        box.cells[1] = 5
-        PRINT box.cells[0], box.cells[1]
+    IF box.cells IS POINTER TO INTEGER[] AS cells THEN
+        cells[0] = 4
+        cells[1] = 5
+    END IF
+    IF box.cells IS POINTER TO INTEGER[] AS stored THEN
+        PRINT stored[0], stored[1]
     END IF
 END FUNCTION
 ";

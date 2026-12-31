@@ -152,10 +152,10 @@ pub(crate) fn lower_access_emission(
                     value_ty,
                     ty,
                     *previous,
-                    if slot_ty.is_some_and(|ty| {
-                        is_native_pointer(ty)
-                            || is_region_alternative(ty)
-                            || crate::layout::general_region_member(ty).is_some()
+                    if slot_ty.is_some_and(|slot| {
+                        is_native_pointer(slot)
+                            || is_region_alternative(slot)
+                            || crate::layout::general_region_member(slot, ty).is_some()
                     }) {
                         "region"
                     } else {
@@ -185,11 +185,11 @@ pub(crate) fn lower_access_emission(
             index,
             ty,
             ..
-        } if analysis.values.get(object).is_some_and(|ty| {
-            is_native_vector(ty)
-                || is_native_pointer(ty)
-                || is_region_alternative(ty)
-                || crate::layout::general_region_member(ty).is_some()
+        } if analysis.values.get(object).is_some_and(|held| {
+            is_native_vector(held)
+                || is_native_pointer(held)
+                || is_region_alternative(held)
+                || crate::layout::general_region_member(held, ty).is_some()
         }) =>
         {
             block_state.constants.remove(destination);
@@ -201,27 +201,17 @@ pub(crate) fn lower_access_emission(
                 .values
                 .get(object)
                 .expect("validated indexed object type");
-            let general_member = crate::layout::general_region_member(object_ty).cloned();
-            let context = if general_member.is_some()
-                || is_native_pointer(object_ty)
-                || is_region_alternative(object_ty)
-            {
-                "region"
-            } else {
-                "vector"
-            };
-            let fat_pointer = if let Some(member) = &general_member {
-                let name = format!("genidx{}", destination.0);
-                crate::general_alternative::extract(
-                    text,
-                    &name,
-                    &O::reg(format!("v{}", object.0)),
-                    member,
-                );
-                O::reg(name)
-            } else {
-                O::reg(format!("v{}", object.0))
-            };
+            let held = O::reg(format!("v{}", object.0));
+            let (fat_pointer, context) =
+                if let Some(member) = crate::layout::general_region_member(object_ty, ty) {
+                    let name = format!("genidx{}", destination.0);
+                    crate::general_alternative::extract_region(text, &name, &held, member);
+                    (O::reg(name), "region")
+                } else if is_native_pointer(object_ty) || is_region_alternative(object_ty) {
+                    (held, "region")
+                } else {
+                    (held, "vector")
+                };
             emit_vector_index(
                 text,
                 block_id,

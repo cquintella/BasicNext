@@ -205,7 +205,7 @@ pub(crate) fn validate_instruction(
                 || values.get(object).is_some_and(is_region_alternative)
                 || values
                     .get(object)
-                    .is_some_and(|ty| crate::layout::general_region_member(ty).is_some()))
+                    .is_some_and(|held| crate::layout::general_region_member(held, ty).is_some()))
                 && values.get(index).and_then(llvm_type).is_some()
                 && llvm_type(ty).is_some()
         }
@@ -286,7 +286,7 @@ pub(crate) fn validate_instruction(
                         indices.len() == 1
                             && (is_native_pointer(container)
                                 || is_region_alternative(container)
-                                || crate::layout::general_region_member(container).is_some())
+                                || crate::layout::general_region_member(container, ty).is_some())
                     }
                 })
                 && indices
@@ -312,11 +312,9 @@ pub(crate) fn validate_instruction(
             let receiver_supported = symbols.get(symbol).and_then(llvm_type) == Some(LlvmType::Ptr)
                 || function.is_first_parameter(*symbol);
             let region_store = indices.len() == 1
-                && field_ty.as_ref().is_some_and(|field| {
-                    is_native_pointer(field)
-                        || is_region_alternative(field)
-                        || crate::layout::general_region_member(field).is_some()
-                });
+                && field_ty
+                    .as_ref()
+                    .is_some_and(|field| is_native_pointer(field) || is_region_alternative(field));
             receiver_supported
                 && (region_store
                     || field_ty.as_ref().is_some_and(|field| {

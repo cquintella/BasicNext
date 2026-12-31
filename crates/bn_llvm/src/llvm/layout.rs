@@ -650,14 +650,20 @@ pub(crate) fn opaque_pointer_member(member: &Type) -> bool {
     )
 }
 
-/// The `POINTER TO T[]` member of a general alternative (`{ i32, ptr, i64 }`),
-/// when a narrowed local is mutated by `SetIndex`.
-pub(crate) fn general_region_member(ty: &Type) -> Option<&Type> {
+/// The `POINTER TO T[]` member of a general alternative (`{ i32, ptr, i64 }`)
+/// whose element is `element`, when a narrowed local is mutated by `SetIndex`:
+/// the slot keeps the whole alternative.
+pub(crate) fn general_region_member<'a>(ty: &'a Type, element: &Type) -> Option<&'a Type> {
     let Type::Alternative(members) = ty else {
         return None;
     };
     (AlternativeLayout::of(members) == Some(AlternativeLayout::General))
-        .then(|| members.iter().find(|member| region_member(member)))
+        .then(|| {
+            members.iter().find(|member| {
+                region_member(member)
+                    && matches!(member, Type::Pointer { element: held, .. } if **held == *element)
+            })
+        })
         .flatten()
 }
 
