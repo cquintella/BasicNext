@@ -22,22 +22,36 @@ mod grammar_checker;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
     fs,
-    path::{Path, PathBuf},
 };
 
 use bn_frontend::{lexer::lex, parser::parse, source::SourceFile};
 use grammar_checker::{
     cfg::{Cfg, Terminal},
-    check_snippet,
+    check_snippet, earley,
     earley::ParseCount,
-    ebnf::EbnfGrammar,
+    ebnf::{EbnfExpr, EbnfGrammar},
     load_normative_cfg,
-    lr::{ConflictKind, analyze_lalr1, search_conflict_witnesses},
+    lr::{WitnessSearch, analyze_lalr1, search_conflict_witnesses},
     map_tokens,
+    sentences::{bn_files, sentence_of_each_production, source_of},
 };
-use support::workspace_root;
+use support::{bni, workspace_root};
+
+const INVALID: &str = "tests/grammar/invalid";
+const VALID: &str = "tests/grammar/valid";
+
+/// Rules of the lexical grammar that no syntax rule names.
+const LEXICAL_ROOTS: [&str; 4] = ["reserved-word", "line-comment", "block-comment", "newline"];
+
+/// Token names that the lexer gives and the EBNF does not define as rules.
+const TOKENS: [&str; 2] = ["EOF", "NEWLINE"];
+
+/// Files of `INVALID` that only one of the two refuses as syntax. Semantic
+/// analysis refuses the first two, and explains them better.
+const PARSER_ACCEPTS: [&str; 2] = ["host-args-index-assignment.bn", "variable-length-vector.bn"];
+/// The capital letter of a HOST capability is a rule of host.md.
+const EBNF_ACCEPTS: [&str; 1] = ["host-capability-lowercase.bn"];
 
 #[test]
 fn parses_normative_ebnf_and_computes_first_follow_and_lalr1() {
@@ -70,7 +84,8 @@ fn parses_normative_ebnf_and_computes_first_follow_and_lalr1() {
     );
     assert!(
         !analysis.conflicts.is_empty(),
-        "current 0.7.ebnf has known ambiguities and must report LALR(1) conflicts"
+        "0.7.ebnf needs more than one token of lookahead in places, so the analyzer must \
+         report LALR(1) conflicts; a conflict is not an ambiguity"
     );
 }
 
@@ -127,7 +142,7 @@ fn earley_checker_detects_planted_ambiguity_and_verifies_unambiguous_controls() 
 }
 
 #[test]
-fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
+fn snippets_derive_uniquely_or_are_rejected_by_the_normative_ebnf() {
     let (_, cfg) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
 
     for (rule, snippet) in [
@@ -219,264 +234,291 @@ fn reproduces_known_ambiguity_witnesses_in_current_ebnf() {
     }
 }
 
-struct CorpusSweep {
-    valid_unique: usize,
-    valid_ambiguous: Vec<(String, String)>,
-    valid_ebnf_rejected: Vec<(String, String)>,
-    valid_parser_rejected: Vec<String>,
-    invalid_parser_accepts_ebnf_rejects: Vec<String>,
-    invalid_ebnf_accepts_parser_rejects: Vec<String>,
-    invalid_ebnf_ambiguous: Vec<(String, String)>,
-}
-
-fn sweep_corpus(root: &Path, cfg: &Cfg, source_file: usize) -> CorpusSweep {
-    let mut sweep = CorpusSweep {
-        valid_unique: 0,
-        valid_ambiguous: Vec::new(),
-        valid_ebnf_rejected: Vec::new(),
-        valid_parser_rejected: Vec::new(),
-        invalid_parser_accepts_ebnf_rejects: Vec::new(),
-        invalid_ebnf_accepts_parser_rejects: Vec::new(),
-        invalid_ebnf_ambiguous: Vec::new(),
-    };
-    for path in bn_files(&root.join("tests/grammar/valid")) {
-        let rel = path
-            .strip_prefix(root)
-            .expect("strip root")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let src = fs::read_to_string(&path).expect("read valid fixture");
-        let sf = SourceFile::new(&rel, &src);
-        let tokens = lex(&sf).expect("valid fixture lexes");
-        if parse(&tokens).is_err() {
-            sweep.valid_parser_rejected.push(rel.clone());
-        }
-        match map_tokens(cfg, &tokens) {
-            Err(err) => sweep.valid_ebnf_rejected.push((rel, err)),
-            Ok(mapped) => match grammar_checker::earley::parse_count(cfg, source_file, &mapped) {
-                ParseCount::Unique => sweep.valid_unique += 1,
-                ParseCount::Ambiguous { witness } => sweep.valid_ambiguous.push((rel, witness)),
-                ParseCount::Rejected { furthest_token } => {
-                    let at = tokens.get(furthest_token).map_or_else(
-                        || "EOF".to_owned(),
-                        |t| format!("{:?}@{:?}", t.kind, t.span),
-                    );
-                    sweep
-                        .valid_ebnf_rejected
-                        .push((rel, format!("rejected near token {furthest_token}: {at}")));
-                }
-            },
-        }
-    }
-    for path in bn_files(&root.join("tests/grammar/invalid")) {
-        let rel = path
-            .strip_prefix(root)
-            .expect("strip root")
-            .to_string_lossy()
-            .replace('\\', "/");
-        let src = fs::read_to_string(&path).expect("read invalid fixture");
-        let sf = SourceFile::new(&rel, &src);
-        let Ok(tokens) = lex(&sf) else { continue };
-        let parser_ok = parse(&tokens).is_ok();
-        let ebnf_res = map_tokens(cfg, &tokens)
-            .ok()
-            .map(|mapped| grammar_checker::earley::parse_count(cfg, source_file, &mapped));
-        match (parser_ok, ebnf_res) {
-            (true, Some(ParseCount::Rejected { .. }) | None) => {
-                sweep.invalid_parser_accepts_ebnf_rejects.push(rel);
-            }
-            (false, Some(ParseCount::Unique)) => {
-                sweep.invalid_ebnf_accepts_parser_rejects.push(rel);
-            }
-            (false, Some(ParseCount::Ambiguous { witness })) => {
-                sweep
-                    .invalid_ebnf_accepts_parser_rejects
-                    .push(format!("{rel} (ambiguous: {witness})"));
-            }
-            (true, Some(ParseCount::Ambiguous { witness })) => {
-                sweep.invalid_ebnf_ambiguous.push((rel, witness));
-            }
-            _ => {}
-        }
-    }
-    sweep
-}
-
-fn format_report(
-    cfg: &Cfg,
-    analysis: &grammar_checker::lr::LrAnalysis,
-    auto_witnesses: &[grammar_checker::lr::AmbiguityWitness],
-    sweep: &CorpusSweep,
-) -> String {
-    let mut by_family: BTreeMap<Vec<String>, BTreeSet<String>> = BTreeMap::new();
-    let mut sr_count = 0usize;
-    let mut rr_count = 0usize;
-    for conflict in &analysis.conflicts {
-        match conflict.kind {
-            ConflictKind::ShiftReduce { .. } => sr_count += 1,
-            ConflictKind::ReduceReduce { .. } => rr_count += 1,
-        }
-        let key: Vec<String> = conflict.origin_rules.iter().cloned().collect();
-        by_family
-            .entry(key)
-            .or_default()
-            .insert(cfg.term_label(conflict.lookahead));
-    }
-    let mut report = String::new();
-    let _ = writeln!(report, "# Automated 0.7.ebnf Inventory Report\n");
-    let _ = writeln!(
-        report,
-        "- LR(0) states: {}\n- LALR(1) conflicts: {} ({} shift/reduce, {} reduce/reduce)\n- Conflict families: {}\n",
-        analysis.state_count,
-        analysis.conflicts.len(),
-        sr_count,
-        rr_count,
-        by_family.len()
-    );
-    let _ = writeln!(report, "## LALR(1) conflict families\n");
-    for (rules, lookaheads) in &by_family {
-        let la: Vec<&str> = lookaheads.iter().map(String::as_str).collect();
-        let _ = writeln!(report, "- `{}` on [{}]", rules.join(", "), la.join(", "));
-    }
-    let _ = writeln!(
-        report,
-        "\n## Automated conflict-guided witnesses ({})\n",
-        auto_witnesses.len()
-    );
-    for w in auto_witnesses {
-        let rules: Vec<&str> = w.origin_rules.iter().map(String::as_str).collect();
-        let _ = writeln!(report, "- `{}`: {}", rules.join(", "), w.detail);
-    }
-    let _ = writeln!(
-        report,
-        "\n## Valid corpus sweep (`tests/grammar/valid`)\n- Unique: {}\n- Ambiguous: {}\n- EBNF-rejected: {}\n- Parser-rejected: {}\n",
-        sweep.valid_unique,
-        sweep.valid_ambiguous.len(),
-        sweep.valid_ebnf_rejected.len(),
-        sweep.valid_parser_rejected.len()
-    );
-    for (file, detail) in &sweep.valid_ambiguous {
-        let _ = writeln!(report, "- AMBIGUOUS `{file}`: {detail}");
-    }
-    for (file, detail) in &sweep.valid_ebnf_rejected {
-        let _ = writeln!(report, "- EBNF-REJECTED `{file}`: {detail}");
-    }
-    for file in &sweep.valid_parser_rejected {
-        let _ = writeln!(report, "- PARSER-REJECTED `{file}`");
-    }
-    let _ = writeln!(
-        report,
-        "\n## Invalid corpus EBNF-vs-parser divergences (`tests/grammar/invalid`)\n"
-    );
-    for file in &sweep.invalid_parser_accepts_ebnf_rejects {
-        let _ = writeln!(report, "- PARSER-ACCEPTS / EBNF-REJECTS `{file}`");
-    }
-    for file in &sweep.invalid_ebnf_accepts_parser_rejects {
-        let _ = writeln!(report, "- EBNF-ACCEPTS / PARSER-REJECTS `{file}`");
-    }
-    for (file, detail) in &sweep.invalid_ebnf_ambiguous {
-        let _ = writeln!(report, "- BOTH-ACCEPT / EBNF-AMBIGUOUS `{file}`: {detail}");
-    }
-    report
+/// The witness search on a small grammar, all of whose conflicts it must try.
+fn searched(source: &str) -> WitnessSearch {
+    let grammar = EbnfGrammar::parse(source).expect("parse a small EBNF");
+    let cfg = Cfg::from_ebnf(&grammar, "start", &[], &[]).expect("compile a small CFG");
+    let start = cfg.nt_ids["start"];
+    let analysis = analyze_lalr1(&cfg, start);
+    let search = search_conflict_witnesses(&cfg, start, &analysis);
+    assert!(!search.tried.is_empty(), "no conflict in {source}");
+    assert!(search.tried.iter().all(|&tried| tried > 0), "{source}");
+    search
 }
 
 #[test]
-fn grammar_inventory_report() {
-    let root = workspace_root();
-    let (_, cfg) = load_normative_cfg(&root).expect("load 0.7.ebnf");
-    let source_file = cfg.nt_ids["source-file"];
-    let analysis = analyze_lalr1(&cfg, source_file);
-    let auto_witnesses = search_conflict_witnesses(&cfg, source_file, &analysis);
-    let sweep = sweep_corpus(&root, &cfg, source_file);
-
-    if let Ok(out_path) = std::env::var("BN_GRAMMAR_REPORT") {
-        let mut report = format_report(&cfg, &analysis, &auto_witnesses, &sweep);
-        if let Ok(extra) = std::env::var("BN_GRAMMAR_EXTRA_DIRS") {
-            let _ = writeln!(report, "\n## Extra directory sweep\n");
-            for dir in extra.split(':').filter(|s| !s.is_empty()) {
-                let mut ok = 0usize;
-                let mut ambig = Vec::new();
-                let mut rej = Vec::new();
-                for path in bn_files(Path::new(dir)) {
-                    let label = path.to_string_lossy().replace('\\', "/");
-                    let src = fs::read_to_string(&path).expect("read extra bn");
-                    let sf = SourceFile::new(&label, &src);
-                    let Ok(tokens) = lex(&sf) else { continue };
-                    if parse(&tokens).is_err() {
-                        continue;
-                    }
-                    match map_tokens(&cfg, &tokens) {
-                        Err(err) => rej.push((label, err)),
-                        Ok(mapped) => {
-                            match grammar_checker::earley::parse_count(&cfg, source_file, &mapped) {
-                                ParseCount::Unique => ok += 1,
-                                ParseCount::Ambiguous { witness } => ambig.push((label, witness)),
-                                ParseCount::Rejected { furthest_token } => {
-                                    let at = tokens.get(furthest_token).map_or_else(
-                                        || "EOF".to_owned(),
-                                        |t| format!("{:?}@{:?}", t.kind, t.span),
-                                    );
-                                    rej.push((
-                                        label,
-                                        format!("rejected near token {furthest_token}: {at}"),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                let _ = writeln!(
-                    report,
-                    "### `{dir}`: unique={ok}, ambiguous={}, rejected={}",
-                    ambig.len(),
-                    rej.len()
-                );
-                for (f, w) in ambig {
-                    let _ = writeln!(report, "- AMBIGUOUS `{f}`: {w}");
-                }
-                for (f, r) in rej {
-                    let _ = writeln!(report, "- EBNF-REJECTED `{f}`: {r}");
-                }
-            }
-        }
-        fs::write(&out_path, report).expect("write BN_GRAMMAR_REPORT");
+fn the_witness_search_finds_planted_ambiguities_and_clears_other_conflicts() {
+    for ambiguous in [
+        r#"start = expr EOF ; expr = expr "+" expr | "a" ;"#,
+        r#"start = expr ; expr = expr "+" expr | "a" ;"#,
+        r#"start = ( one | two ) EOF ; one = "a" ; two = "a" ;"#,
+        r#"start = stmt EOF ; stmt = "if" stmt | "if" stmt "else" stmt | "s" ;"#,
+        r#"start = "b" { stmt } "e" EOF ; stmt = "p" expr ";" ; expr = expr "-" expr | "n" ;"#,
+    ] {
+        assert!(!searched(ambiguous).witnesses.is_empty(), "{ambiguous}");
     }
-
-    assert!(
-        sweep.valid_ambiguous.is_empty(),
-        "valid corpus files still ambiguous under 0.7.ebnf: {:?}",
-        sweep.valid_ambiguous
-    );
-    assert!(
-        sweep.valid_ebnf_rejected.is_empty(),
-        "valid corpus files rejected by 0.7.ebnf: {:?}",
-        sweep.valid_ebnf_rejected
-    );
-    assert!(
-        sweep.valid_unique >= 240,
-        "expected >= 240 valid corpus files to derive uniquely, got {}",
-        sweep.valid_unique
-    );
-    assert!(
-        sweep.valid_parser_rejected.is_empty(),
-        "valid corpus files rejected by parser: {:?}",
-        sweep.valid_parser_rejected
-    );
+    let two_tokens = r#"start = one "x" "y" EOF | two "x" "z" EOF ; one = "a" ; two = "a" ;"#;
+    assert!(searched(two_tokens).witnesses.is_empty());
 }
 
-fn bn_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let Ok(entries) = fs::read_dir(dir) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            out.extend(bn_files(&path));
-        } else if path.extension().is_some_and(|e| e == "bn") {
-            out.push(path);
+#[test]
+fn no_conflict_of_the_normative_ebnf_is_an_ambiguity() {
+    let (_, cfg) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
+    let start = cfg.nt_ids["source-file"];
+    let analysis = analyze_lalr1(&cfg, start);
+    let search = search_conflict_witnesses(&cfg, start, &analysis);
+    for (conflict, tried) in analysis.conflicts.iter().zip(&search.tried) {
+        assert!(*tried > 0, "no sentence reaches {conflict:?}");
+    }
+    let found: Vec<String> = search
+        .witnesses
+        .iter()
+        .map(|w| format!("{:?}: {}", w.origin_rules, w.detail))
+        .collect();
+    assert!(found.is_empty(), "ambiguous: {found:#?}");
+}
+
+fn names(expression: &EbnfExpr, found: &mut BTreeSet<String>) {
+    match expression {
+        EbnfExpr::Alt(items) | EbnfExpr::Seq(items) => {
+            for item in items {
+                names(item, found);
+            }
+        }
+        EbnfExpr::Opt(inner) | EbnfExpr::Rep(inner) => names(inner, found),
+        EbnfExpr::Nonterminal(name) => {
+            found.insert(name.clone());
+        }
+        EbnfExpr::Terminal(_) | EbnfExpr::Range(..) | EbnfExpr::Special(_) => {}
+    }
+}
+
+#[test]
+fn every_rule_of_the_normative_ebnf_is_reached_and_defined() {
+    let (ebnf, _) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
+    let mut reached = BTreeSet::new();
+    let mut undefined = BTreeSet::new();
+    let mut pending: Vec<String> = ["source-file"]
+        .iter()
+        .chain(&LEXICAL_ROOTS)
+        .map(|&name| name.to_owned())
+        .collect();
+    while let Some(name) = pending.pop() {
+        let Some(&rule) = ebnf.by_name.get(&name) else {
+            undefined.insert(name);
+            continue;
+        };
+        if reached.insert(name) {
+            let mut named = BTreeSet::new();
+            names(&ebnf.rules[rule].expr, &mut named);
+            pending.extend(named);
         }
     }
-    out.sort();
-    out
+    assert_eq!(undefined, TOKENS.map(str::to_owned).into(), "undefined");
+    let orphans: Vec<&String> = ebnf
+        .by_name
+        .keys()
+        .filter(|&n| !reached.contains(n))
+        .collect();
+    assert!(orphans.is_empty(), "no rule names {orphans:?}");
+}
+
+/// A production without the numbers of its helper rules, which change with
+/// every edit of the grammar.
+fn stable_name(cfg: &Cfg, rule: usize) -> String {
+    let mut name = String::new();
+    let mut helper = false;
+    for character in cfg.format_rule(rule).chars() {
+        helper = character == '$' || (helper && character.is_ascii_alphanumeric());
+        if !(helper && character.is_ascii_digit()) {
+            name.push(character);
+        }
+    }
+    name
+}
+
+/// Refusals of the parser that the EBNF does not state: rule and message.
+const PARSER_REFUSES: &[(&str, &str)] = &[
+    // ASYNC FUNCTION is to leave the language; no class has ever had one.
+    ("async-method-declaration", "expected punctuation"),
+    ("class-member", "expected punctuation"),
+    // What a CONST without AS may infer.
+    ("const-declaration", CONST_INFERENCE),
+    ("simple-statement", CONST_INFERENCE),
+    ("literal", CONST_LITERAL),
+    ("special-float-literal", CONST_LITERAL),
+    (
+        "let-declaration",
+        "initializer count must match binding count",
+    ),
+];
+const CONST_INFERENCE: &str =
+    "CONST inference supports only BOOLEAN, INTEGER, FLOAT, and STRING literals";
+const CONST_LITERAL: &str = "CONST inference does not support this literal; use AS TYPE";
+
+#[test]
+fn the_parser_and_the_ebnf_agree_on_a_sentence_of_each_production() {
+    let (_, cfg) = load_normative_cfg(&workspace_root()).expect("load 0.7.ebnf");
+    let start = cfg.nt_ids["source-file"];
+    let mut refused = BTreeSet::new();
+    for (rule, sentence) in sentence_of_each_production(&cfg, start).iter().enumerate() {
+        let name = cfg.format_rule(rule);
+        let sentence = sentence
+            .as_ref()
+            .unwrap_or_else(|| panic!("no sentence uses {name}"));
+        let source = source_of(&cfg, sentence);
+        assert_eq!(
+            earley::parse_count(&cfg, start, sentence),
+            ParseCount::Unique,
+            "{name}: {source}"
+        );
+        let tokens = lex(&SourceFile::new("sentence.bn", &source)).expect("a sentence lexes");
+        let read = map_tokens(&cfg, &tokens).expect("terminals of the EBNF");
+        assert_eq!(&read, sentence, "{name}: {source}");
+        if let Err(diagnostic) = parse(&tokens) {
+            refused.insert((
+                cfg.rules[rule].origin.clone(),
+                diagnostic.message.into_string(),
+            ));
+        }
+    }
+    let known: BTreeSet<(String, String)> = PARSER_REFUSES
+        .iter()
+        .map(|&(rule, message)| (rule.to_owned(), message.to_owned()))
+        .collect();
+    assert_eq!(refused, known, "the parser refuses what the EBNF derives");
+}
+
+/// Productions that no file of `VALID` uses, by reason.
+const NOT_IN_VALID: &[(&str, &[&str])] = &[
+    (
+        "ASYNC FUNCTION in a class: the parser refuses it",
+        &[
+            "async-method-declaration -> \"ASYNC\" \"FUNCTION\" function-signature-body",
+            "class-member$grp -> async-method-declaration",
+        ],
+    ),
+    (
+        "a fixture is one file, and these need a module of the program",
+        &[
+            "import-declaration$opt -> \"EXPORT\"",
+            "module-import-path$item -> \".\" identifier",
+            "module-import-path$rep -> module-import-path$rep module-import-path$item",
+        ],
+    ),
+    (
+        "a class of a native library",
+        &["base-class-type -> host-capability-expression"],
+    ),
+    (
+        "no HOST capability has a second name",
+        &[
+            "host-import-path$item -> \".\" identifier",
+            "host-import-path$rep -> host-import-path$rep host-import-path$item",
+        ],
+    ),
+    (
+        "suffixes of NEW of a number, and a cast before a call: no program of use is known",
+        &[
+            "bare-new-first-suffix -> cast-suffix",
+            "bare-new-first-suffix -> member-suffix",
+            "call-expression -> bare-new-expression bare-new-first-suffix call-expression$rep call-suffix call-expression$rep",
+            "call-expression$item -> cast-suffix",
+            "call-expression$item -> index-suffix",
+            "call-expression$item -> member-suffix",
+            "call-expression$item -> postfix-suffix",
+            "call-expression$rep -> call-expression$rep call-expression$item",
+            "call-expression$rep -> ε",
+            "postfix-expression$item -> postfix-suffix",
+            "postfix-expression$opt -> bare-new-first-suffix postfix-expression$rep",
+            "postfix-expression$rep -> postfix-expression$rep postfix-expression$item",
+            "postfix-expression$rep -> ε",
+        ],
+    ),
+];
+
+#[test]
+fn the_valid_fixtures_use_every_production() {
+    let root = workspace_root();
+    let (_, cfg) = load_normative_cfg(&root).expect("load 0.7.ebnf");
+    let start = cfg.nt_ids["source-file"];
+    let mut used = BTreeSet::new();
+    for path in bn_files(&root.join(VALID)) {
+        let source = fs::read_to_string(&path).expect("read a valid fixture");
+        let tokens = lex(&SourceFile::new("valid.bn", &source)).expect("a valid fixture lexes");
+        let read = map_tokens(&cfg, &tokens).expect("terminals of the EBNF");
+        used.extend(earley::parse(&cfg, start, &read).1);
+    }
+    let unused: BTreeSet<String> = (0..cfg.rules.len())
+        .filter(|rule| !used.contains(rule))
+        .map(|rule| stable_name(&cfg, rule))
+        .collect();
+    let known: BTreeSet<String> = NOT_IN_VALID
+        .iter()
+        .flat_map(|(_, rules)| rules.iter().map(|&rule| rule.to_owned()))
+        .collect();
+    assert_eq!(unused, known, "productions without a valid fixture");
+}
+
+#[test]
+fn the_parser_and_the_ebnf_refuse_the_same_invalid_fixtures() {
+    let root = workspace_root();
+    let (_, cfg) = load_normative_cfg(&root).expect("load 0.7.ebnf");
+    let start = cfg.nt_ids["source-file"];
+    let mut parser_accepts = BTreeSet::new();
+    let mut ebnf_accepts = BTreeSet::new();
+    for path in bn_files(&root.join(INVALID)) {
+        let name = path.file_name().expect("file name").to_string_lossy();
+        let source = fs::read_to_string(&path).expect("read an invalid fixture");
+        // What the lexer refuses has no tokens to compare; its code is checked
+        // with the others.
+        let Ok(tokens) = lex(&SourceFile::new(&*name, &source)) else {
+            continue;
+        };
+        let verdict = map_tokens(&cfg, &tokens)
+            .map_or(ParseCount::Rejected { furthest_token: 0 }, |read| {
+                earley::parse_count(&cfg, start, &read)
+            });
+        let derived = match verdict {
+            ParseCount::Unique => true,
+            ParseCount::Rejected { .. } => false,
+            ParseCount::Ambiguous { witness } => panic!("{name} is ambiguous: {witness}"),
+        };
+        match (parse(&tokens).is_ok(), derived) {
+            (true, false) => parser_accepts.insert(name.into_owned()),
+            (false, true) => ebnf_accepts.insert(name.into_owned()),
+            _ => continue,
+        };
+    }
+    assert_eq!(parser_accepts, PARSER_ACCEPTS.map(str::to_owned).into());
+    assert_eq!(ebnf_accepts, EBNF_ACCEPTS.map(str::to_owned).into());
+}
+
+#[test]
+fn every_invalid_fixture_is_refused_with_its_code() {
+    let directory = workspace_root().join(INVALID);
+    let listed = fs::read_to_string(directory.join("codes.tsv")).expect("read the codes");
+    let expected: BTreeMap<String, String> = listed
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| line.split_once('\t').expect("file<TAB>code"))
+        .map(|(file, code)| (file.to_owned(), code.to_owned()))
+        .collect();
+    let mut actual = BTreeMap::new();
+    for path in bn_files(&directory) {
+        let output = bni()
+            .arg("check")
+            .arg(&path)
+            .output()
+            .expect("run bni check");
+        let report = String::from_utf8_lossy(&output.stderr).into_owned();
+        let code = report
+            .split_once("error[")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .filter(|_| !output.status.success())
+            .map_or("accepted", |(code, _)| code);
+        let name = path.file_name().expect("file name").to_string_lossy();
+        actual.insert(name.into_owned(), code.to_owned());
+    }
+    assert_eq!(actual, expected, "refusals of {INVALID}");
 }

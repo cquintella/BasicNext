@@ -9,6 +9,7 @@ pub mod cfg;
 pub mod earley;
 pub mod ebnf;
 pub mod lr;
+pub mod sentences;
 
 use std::{fs, path::Path};
 

@@ -227,9 +227,8 @@ impl<'a> EarleyState<'a> {
     }
 }
 
-/// Parses `tokens` from `start_nt` and returns whether it has 0, 1, or >=2 derivations.
-#[must_use]
-pub fn parse_count(cfg: &Cfg, start_nt: usize, tokens: &[usize]) -> ParseCount {
+/// Reads `tokens` from `start_nt`; also returns the last column with an item.
+fn read<'a>(cfg: &'a Cfg, start_nt: usize, tokens: &'a [usize]) -> (EarleyState<'a>, usize) {
     let mut state = EarleyState::new(cfg, tokens);
     state.predicted[0].insert(start_nt);
     for &rule_id in &cfg.rules_by_lhs[start_nt] {
@@ -255,28 +254,113 @@ pub fn parse_count(cfg: &Cfg, start_nt: usize, tokens: &[usize]) -> ParseCount {
             state.step_item(col, item);
         }
     }
+    (state, furthest)
+}
 
+/// The shortest sentences that begin with `prefix`: one for each way the
+/// grammar has read its last token. None when no sentence begins with it.
+#[must_use]
+pub fn shortest_sentences(cfg: &Cfg, start_nt: usize, prefix: &[usize]) -> BTreeSet<Vec<usize>> {
+    let (state, _) = read(cfg, start_nt, prefix);
+    // What follows a nonterminal that began at a column, up to the end.
+    let mut tails: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    tails.insert((start_nt, 0), Vec::new());
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (column, waiting) in state.waiting.iter().enumerate() {
+            for (&nt, parents) in waiting {
+                for parent in parents {
+                    let rule = &cfg.rules[parent.rule];
+                    let Some(outer) = tails.get(&(rule.lhs, parent.origin)) else {
+                        continue;
+                    };
+                    let Some(mut tail) = cfg.shortest(&rule.rhs[parent.dot + 1..]) else {
+                        continue;
+                    };
+                    tail.extend(outer);
+                    if tails
+                        .get(&(nt, column))
+                        .is_none_or(|known| tail.len() < known.len())
+                    {
+                        tails.insert((nt, column), tail);
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    let read_last = |item: &&Item| {
+        item.dot > 0 && matches!(cfg.rules[item.rule].rhs[item.dot - 1], Sym::Term(_))
+    };
+    state.chart[prefix.len()]
+        .iter()
+        .filter(read_last)
+        .filter_map(|item| {
+            let rule = &cfg.rules[item.rule];
+            let mut sentence = prefix.to_vec();
+            sentence.extend(cfg.shortest(&rule.rhs[item.dot..])?);
+            sentence.extend(tails.get(&(rule.lhs, item.origin))?);
+            Some(sentence)
+        })
+        .collect()
+}
+
+/// Parses `tokens` from `start_nt` and returns whether it has 0, 1, or >=2 derivations.
+#[must_use]
+pub fn parse_count(cfg: &Cfg, start_nt: usize, tokens: &[usize]) -> ParseCount {
+    parse(cfg, start_nt, tokens).0
+}
+
+/// [`parse_count`], and the productions of the derivations of `tokens`.
+#[must_use]
+pub fn parse(cfg: &Cfg, start_nt: usize, tokens: &[usize]) -> (ParseCount, BTreeSet<usize>) {
+    let (state, furthest) = read(cfg, start_nt, tokens);
     let root_key = SppfKey::Symbol(Sym::Nt(start_nt), 0, tokens.len());
     let Some(&root_id) = state.sppf.index.get(&root_key) else {
-        return ParseCount::Rejected {
-            furthest_token: furthest,
-        };
+        return (
+            ParseCount::Rejected {
+                furthest_token: furthest,
+            },
+            BTreeSet::new(),
+        );
     };
     if state.sppf.nodes[root_id].packed.is_empty() {
-        return ParseCount::Rejected {
-            furthest_token: furthest,
-        };
+        return (
+            ParseCount::Rejected {
+                furthest_token: furthest,
+            },
+            BTreeSet::new(),
+        );
     }
 
     let mut memo = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let count = count_derivations(&state.sppf, root_id, &mut visiting, &mut memo);
-    if count <= 1 {
+    let verdict = if count <= 1 {
         ParseCount::Unique
     } else {
         let witness = describe_ambiguity(cfg, &state.sppf, root_id, tokens);
         ParseCount::Ambiguous { witness }
+    };
+    (verdict, productions(&state.sppf, root_id))
+}
+
+/// The productions of the derivations below `root_id`.
+fn productions(sppf: &Sppf, root_id: usize) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![root_id];
+    while let Some(node_id) = stack.pop() {
+        if seen.insert(node_id) {
+            for packed in &sppf.nodes[node_id].packed {
+                found.insert(packed.rule);
+                stack.extend(packed.left);
+                stack.extend(packed.right);
+            }
+        }
     }
+    found
 }
 
 fn count_derivations(

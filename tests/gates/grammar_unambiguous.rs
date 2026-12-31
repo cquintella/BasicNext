@@ -7,10 +7,7 @@
 //! verifies zero nullable `{...}` repetitions, verifies targeted expressions,
 //! and verifies every file in `tests/grammar/valid/` derives uniquely.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::fs;
 
 use bn_frontend::{lexer::lex, source::SourceFile};
 
@@ -20,23 +17,10 @@ use crate::grammar_checker::{
     earley::{ParseCount, parse_count},
     ebnf::EbnfGrammar,
     load_normative_cfg, map_tokens,
+    sentences::bn_files,
 };
 
 const GRAMMAR_PATH: &str = "language/0.7/0.7.ebnf";
-
-fn bn_files(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for entry in fs::read_dir(dir).expect("read grammar fixture directory") {
-        let path = entry.expect("grammar fixture entry").path();
-        if path.is_dir() {
-            out.extend(bn_files(&path));
-        } else if path.extension().is_some_and(|e| e == "bn") {
-            out.push(path);
-        }
-    }
-    out.sort();
-    out
-}
 
 #[test]
 fn every_valid_fixture_derives_uniquely_under_the_normative_grammar() {

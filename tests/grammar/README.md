@@ -5,6 +5,10 @@ These are source-level conformance fixtures for the active grammar,
 must accept every file under `valid/` and reject every file under `invalid/`
 with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 
+`invalid/codes.tsv` holds the first diagnostic of every file under `invalid/`.
+`tests/gate_grammar.rs` checks them, and that the files under `valid/` use every
+production of the grammar except those it lists with a reason.
+
 | Fixture | Required result | Main coverage |
 | --- | --- | --- |
 | `valid/all-constructs.bn` | Accept | Module order, declarations, fixed-width integer types, IEEE special floating literals, `NEW`, calls, assignments, every block, `END` pairs, expressions and casts. |
@@ -19,6 +23,10 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `valid/integer-widening-conversion.bn` | Accept | `INT16 AS INT32` is a permitted integral widening conversion. |
 | `valid/integer-narrowing-conversion.bn` | Accept | An explicit `INT32 AS INT16` conversion is valid; its range is checked at runtime. |
 | `valid/host-capabilities.bn` | Accept | `HOST.Args` command-line arguments, `HOST.Clock`, and pure UTC timestamp conversions. |
+| `valid/host-clock-without-import.bn` | Accept | A `HOST` capability reached without `IMPORT`. |
+| `valid/function-types-everywhere.bn` | Accept and run | `FUNCTION` types as parameters, locals and alternatives, and in an `IS` test. |
+| `valid/open-vector-places.bn` | Accept and run | `T[]` as a parameter, with more dimensions, and in an `IS` test. |
+| `valid/operators-and-suffixes.bn` | Accept and run | Operators, compound assignments, integer types, `EPRINT`, destructuring and suffix chains that no other file uses. |
 | `valid/exported-constants.bn` | Accept | Module `EXPORT CONST` with inferred scalar types (`PI`, `EULER`, `STRING`, `BOOLEAN`) and explicit `AS FLOAT` / `AS UINT32`. |
 | `valid/integer-literal-float-binding.bn` | Accept and run | 0.6.2 C2: decimal, hexadecimal, binary and negative integer literals initialize `FLOAT` / `FLOAT32` bindings. |
 | `valid/negative-local-constants.bn` | Accept and run | 0.6.2 C1: inferred local `CONST` from `-1`, `-2.5`, `-0xFF`. |
@@ -58,7 +66,6 @@ with a source-spanned lexical, syntactic, or semantic diagnostic as noted below.
 | `valid/region-void-roundtrip.bn` | Accept and run | Typed pointer region round-trip through `POINTER TO VOID` and back with length and elements preserved. |
 | `valid/env-import.bn` | Accept and run | `HOST.Env` import and `Env.Has` usage. |
 | `invalid/as-string-from-alternative.bn` | Reject (semantic) | `AS STRING` needs a narrowed value, not `INTEGER OR Error`. `STRING AS STRING` is the identity. |
-| `invalid/host-clock-without-import.bn` | Reject (semantic) | `HOST.Clock` without `IMPORT HOST.Clock` is `NAME_NOT_FOUND`; only `Console`, `Args`, `NumProcs` need no `IMPORT`. |
 | `invalid/env-without-import.bn` | Reject (semantic) | `HOST.Env` read outside the body of `Start` is `HOST_START_SCOPE` (0.7.1; no `IMPORT` is needed). |
 | `invalid/class-vector-without-initializer.bn` | Reject (semantic) | A vector of a class has no default (`LET v AS Box[2]` needs `=`). |
 | `invalid/len-on-boolean.bn` | Reject (semantic) | `LEN` does not accept `BOOLEAN`. |

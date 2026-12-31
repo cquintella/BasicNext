@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::{
     cfg::{Cfg, Sym, Terminal},
-    earley::{ParseCount, parse_count},
+    earley::{ParseCount, parse_count, shortest_sentences},
 };
 
 /// Kind of LALR(1) conflict on a single `(state, lookahead)` entry.
@@ -32,8 +32,7 @@ pub struct LrConflict {
     pub kind: ConflictKind,
     /// Origin EBNF rule names participating in the conflict.
     pub origin_rules: BTreeSet<String>,
-    /// Shortest symbol sequence from state 0 to the conflict state.
-    pub access_symbols: Vec<Sym>,
+    state: usize,
 }
 
 /// Summary of static LALR(1) analysis for a CFG.
@@ -41,7 +40,7 @@ pub struct LrConflict {
 pub struct LrAnalysis {
     pub state_count: usize,
     pub conflicts: Vec<LrConflict>,
-    pub shifts_by_state: Vec<BTreeMap<Sym, usize>>,
+    transitions: Vec<BTreeMap<Sym, usize>>,
 }
 
 /// A concrete token sequence verified by Earley to have `>= 2` derivations.
@@ -107,7 +106,6 @@ impl TermBits {
 struct Lr0Automaton {
     kernels: Vec<Vec<Lr0Item>>,
     transitions: Vec<BTreeMap<Sym, usize>>,
-    parent: Vec<Option<(usize, Sym)>>,
 }
 
 fn next_item_sym(cfg: &Cfg, item: Lr0Item, aug_rule: usize, start_sym: Sym) -> Option<Sym> {
@@ -122,7 +120,6 @@ fn build_lr0(cfg: &Cfg, aug_rule: usize, start_sym: Sym) -> Lr0Automaton {
     let mut kernels: Vec<Vec<Lr0Item>> = Vec::new();
     let mut kernel_ids: BTreeMap<Vec<Lr0Item>, usize> = BTreeMap::new();
     let mut transitions: Vec<BTreeMap<Sym, usize>> = Vec::new();
-    let mut parent: Vec<Option<(usize, Sym)>> = Vec::new();
     let mut queue = VecDeque::new();
 
     let init_kernel = vec![Lr0Item {
@@ -132,7 +129,6 @@ fn build_lr0(cfg: &Cfg, aug_rule: usize, start_sym: Sym) -> Lr0Automaton {
     kernel_ids.insert(init_kernel.clone(), 0);
     kernels.push(init_kernel);
     transitions.push(BTreeMap::new());
-    parent.push(None);
     queue.push_back(0usize);
 
     while let Some(state) = queue.pop_front() {
@@ -155,7 +151,6 @@ fn build_lr0(cfg: &Cfg, aug_rule: usize, start_sym: Sym) -> Lr0Automaton {
                 kernel_ids.insert(next_kernel.clone(), id);
                 kernels.push(next_kernel);
                 transitions.push(BTreeMap::new());
-                parent.push(Some((state, sym)));
                 queue.push_back(id);
                 id
             };
@@ -166,7 +161,6 @@ fn build_lr0(cfg: &Cfg, aug_rule: usize, start_sym: Sym) -> Lr0Automaton {
     Lr0Automaton {
         kernels,
         transitions,
-        parent,
     }
 }
 
@@ -276,7 +270,7 @@ pub fn analyze_lalr1(cfg: &Cfg, start_nt: usize) -> LrAnalysis {
                     lookahead: tid,
                     kind,
                     origin_rules,
-                    access_symbols: access_path(&auto.parent, state),
+                    state,
                 });
             }
         }
@@ -285,110 +279,135 @@ pub fn analyze_lalr1(cfg: &Cfg, start_nt: usize) -> LrAnalysis {
     LrAnalysis {
         state_count: auto.kernels.len(),
         conflicts,
-        shifts_by_state: auto.transitions,
+        transitions: auto.transitions,
     }
 }
 
-/// Synthesizes candidate token sequences from LALR(1) conflicts and tests each
-/// with the exact Earley SPPF checker, returning confirmed `>= 2` derivation witnesses.
+/// The shortest sentences that reach `conflict` with a reading that ends one of
+/// its rules before its lookahead, and go on with that lookahead.
+fn conflict_sentences(
+    cfg: &Cfg,
+    start_nt: usize,
+    analysis: &LrAnalysis,
+    conflict: &LrConflict,
+) -> BTreeSet<Vec<usize>> {
+    let (ConflictKind::ShiftReduce { reduce_rules, .. }
+    | ConflictKind::ReduceReduce { reduce_rules }) = &conflict.kind;
+    let mut sentences = BTreeSet::new();
+    for &rule in reduce_rules {
+        let Some(mut prefix) = prefix_before(cfg, start_nt, analysis, conflict, rule) else {
+            continue;
+        };
+        if conflict.lookahead == cfg.term_ids[&Terminal::AugEnd] {
+            sentences.insert(prefix);
+        } else {
+            prefix.push(conflict.lookahead);
+            sentences.extend(shortest_sentences(cfg, start_nt, &prefix));
+        }
+    }
+    sentences
+}
+
+/// The shortest prefix after which `rule` ends in the state of `conflict` and
+/// its lookahead may follow. The path carries whether the lookahead may follow
+/// the item it is in: a path chosen by its length alone may reach the state
+/// where the lookahead cannot come.
+fn prefix_before(
+    cfg: &Cfg,
+    start_nt: usize,
+    analysis: &LrAnalysis,
+    conflict: &LrConflict,
+    rule: usize,
+) -> Option<Vec<usize>> {
+    let aug_rule = cfg.rules.len();
+    let start_sym = Sym::Nt(start_nt);
+    let first = Lr0Item {
+        rule: aug_rule,
+        dot: 0,
+    };
+    let may_end = conflict.lookahead == cfg.term_ids[&Terminal::AugEnd];
+    let goal = Lr0Item {
+        rule,
+        dot: cfg.rules[rule].rhs.len(),
+    };
+    let mut queue = BTreeSet::from([(0usize, Vec::new(), 0usize, first, may_end)]);
+    let mut seen = BTreeSet::new();
+    while let Some((length, prefix, state, item, follows)) = queue.pop_first() {
+        if !seen.insert((state, item, follows)) {
+            continue;
+        }
+        if follows && state == conflict.state && item == goal {
+            return Some(prefix);
+        }
+        let Some(sym) = next_item_sym(cfg, item, aug_rule, start_sym) else {
+            continue;
+        };
+        if let Some(read) = cfg.shortest(&[sym]) {
+            let mut longer = prefix.clone();
+            longer.extend(&read);
+            let next = Lr0Item {
+                rule: item.rule,
+                dot: item.dot + 1,
+            };
+            let target = analysis.transitions[state][&sym];
+            queue.insert((length + read.len(), longer, target, next, follows));
+        }
+        if let Sym::Nt(nt) = sym {
+            let rest = cfg
+                .rules
+                .get(item.rule)
+                .map_or(&[][..], |rule| &rule.rhs[item.dot + 1..]);
+            let (starts, nullable) = cfg.first_of_slice(rest);
+            let follows = starts.contains(&conflict.lookahead) || (nullable && follows);
+            for &rule in &cfg.rules_by_lhs[nt] {
+                let begun = Lr0Item { rule, dot: 0 };
+                queue.insert((length, prefix.clone(), state, begun, follows));
+            }
+        }
+    }
+    None
+}
+
+/// What the search of [`search_conflict_witnesses`] tried and found.
+#[derive(Clone, Debug)]
+pub struct WitnessSearch {
+    /// Sentences tried for each conflict, in the order of the analysis.
+    pub tried: Vec<usize>,
+    pub witnesses: Vec<AmbiguityWitness>,
+}
+
+/// Tests each LALR(1) conflict with the exact Earley checker: the shortest
+/// sentences that reach the conflict and go on with its lookahead, one for each
+/// way of reading it. A conflict that is an ambiguity has two derivations of
+/// one of them; the search is a test of short sentences, not a proof.
 #[must_use]
 pub fn search_conflict_witnesses(
     cfg: &Cfg,
     start_nt: usize,
     analysis: &LrAnalysis,
-) -> Vec<AmbiguityWitness> {
-    let mut witnesses = Vec::new();
-    let mut seen_families: BTreeSet<BTreeSet<String>> = BTreeSet::new();
-
-    // Group conflicts by origin-rule family to search diverse candidates fast.
+) -> WitnessSearch {
+    let mut search = WitnessSearch {
+        tried: Vec::new(),
+        witnesses: Vec::new(),
+    };
     for conflict in &analysis.conflicts {
-        if seen_families.contains(&conflict.origin_rules) {
-            continue;
-        }
-        let Some(prefix) = expand_symbols(cfg, &conflict.access_symbols) else {
-            continue;
-        };
-        // Candidate completions: try continuing from conflict lookahead through
-        // shortest derivations of symbols reachable from the target state, plus
-        // common closing tokens (`)`, `]`, NEWLINE, EOF).
-        let mut candidates = Vec::new();
-        if let ConflictKind::ShiftReduce { shift_target, .. } = &conflict.kind {
-            let mut base = prefix.clone();
-            base.push(conflict.lookahead);
-            for tail in shortest_accept_tails(cfg, &analysis.shifts_by_state, *shift_target, 8) {
-                let mut seq = base.clone();
-                seq.extend(tail);
-                candidates.push(seq);
-            }
-        }
-        for seq in candidates {
-            if let ParseCount::Ambiguous { witness } = parse_count(cfg, start_nt, &seq) {
-                seen_families.insert(conflict.origin_rules.clone());
-                witnesses.push(AmbiguityWitness {
-                    origin_rules: conflict.origin_rules.clone(),
-                    detail: witness,
+        let sentences = conflict_sentences(cfg, start_nt, analysis, conflict);
+        search.tried.push(sentences.len());
+        let witness =
+            sentences
+                .iter()
+                .find_map(|sentence| match parse_count(cfg, start_nt, sentence) {
+                    ParseCount::Ambiguous { witness } => Some(witness),
+                    ParseCount::Unique | ParseCount::Rejected { .. } => None,
                 });
-                break;
-            }
+        if let Some(detail) = witness {
+            search.witnesses.push(AmbiguityWitness {
+                origin_rules: conflict.origin_rules.clone(),
+                detail,
+            });
         }
     }
-    witnesses
-}
-
-fn expand_symbols(cfg: &Cfg, syms: &[Sym]) -> Option<Vec<usize>> {
-    let mut tokens = Vec::new();
-    for &sym in syms {
-        match sym {
-            Sym::Term(tid) => tokens.push(tid),
-            Sym::Nt(nt) => tokens.extend(cfg.min_string[nt].as_ref()?),
-        }
-    }
-    Some(tokens)
-}
-
-/// BFS from `state` collecting short terminal paths that reach `EOF` (or terminate).
-fn shortest_accept_tails(
-    cfg: &Cfg,
-    transitions: &[BTreeMap<Sym, usize>],
-    start_state: usize,
-    max_depth: usize,
-) -> Vec<Vec<usize>> {
-    let eof_tid = cfg.term_ids[&Terminal::Lex(super::cfg::LexTerm::Eof)];
-    let mut results = Vec::new();
-    let mut visited = BTreeSet::new();
-    let mut queue: VecDeque<(usize, Vec<usize>, usize)> = VecDeque::new();
-    queue.push_back((start_state, Vec::new(), 0));
-    visited.insert(start_state);
-
-    while let Some((state, path, depth)) = queue.pop_front() {
-        if let Some(&next) = transitions[state].get(&Sym::Term(eof_tid)) {
-            let mut full = path.clone();
-            full.push(eof_tid);
-            results.push(full);
-            let _ = next;
-            if results.len() >= 4 {
-                break;
-            }
-        }
-        if depth >= max_depth {
-            continue;
-        }
-        for (&sym, &next) in &transitions[state] {
-            if !visited.insert(next) {
-                continue;
-            }
-            let Some(mut step_tokens) = expand_symbols(cfg, &[sym]) else {
-                continue;
-            };
-            if step_tokens.len() > 6 {
-                continue;
-            }
-            let mut next_path = path.clone();
-            next_path.append(&mut step_tokens);
-            queue.push_back((next, next_path, depth + 1));
-        }
-    }
-    results
+    search
 }
 
 fn lr0_closure(cfg: &Cfg, kernel: &[Lr0Item], aug_rule: usize, start_sym: Sym) -> Vec<Lr0Item> {
@@ -468,14 +487,4 @@ fn lr1_closure(
         }
     }
     closed
-}
-
-fn access_path(parent: &[Option<(usize, Sym)>], mut state: usize) -> Vec<Sym> {
-    let mut rev = Vec::new();
-    while let Some((prev, sym)) = parent[state] {
-        rev.push(sym);
-        state = prev;
-    }
-    rev.reverse();
-    rev
 }

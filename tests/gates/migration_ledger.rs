@@ -46,8 +46,8 @@ fn migrated_gate_tests_and_grammar_fixtures_match_the_ledger() {
             old_ids.insert(old_id.to_owned()),
             "gate rule LEDGER-GATES: duplicate old ID: {old_id}"
         );
-        if old_id.starts_with("fixture::") {
-            fixtures.insert(old_id.to_owned());
+        if new_id.starts_with("fixture::") {
+            fixtures.insert(new_id.to_owned());
         }
         if old_id.starts_with("cell::") {
             cells.insert(old_id.to_owned());
