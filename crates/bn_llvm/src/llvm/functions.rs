@@ -173,6 +173,7 @@ fn emit_main(text: &mut crate::ir::LlvmModule, start: &str) {
         O::global(super::frame_guard::symbol(start)),
         O::reg("argc"),
         O::reg("argv"),
+        O::uint(u64::try_from(text.thread_storage()).unwrap_or(u64::MAX)),
     ]);
     entry.push_assign("status", run);
     entry.terminate(I::Ret {

@@ -1730,6 +1730,7 @@
     "bn::test/values::vector_matrix::the_sanitizer_reports_a_generated_read_of_a_released_buffer",
     "bn::test/values::vector_matrix::address_sanitizer_finds_no_fault_in_the_dimension_cells",
     "bn::test/values::vector_differential::random_vector_programs_match_the_model_on_both_backends",
+    "bn::test/values::vector_large_fixed::a_large_static_takes_nothing_from_the_stack",
     "bn::test/values::vector_field_leak::the_end_of_an_object_ends_its_vectors",
     "bn::test/values::vector_field_leak::a_replaced_vector_ends_once",
     "bn::test/values::vector_field_leak::the_end_of_an_object_ends_its_alternatives",

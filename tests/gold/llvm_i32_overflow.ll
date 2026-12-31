@@ -63,7 +63,7 @@ declare i32 @bn_rt_fs_open_new(ptr, ptr)
 declare i32 @bn_rt_fs_copy(ptr, ptr)
 declare i32 @bn_rt_fs_move(ptr, ptr)
 declare i32 @bn_rt_stack_check(ptr, i64)
-declare i32 @bn_rt_program_run(ptr, i32, ptr)
+declare i32 @bn_rt_program_run(ptr, i32, ptr, i64)
 declare void @bn_rt_vector_nest(ptr, ptr, ptr, ptr, i32, i64)
 declare void @bn_rt_vector_dimensions(ptr, i32, i32, ptr)
 declare void @bn_rt_vector_gather(ptr, ptr, ptr, i32, i64)
@@ -130,7 +130,7 @@ declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
 
 define i32 @main(i32 %argc, ptr %argv) nounwind {
 entry:
-  %status = call i32 @bn_rt_program_run(ptr @bn_Start.guarded, i32 %argc, ptr %argv)
+  %status = call i32 @bn_rt_program_run(ptr @bn_Start.guarded, i32 %argc, ptr %argv, i64 0)
   ret i32 %status
 }
 

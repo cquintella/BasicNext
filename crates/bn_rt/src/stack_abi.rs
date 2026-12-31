@@ -9,7 +9,11 @@
 //! `STACK_OVERFLOW` instead of a crash. The bounds come from the operating
 //! system, once per thread (`ASYNC` workers have stacks of their own).
 
-use std::{cell::Cell, ffi::c_void, sync::atomic::AtomicPtr};
+use std::{
+    cell::Cell,
+    ffi::c_void,
+    sync::atomic::{AtomicPtr, AtomicUsize, Ordering},
+};
 
 /// Stack left below the frame when the check trips: room for the
 /// `STACK_OVERFLOW` report.
@@ -18,6 +22,10 @@ const STACK_MARGIN: usize = 256 * 1024;
 /// The same on a program thread, which has it beyond `program.stack_bytes`; `bni`
 /// needs more than a compiled program for one more call and the report.
 const PROGRAM_STACK_MARGIN: usize = 8 * 1024 * 1024;
+
+/// The thread-local storage of the compiled program, its `STATIC` fields: some
+/// systems (glibc) take it from the stack asked for a thread.
+static THREAD_STORAGE: AtomicUsize = AtomicUsize::new(0);
 
 /// Exit status of a program whose thread did not start.
 const PROGRAM_NOT_RUN: i32 = 2;
@@ -38,13 +46,21 @@ thread_local! {
 pub extern "C" fn bn_rt_stack_check(frame: *const u8, bytes: usize) -> i32 {
     let limit = LIMIT.with(|limit| {
         if limit.get() == 0 {
-            let margin = program_stack().map_or(STACK_MARGIN, |_| PROGRAM_STACK_MARGIN);
             // `1` when the bounds are unknown: no frame is below it.
-            limit.set(stack_low().map_or(1, |low| low.saturating_add(margin)));
+            limit.set(stack_low().map_or(1, |low| low.saturating_add(STACK_MARGIN)));
         }
         limit.get()
     });
     i32::from((frame as usize).saturating_sub(bytes) < limit)
+}
+
+/// Starts the count of the `bytes` BN calls may use on this program thread at
+/// `entry`, an address in its first frame: whatever the system keeps above it,
+/// the program has the stack it asked for. The end of the stack bounds it still.
+fn begin_program_stack(entry: usize, bytes: usize) {
+    PROGRAM_STACK.with(|stack| stack.set(Some(bytes)));
+    let end = stack_low().map_or(1, |low| low.saturating_add(STACK_MARGIN));
+    LIMIT.with(|limit| limit.set(entry.saturating_sub(bytes).max(end)));
 }
 
 /// The stack of `Start` and of each task. An invalid configuration gives the
@@ -80,23 +96,31 @@ pub fn spawn_program_thread<T: Send + 'static>(
     let bytes = program_stack_bytes();
     std::thread::Builder::new()
         .name(name)
-        .stack_size(bytes.saturating_add(PROGRAM_STACK_MARGIN))
+        .stack_size(
+            bytes
+                .saturating_add(PROGRAM_STACK_MARGIN)
+                .saturating_add(THREAD_STORAGE.load(Ordering::Relaxed)),
+        )
         .spawn(move || {
-            PROGRAM_STACK.with(|stack| stack.set(Some(bytes)));
+            let entry = 0_u8;
+            begin_program_stack(std::ptr::addr_of!(entry) as usize, bytes);
             run()
         })
 }
 
 /// Runs `start`, the whole compiled program, on a program thread and gives its
 /// exit status. The stack of the first thread is the choice of the system.
+/// `thread_storage` is the size of the thread-local globals of the program.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_program_run(
     start: extern "C" fn(i32, *mut c_void) -> i32,
     count: i32,
     arguments: *mut c_void,
+    thread_storage: usize,
 ) -> i32 {
     crate::ffi_boundary_abi::guarded(PROGRAM_NOT_RUN, || {
+        THREAD_STORAGE.store(thread_storage, Ordering::Relaxed);
         let arguments = AtomicPtr::new(arguments);
         let run = move || start(count, arguments.into_inner());
         match spawn_program_thread("bn-start".into(), run) {

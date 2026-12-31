@@ -35,6 +35,16 @@ fn bytes(ty: &LlvmType) -> usize {
 }
 
 impl LlvmModule {
+    /// The most bytes the thread-local globals defined so far take on each thread.
+    pub(crate) fn thread_storage(&self) -> usize {
+        self.pieces.iter().fold(0_usize, |sum, piece| match piece {
+            Piece::Global(global) if global.thread_local => {
+                sum.saturating_add(bytes(&global.ty).next_multiple_of(FIELD_ALIGNMENT))
+            }
+            _ => sum,
+        })
+    }
+
     /// Gives each stack check the size of the largest frame it may enter, and
     /// keeps the functions with a large frame out of their callers.
     pub(crate) fn resolve_frames(&mut self) {

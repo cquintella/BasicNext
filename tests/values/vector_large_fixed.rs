@@ -287,25 +287,66 @@ fn a_frame_that_does_not_fit_stops_wherever_it_is_entered_from() {
 
 #[test]
 fn a_recursion_with_a_vector_in_its_frame_stops_in_every_mode() {
-    let down = "FUNCTION Down(n AS INTEGER) AS INTEGER
-    LET v AS INTEGER[20000]
-    v[n % 20000] = n
-    RETURN Down(n + 1) + v[n % 20000]
+    let program = |elements: &str| {
+        let text = "FUNCTION Down(n AS INTEGER) AS INTEGER
+    LET v AS INTEGER[COUNT]
+    v[n % COUNT] = n
+    RETURN Down(n + 1) + v[n % COUNT]
+END FUNCTION
+FUNCTION Start() AS VOID
+    PRINT \"in\"
+    PRINT Down(0)
 END FUNCTION
 ";
+        Program::new("large-recursion", &text.replace("COUNT", elements))
+    };
+    let stops = |outputs| assert_overflows(outputs, "in\n", "Down");
+    let large = program("20000");
+    stops(large.outputs(large.compiled(), None));
+    stops(large.outputs(large.every_mode(), Some(SMALL)));
+    // `bni` keeps each vector on the heap: at the depth of the default stack
+    // the large ones would take gigabytes.
+    let small = program("200");
+    stops(small.outputs(small.every_mode(), None));
+}
+
+/// Some systems take the storage of the `STATIC` fields from the stack of a
+/// thread: the program still has all of its own.
+#[test]
+fn a_large_static_takes_nothing_from_the_stack() {
     let program = Program::new(
-        "large-recursion",
-        &format!(
-            "{down}FUNCTION Start() AS VOID\n    PRINT \"in\"\n    PRINT Down(0)\nEND FUNCTION\n"
-        ),
+        "large-static",
+        "CLASS Keep
+    PUBLIC STATIC v AS INTEGER[10000000]
+END CLASS
+
+FUNCTION Large(n AS INTEGER) AS INTEGER
+    LET v AS INTEGER[10000000]
+    v[9999999] = n
+    RETURN v[9999999]
+END FUNCTION
+
+ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+    RETURN Large(n)
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    Keep.v[9999999] = 3
+    PRINT Keep.v[9999999], Large(4)
+    LET task AS Task OR Error = ASYNC(Work, 5)
+    IF task IS Error THEN
+        RETURN task
+    END IF
+    LET made AS INTEGER OR Error = AWAIT(task, 60000)
+    IF made IS Error THEN
+        RETURN made
+    END IF
+    PRINT made
+END FUNCTION
+",
     );
-    for config in [None, Some(SMALL)] {
-        assert_overflows(
-            program.outputs(program.every_mode(), config),
-            "in\n",
-            "Down",
-        );
-    }
+    let outputs = program.outputs(program.compiled(), None);
+    assert_prints(outputs, "3 4\n5\n");
 }
 
 #[test]

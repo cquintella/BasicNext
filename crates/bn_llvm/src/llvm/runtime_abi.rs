@@ -190,7 +190,7 @@ signatures! {
     PRINT_TIME = "bn_rt_print_time"(I32) -> Void;
     PRINT_UINT = "bn_rt_print_uint"(I64) -> Void;
     RANDOM_NEXT = "bn_rt_random_next"() -> Double;
-    PROGRAM_RUN = "bn_rt_program_run"(Ptr, I32, Ptr) -> I32;
+    PROGRAM_RUN = "bn_rt_program_run"(Ptr, I32, Ptr, I64) -> I32;
     RANDOM_SEED = "bn_rt_random_seed"(I64) -> I32;
     SETMODE = "_setmode"(I32, I32) -> I32;
     STACK_CHECK = "bn_rt_stack_check"(Ptr, I64) -> I32;
