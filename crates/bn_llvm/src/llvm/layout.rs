@@ -412,7 +412,7 @@ impl AlternativeLayout {
             && ((members.contains(&Type::Null)
                 && members.iter().any(|ty| {
                     (matches!(ty, Type::Named(name) if name != "Error")
-                        || matches!(ty, Type::ImportedNamed { name, .. } if name != "Error"))
+                        || matches!(ty, Type::ImportedNamed { .. }))
                         && llvm_type(ty) == Some(LlvmType::Ptr)
                 }))
                 || (members.contains(&Type::String) && members.contains(&Type::EndOfFile)));
@@ -514,7 +514,6 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         {
             Some(handle_result_ty())
         }
-        Type::ImportedNamed { name, .. } if name == "Error" => Some(handle_result_ty()),
         Type::ImportedNamed { name, .. } if dispatch_handle_name(name) => Some(handle_result_ty()),
         Type::ImportedTypeName { name, .. } if dispatch_handle_name(name) => {
             Some(handle_result_ty())
@@ -661,10 +660,18 @@ pub(crate) fn general_region_member<'a>(ty: &'a Type, element: &Type) -> Option<
 /// code, so `general_members` rejects that; whether an imported name is a
 /// class/interface and not a `STRUCT` is checked by target validation.
 pub(crate) fn pointer_member(member: &Type) -> bool {
-    (is_local_class_pointer(member) || matches!(member, Type::ImportedNamed { .. }))
+    (is_local_class_pointer(member)
+        || is_module_type(member)
+        || matches!(member, Type::ImportedNamed { .. }))
         && !is_error_type(member)
         && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
         && llvm_type(member) == Some(LlvmType::Ptr)
+}
+
+/// A type written with its canonical name, `#<module>.<Name>`.
+pub(crate) fn is_module_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) | Type::TypeName(name)
+        if bn_ir::ownership::parse_qualified_module_name(name).is_some())
 }
 
 fn is_local_class_pointer(member: &Type) -> bool {

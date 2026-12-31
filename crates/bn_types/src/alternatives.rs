@@ -46,9 +46,7 @@ pub fn member_code(member: &Type) -> Option<u32> {
         Type::NotAvailable => 0x0E,
         Type::EndOfFile => 0x0F,
         Type::Named(name) | Type::TypeName(name) => named_code(name),
-        Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. } => {
-            if name == "Error" { 0x10 } else { OBJECT }
-        }
+        Type::ImportedNamed { .. } | Type::ImportedTypeName { .. } => OBJECT,
         Type::Function { .. } => FUNCTION,
         Type::Vector { element, .. } => VECTOR + element_code(element)?,
         Type::Pointer { element, .. } => POINTER + element_code(element)?,

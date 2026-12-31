@@ -92,7 +92,6 @@ pub fn classify(ty: &Type, ctx: &impl OwnershipContext) -> OwnershipKind {
                 OwnershipKind::None
             }
         }
-        Type::ImportedNamed { name, .. } if name == "Error" => OwnershipKind::Error,
         Type::ImportedNamed { module, name } => {
             let id = ModuleId::from(*module);
             if ctx.is_library_handle(id, name) {

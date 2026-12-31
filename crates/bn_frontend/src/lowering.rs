@@ -572,6 +572,16 @@ fn lower_graph_unvalidated(
         .modules
         .iter()
         .find_map(|module| console_import_span(&module.program));
+    let source_prefixes = graph
+        .modules
+        .iter()
+        .filter(|loaded| loaded.binding.is_none())
+        .map(|loaded| {
+            let id = ir_module_id(loaded.id);
+            (id, module_prefix(ir_module_id(graph.root), id))
+        })
+        .collect();
+    qualify::canonicalize_layouts(&mut pending_layouts, &source_prefixes);
     let (field_names, field_layouts) =
         lowered_field_metadata(&pending_layouts, &class_model.bases)?;
     let mut module = Module {
@@ -610,6 +620,7 @@ fn lower_graph_unvalidated(
         filesystem_import,
         console_import,
     };
+    qualify::canonicalize_imports(&mut module, &source_prefixes);
     resolve_member_fields(&mut module)?;
     Ok(module)
 }

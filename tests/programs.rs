@@ -88,6 +88,8 @@ mod host_registry;
 mod host_without_import;
 #[path = "programs/imported_subclass_assignability.rs"]
 mod imported_subclass_assignability;
+#[path = "programs/imported_type_names.rs"]
+mod imported_type_names;
 #[path = "programs/library_call_site.rs"]
 mod library_call_site;
 #[path = "programs/library_dispatch.rs"]

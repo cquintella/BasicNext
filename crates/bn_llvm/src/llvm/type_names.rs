@@ -9,10 +9,9 @@
 use bn_ir::Module;
 use bn_types::{IntegerType, Type};
 
-/// Whether `ty` is the language's `Error`, local or imported.
+/// Whether `ty` is the language's `Error`; a class a program calls `Error` is not.
 pub(crate) fn is_error_type(ty: &Type) -> bool {
     matches!(ty, Type::Named(name) if name == "Error")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Error")
 }
 
 pub(crate) fn string_na_or_error(alternatives: &[Type]) -> bool {
@@ -175,10 +174,11 @@ pub(crate) fn imported_or_error(alternatives: &[Type]) -> bool {
             .iter()
             .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
         && alternatives.iter().any(|ty| {
-            matches!(
-                ty,
-                Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
-            )
+            crate::layout::is_module_type(ty)
+                || matches!(
+                    ty,
+                    Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
+                )
         })
 }
 
