@@ -76,6 +76,8 @@ mod exec_sandbox;
 mod exec_signal_child;
 #[path = "programs/float32_literals.rs"]
 mod float32_literals;
+#[path = "programs/for_each_open_length.rs"]
+mod for_each_open_length;
 #[path = "programs/fs_directories_policy.rs"]
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]

@@ -31,7 +31,7 @@ pub(crate) fn analyze_function<'a>(
     let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
     let mut previous_owned_field_payloads = HashSet::new();
-    let mut dynamic_vector_defaults = HashSet::new();
+    let mut dynamic_vector_buffers = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
         .blocks
@@ -213,7 +213,7 @@ pub(crate) fn analyze_function<'a>(
                 {
                     if !dynamic_dimensions.is_empty() {
                         uses_heap = true;
-                        dynamic_vector_defaults.insert(*destination);
+                        dynamic_vector_buffers.insert(*destination);
                     }
                     values.insert(*destination, ty.clone());
                 }
@@ -249,6 +249,14 @@ pub(crate) fn analyze_function<'a>(
                         // A STRUCT store copies into the binding's storage.
                         intrinsics.insert(crate::runtime_abi::memmove());
                     }
+                }
+                Instruction::Copy {
+                    destination, ty, ..
+                } if vectors::is_dynamic_vector(ty) => {
+                    uses_heap = true;
+                    intrinsics.insert(crate::runtime_abi::memmove());
+                    dynamic_vector_buffers.insert(*destination);
+                    values.insert(*destination, ty.clone());
                 }
                 Instruction::Copy {
                     destination, ty, ..
@@ -542,7 +550,7 @@ pub(crate) fn analyze_function<'a>(
             }
             if let Instruction::Store { value, ty, .. } = instruction
                 && vectors::is_dynamic_vector(ty)
-                && (!dynamic_vector_defaults.contains(value)
+                && (!dynamic_vector_buffers.contains(value)
                     || !dynamic_vector_targets.insert(*value))
             {
                 return Err(unsupported_instruction(
@@ -669,7 +677,7 @@ pub(crate) fn analyze_function<'a>(
         caller_struct_results,
         previous_struct_storage,
         previous_owned_field_payloads,
-        dynamic_vector_defaults,
+        dynamic_vector_buffers,
         consumable_string_concats,
         uses_string_concat,
         uses_bn_rt,

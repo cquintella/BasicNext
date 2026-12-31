@@ -84,7 +84,9 @@ pub(crate) struct LoweringAnalysis<'a> {
     caller_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
     previous_owned_field_payloads: HashSet<ValueId>,
-    dynamic_vector_defaults: HashSet<ValueId>,
+    /// Values whose instruction owns a heap buffer: a default or a copy of a
+    /// dynamic vector (`emission1_dynamic`).
+    dynamic_vector_buffers: HashSet<ValueId>,
     consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
     uses_bn_rt: bool,

@@ -791,7 +791,6 @@ crates/bn_frontend/src/semantic/returns.rs	prose	return value
 crates/bn_frontend/src/semantic/statements.rs	prose	Basic Next 0.6 (withdrawn in 0.2; use HOST.Console.Cls or Beep)
 crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH binding
 crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH iterable
-crates/bn_frontend/src/semantic/statements.rs	prose	FOR EACH iterable
 crates/bn_frontend/src/semantic/statements.rs	prose	FOR STEP
 crates/bn_frontend/src/semantic/statements.rs	prose	FOR STEP
 crates/bn_frontend/src/semantic/statements.rs	prose	FUNCTION return
@@ -807,7 +806,6 @@ crates/bn_frontend/src/semantic/statements.rs	prose	binding initializer
 crates/bn_frontend/src/semantic/statements.rs	prose	cannot assign {} to {}
 crates/bn_frontend/src/semantic/statements.rs	prose	cannot assign {} to {}
 crates/bn_frontend/src/semantic/statements.rs	prose	constructor/destructor return
-crates/bn_frontend/src/semantic/statements.rs	prose	dynamic-length vector
 crates/bn_frontend/src/semantic/statements.rs	prose	missing initializer
 crates/bn_frontend/src/semantic/statements.rs	prose	missing initializer
 crates/bn_frontend/src/semantic/statements.rs	prose	no SELF access

@@ -787,6 +787,10 @@ pub(crate) fn emit_size(text: &mut crate::ir::LlvmModule, block: &T) -> O {
 /// Moves the bytes of one `block`.
 pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, source: O) {
     let bytes = emit_size(text, block);
+    emit_move_bytes(text, target, source, bytes);
+}
+
+pub(crate) fn emit_move_bytes(text: &mut crate::ir::LlvmModule, target: O, source: O, bytes: O) {
     let args = vec![
         (T::Ptr, target),
         (T::Ptr, source),

@@ -161,7 +161,7 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
         caller_struct_results: HashSet::new(),
         previous_struct_storage: HashSet::new(),
         previous_owned_field_payloads: HashSet::new(),
-        dynamic_vector_defaults: HashSet::new(),
+        dynamic_vector_buffers: HashSet::new(),
         consumable_string_concats: HashSet::new(),
         uses_string_concat: false,
         uses_bn_rt: true,

@@ -552,6 +552,7 @@ fn native_ownership_runs_clean_under_address_sanitizer() {
                 .any(|(known, _)| *known == cell.name)
         })
         .collect::<Vec<_>>();
+    cells.push(kept_copies());
     let concurrent =
         std::fs::read_to_string("tests/grammar/valid/dispatch-objects-concurrently.bn")
             .expect("concurrency program");
@@ -563,6 +564,17 @@ fn native_ownership_runs_clean_under_address_sanitizer() {
     assert!(cells.len() > 30, "only {} programs", cells.len());
     let failures = sanitizer_failures(&cells, "ownership-asan");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The copies that `FOR EACH` keeps of vectors its body changes.
+#[cfg(unix)]
+fn kept_copies() -> Cell {
+    Cell {
+        name: "kept copies of vectors".to_owned(),
+        source: std::fs::read_to_string("tests/grammar/valid/for-each-kept-copies.bn")
+            .expect("copies program"),
+        expected: "10614 21116\n".to_owned(),
+    }
 }
 
 /// Every way a program makes a STRING buffer of its own (a concatenation,
@@ -670,6 +682,8 @@ fn string_buffers_print_the_same_on_both_backends() {
 #[cfg(unix)]
 #[test]
 fn native_strings_leave_no_buffer_behind() {
-    let failures = leak_failures(&string_cells(), "string-leaks");
+    let mut cells = string_cells();
+    cells.push(kept_copies());
+    let failures = leak_failures(&cells, "string-leaks");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

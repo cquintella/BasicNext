@@ -746,7 +746,7 @@ impl Builder<'_> {
     }
 
     /// Binds one scalar element, runs the body, and reports whether any path
-    /// reaches `next_block`. The element is its own scope when it is counted.
+    /// reaches `next_block`, by its end or a `CONTINUE FOR`. The element is its own scope when it is counted.
     fn bind_each_element(
         &mut self,
         mut element: ValueId,
@@ -754,6 +754,7 @@ impl Builder<'_> {
         next_block: BlockId,
     ) -> Result<bool, Diagnostic> {
         let scope_depth = self.scopes.len();
+        let body_start = self.current.0 as usize;
         let owns_element = self.is_arc(each.element_type);
         if owns_element {
             element = self.owned_value(element, each.span);
@@ -782,9 +783,18 @@ impl Builder<'_> {
             }
             self.scopes.pop();
         }
-        let continues = !self.terminated();
         self.jump_if_open(next_block);
-        Ok(continues)
+        Ok(self.blocks[body_start..]
+            .iter()
+            .any(|block| match block.terminator {
+                Some(Terminator::Jump { target }) => target == next_block,
+                Some(Terminator::Branch {
+                    then_block,
+                    else_block,
+                    ..
+                }) => then_block == next_block || else_block == next_block,
+                _ => false,
+            }))
     }
 
     /// Increments the index and joins it with the value from the preheader.

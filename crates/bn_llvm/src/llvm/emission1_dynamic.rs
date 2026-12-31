@@ -3,18 +3,49 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Dynamic vector defaults: one runtime dimension, including the mixed shape
-// whose outer dimension is runtime and whose nested dimensions are a fixed
-// vector of STRUCTs.
-#![allow(
-    clippy::wildcard_imports,
-    clippy::too_many_arguments,
-    clippy::too_many_lines
-)]
+// Vectors whose first dimension is known only at run time, including the mixed
+// shape whose nested dimensions are a fixed vector of STRUCTs: their defaults
+// and their copies. Each instruction that makes one owns a heap buffer, freed
+// when it runs again and when the function ends.
+#![allow(clippy::wildcard_imports, clippy::too_many_arguments)]
 use super::*;
 use crate::ir::{
     BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
 };
+
+/// How the elements of a dynamic vector lie in its buffer.
+enum Shape {
+    /// A table of rows, then the storage of each row, a vector of `STRUCT`s.
+    Rows(Type),
+    /// A table of pointers, then the bytes of each `STRUCT` of this owner.
+    Structs(String),
+    /// The elements, one after the other, of this many bytes each.
+    Plain(u64),
+}
+
+impl Shape {
+    fn of(module: &Module, ty: &Type) -> Self {
+        if let Some(row) = struct_elements::mixed_row_type(module, ty) {
+            return Self::Rows(row);
+        }
+        let Type::Vector { element, .. } = ty else {
+            unreachable!(
+                "{}",
+                bn_catalog::text("llvm", "msg.validated_dynamic_default_type")
+            );
+        };
+        if let Some(owner) = struct_owner(module, element) {
+            return Self::Structs(owner);
+        }
+        let (bytes, _) = llvm_storage_layout(module, element).unwrap_or_else(|| {
+            panic!(
+                "{}",
+                bn_catalog::text("llvm", "msg.validated_vector_element_type")
+            )
+        });
+        Self::Plain(u64::from(bytes))
+    }
+}
 
 pub(crate) fn lower_dynamic_default(
     text: &mut crate::ir::LlvmModule,
@@ -23,18 +54,80 @@ pub(crate) fn lower_dynamic_default(
     block_id: BlockId,
     destination: ValueId,
     ty: &Type,
-    dynamic_dimensions: &[ValueId],
+    dimension: ValueId,
     state: &mut EmissionState,
 ) {
-    let Type::Vector { element, .. } = ty else {
-        unreachable!(
-            "{}",
-            bn_catalog::text("llvm", "msg.validated_dynamic_default_type")
-        );
-    };
-    let mixed_row = struct_elements::mixed_row_type(module, ty);
     let dest = destination.0;
-    let dim_id = dynamic_dimensions[0];
+    let shape = Shape::of(module, ty);
+    let (len_i32, len_i64) = emit_length(text, analysis, block_id, dest, ty, dimension, state);
+    let buffer = emit_buffer(text, module, block_id, dest, ty, &shape, &len_i64, state);
+    emit_defaults(text, module, dest, ty, &shape, &buffer, &len_i64, state);
+    emit_result(text, dest, buffer, len_i32);
+}
+
+/// A copy of `source`, a vector of type `ty`, in a buffer of its own. The
+/// copy takes the references of the elements it receives.
+pub(crate) fn lower_dynamic_copy(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    block_id: BlockId,
+    destination: ValueId,
+    source: ValueId,
+    ty: &Type,
+    state: &mut EmissionState,
+) {
+    let dest = destination.0;
+    let shape = Shape::of(module, ty);
+    let source = O::reg(format!("v{}", source.0));
+    let [elements, length, wide] =
+        ["from", "len32_", "len64_"].map(|part| format!("dynveccopy{part}{dest}"));
+    text.assign(
+        &elements,
+        I::extract(crate::layout::vector_ty(), source.clone(), 0),
+    );
+    text.assign(&length, I::extract(crate::layout::vector_ty(), source, 1));
+    text.assign(
+        &wide,
+        I::cast(CastOp::ZExt, T::I32, O::reg(&length), T::I64),
+    );
+    let (elements, count) = (O::reg(elements), O::reg(wide));
+    let buffer = emit_buffer(text, module, block_id, dest, ty, &shape, &count, state);
+    match &shape {
+        Shape::Rows(_) => struct_elements::emit_mixed_rows(
+            text,
+            module,
+            ty,
+            &buffer,
+            &count,
+            Some(&elements),
+            state,
+        ),
+        Shape::Structs(owner) => {
+            struct_elements::emit_dynamic_copy(text, owner, dest, &buffer, elements, &count);
+        }
+        Shape::Plain(bytes) => {
+            let size = format!("dynveccopybytes{dest}");
+            text.assign(
+                &size,
+                I::binary(BinaryOp::Mul, T::I64, count, O::uint(*bytes)),
+            );
+            crate::vectors::emit_move_bytes(text, buffer.clone(), elements, O::reg(size));
+        }
+    }
+    emit_result(text, dest, buffer, O::reg(length));
+}
+
+/// The outer dimension as the length of the vector and as a count of 64 bits,
+/// after the checks that stop the program.
+fn emit_length(
+    text: &mut crate::ir::LlvmModule,
+    analysis: &LoweringAnalysis<'_>,
+    block_id: BlockId,
+    dest: u32,
+    ty: &Type,
+    dim_id: ValueId,
+    state: &mut EmissionState,
+) -> (O, O) {
     let dim_ty = analysis.values.get(&dim_id).unwrap_or_else(|| {
         panic!(
             "{}",
@@ -124,89 +217,67 @@ pub(crate) fn lower_dynamic_default(
         text.assign(format!("dynveclen64_{dest}"), ext);
         O::reg(format!("dynveclen64_{dest}"))
     };
+    (len_i32, len_i64)
+}
 
-    let struct_elem_owner = if mixed_row.is_some() {
-        None
-    } else {
-        struct_owner(module, element)
-    };
-    let elem_bytes = if mixed_row.is_some() {
-        0
-    } else if let Some(owner) = &struct_elem_owner {
-        struct_elements::dynamic_element_stride(module, owner)
-    } else {
-        u64::from(
-            llvm_storage_layout(module, element)
-                .unwrap_or_else(|| {
-                    panic!(
-                        "{}",
-                        bn_catalog::text("llvm", "msg.validated_vector_element_type")
-                    )
-                })
-                .0,
-        )
-    };
-
-    // Free any previous buffer owned by this Default site (e.g. inside a loop)
+/// Frees the buffer that the last run of this instruction left (a loop), and
+/// reserves a zeroed one for `count` outer elements.
+fn emit_buffer(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    block_id: BlockId,
+    dest: u32,
+    ty: &Type,
+    shape: &Shape,
+    count: &O,
+    state: &mut EmissionState,
+) -> O {
     let owned_slot = O::reg(format!("dynvecowned{dest}"));
-    let prev_ptr = format!("dynvecprev{dest}");
-    text.assign(&prev_ptr, I::load(T::Ptr, owned_slot.clone()));
-    if mixed_row.is_some() {
-        let len_slot = O::reg(format!("dynveclen{dest}"));
-        let prev_len = format!("dynvecprevlen{dest}");
-        text.assign(&prev_len, I::load(T::I64, len_slot.clone()));
-        struct_elements::emit_mixed_free(
-            text,
-            module,
-            ty,
-            &O::reg(prev_ptr),
-            &O::reg(prev_len),
-            state,
-        );
-        text.emit(I::store(T::I64, O::int(0), len_slot));
-    } else if let Some(owner) = &struct_elem_owner {
-        let len_slot = O::reg(format!("dynveclen{dest}"));
-        let prev_len = format!("dynvecprevlen{dest}");
-        text.assign(&prev_len, I::load(T::I64, len_slot.clone()));
-        struct_elements::emit_dynamic_free(text, owner, O::reg(prev_ptr), O::reg(prev_len));
-        text.emit(I::store(T::I64, O::int(0), len_slot));
+    let len_slot = O::reg(format!("dynveclen{dest}"));
+    let previous = format!("dynvecprev{dest}");
+    text.assign(&previous, I::load(T::Ptr, owned_slot.clone()));
+    let previous = O::reg(previous);
+    if matches!(shape, Shape::Plain(_)) {
+        crate::vectors::free(text, previous);
     } else {
-        text.emit(I::call(T::Void, "free", vec![(T::Ptr, O::reg(prev_ptr))]));
+        let length = format!("dynvecprevlen{dest}");
+        text.assign(&length, I::load(T::I64, len_slot.clone()));
+        let length = O::reg(length);
+        if let Shape::Structs(owner) = shape {
+            struct_elements::emit_dynamic_free(text, owner, previous, length);
+        } else {
+            struct_elements::emit_mixed_free(text, module, ty, &previous, &length, state);
+        }
+        text.emit(I::store(T::I64, O::int(0), len_slot.clone()));
     }
     text.emit(I::store(T::Ptr, O::null(), owned_slot.clone()));
 
-    // Allocate zero-initialized buffer on the heap via calloc.
-    if let Some(row_ty) = &mixed_row {
-        let row_elements = struct_elements::elements(module, row_ty).expect("mixed row elements");
-        let row_storage = row_elements.storage();
-        let row_size = crate::vectors::emit_size(text, &row_storage);
-        let entry_size = crate::vectors::emit_size(text, &crate::layout::vector_ty());
-        let stride = format!("dynvecstride{dest}");
-        text.assign(
-            &stride,
-            I::binary(BinaryOp::Add, T::I64, row_size, entry_size),
-        );
-        // `calloc` refuses a product that does not fit; a `mul` here would wrap.
-        text.assign(
-            format!("dynvecbuf{dest}"),
-            I::call(
-                T::Ptr,
-                "calloc",
-                vec![(T::I64, len_i64.clone()), (T::I64, O::reg(&stride))],
-            ),
-        );
-    } else {
-        text.assign(
-            format!("dynvecbuf{dest}"),
-            I::call(
-                T::Ptr,
-                "calloc",
-                vec![(T::I64, len_i64.clone()), (T::I64, O::uint(elem_bytes))],
-            ),
-        );
-    }
+    let stride = match shape {
+        Shape::Rows(row) => {
+            let row = struct_elements::elements(module, row).expect("mixed row elements");
+            let row_size = crate::vectors::emit_size(text, &row.storage());
+            let entry_size = crate::vectors::emit_size(text, &crate::layout::vector_ty());
+            let stride = format!("dynvecstride{dest}");
+            text.assign(
+                &stride,
+                I::binary(BinaryOp::Add, T::I64, row_size, entry_size),
+            );
+            O::reg(stride)
+        }
+        Shape::Structs(owner) => O::uint(struct_elements::dynamic_element_stride(module, owner)),
+        Shape::Plain(bytes) => O::uint(*bytes),
+    };
+    // `calloc` refuses a product that does not fit; a `mul` here would wrap.
+    text.assign(
+        format!("dynvecbuf{dest}"),
+        I::call(
+            T::Ptr,
+            "calloc",
+            vec![(T::I64, count.clone()), (T::I64, stride)],
+        ),
+    );
     let buf_reg = O::reg(format!("dynvecbuf{dest}"));
-    let has_len = I::icmp(ICmpCond::Sgt, T::I64, len_i64.clone(), O::int(0));
+    let has_len = I::icmp(ICmpCond::Sgt, T::I64, count.clone(), O::int(0));
     let is_null = I::icmp(ICmpCond::Eq, T::Ptr, buf_reg.clone(), O::null());
     text.assign(format!("dynveclenpos{dest}"), has_len);
     text.assign(format!("dynvecnull{dest}"), is_null);
@@ -231,31 +302,38 @@ pub(crate) fn lower_dynamic_default(
         )],
     );
     text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
+    if !matches!(shape, Shape::Plain(_)) {
+        text.emit(I::store(T::I64, count.clone(), len_slot));
+    }
+    buf_reg
+}
 
-    // calloc's zero bits are the default of every admitted element
-    // except pointer defaults (empty STRING, UTC TIMEZONE) and STRUCT
-    // (link element pointers to inline bytes and run each element's
-    // default).
-    if mixed_row.is_some() {
-        text.emit(I::store(
-            T::I64,
-            len_i64.clone(),
-            O::reg(format!("dynveclen{dest}")),
-        ));
-        struct_elements::emit_mixed_default_rows(text, module, ty, &buf_reg, &len_i64, state);
-    } else if let Some(owner) = &struct_elem_owner {
-        text.emit(I::store(
-            T::I64,
-            len_i64.clone(),
-            O::reg(format!("dynveclen{dest}")),
-        ));
-        struct_elements::emit_dynamic_default(text, module, owner, dest, &buf_reg, &len_i64, state);
+/// Gives each element its default. The zero bits of the buffer are the default
+/// of every admitted element except a pointer (empty `STRING`, UTC `TIMEZONE`)
+/// and a `STRUCT`, which runs its own default.
+fn emit_defaults(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    dest: u32,
+    ty: &Type,
+    shape: &Shape,
+    buf_reg: &O,
+    len_i64: &O,
+    state: &mut EmissionState,
+) {
+    let Type::Vector { element, .. } = ty else {
+        return;
+    };
+    if matches!(shape, Shape::Rows(_)) {
+        struct_elements::emit_mixed_rows(text, module, ty, buf_reg, len_i64, None, state);
+    } else if let Shape::Structs(owner) = shape {
+        struct_elements::emit_dynamic_default(text, module, owner, dest, buf_reg, len_i64, state);
     } else if crate::type_names::is_net_endpoint_type(element) {
         let tag = format!("dynvecdefendpoint{dest}");
         let value_name = format!("{tag}_value");
         crate::layout::emit_endpoint_default(text, &tag, &value_name);
         let value = O::reg(&value_name);
-        super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
+        super::counted_loop::emit_loop_to(text, state, &tag, len_i64, |text, _, at| {
             let slot = format!("{tag}_slot");
             text.assign(
                 &slot,
@@ -273,7 +351,7 @@ pub(crate) fn lower_dynamic_default(
         });
     } else if let Some(global) = crate::layout::default_payload_global(element) {
         let tag = format!("dynvecdefptr{dest}");
-        super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
+        super::counted_loop::emit_loop_to(text, state, &tag, len_i64, |text, _, at| {
             let slot = format!("{tag}_slot");
             text.assign(
                 &slot,
@@ -286,23 +364,16 @@ pub(crate) fn lower_dynamic_default(
             ));
         });
     }
+}
 
-    // Construct fat vector { ptr, i32 }
-    let fat = T::struct_of([T::Ptr, T::I32]);
-    let pointer = O::reg(format!("dynvecbuf{dest}"));
-    text.assign(
+/// The vector value `{ buffer, length }`.
+fn emit_result(text: &mut crate::ir::LlvmModule, dest: u32, buffer: O, length: O) {
+    crate::vectors::emit_fat(
+        text,
         format!("dynvecfat0_{dest}"),
-        I::insert(fat.clone(), O::undef(), T::Ptr, pointer, 0),
-    );
-    text.assign(
         format!("v{dest}"),
-        I::insert(
-            fat,
-            O::reg(format!("dynvecfat0_{dest}")),
-            T::I32,
-            len_i32,
-            1,
-        ),
+        buffer,
+        length,
     );
 }
 

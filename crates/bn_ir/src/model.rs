@@ -513,6 +513,8 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// A copy of a value. The copy of a counted one takes the references of
+    /// `source`, which is consumed.
     Copy {
         destination: ValueId,
         source: ValueId,

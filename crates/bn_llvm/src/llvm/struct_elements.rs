@@ -94,15 +94,17 @@ pub(crate) fn mixed_row_type(module: &Module, ty: &Type) -> Option<Type> {
     })
 }
 
-/// Initializes `count` rows of a mixed `STRUCT` vector at `buffer`: each row
-/// is an `Elements::storage` block linked to its own bytes and defaulted, and
-/// the row table at `buffer` holds its fat pointer.
-pub(crate) fn emit_mixed_default_rows(
+/// Makes the `count` rows of a mixed `STRUCT` vector at `buffer`: each row is
+/// an `Elements::storage` block linked to its own bytes, and the row table at
+/// `buffer` holds its fat pointer. The rows are copies of those in the row
+/// table `source`, or defaults without one.
+pub(crate) fn emit_mixed_rows(
     text: &mut LlvmModule,
     module: &Module,
     ty: &Type,
     buffer: &O,
     count: &O,
+    source: Option<&O>,
     state: &mut EmissionState,
 ) {
     let Some(row_ty) = mixed_row_type(module, ty) else {
@@ -140,7 +142,16 @@ pub(crate) fn emit_mixed_default_rows(
             ),
         );
         let row_block = O::reg(&row_block_ptr);
-        row_elements.emit_default_at(text, module, &row_block, state);
+        if let Some(source) = source {
+            let (slot, row) = (format!("{tag}_from"), format!("{tag}_fromrow"));
+            let address = I::gep(vector_ty(), source.clone(), vec![(T::I64, at.clone())]);
+            text.assign(&slot, address);
+            text.assign(&row, I::load(T::Ptr, O::reg(slot)));
+            row_elements.emit_new(text, &row_block);
+            row_elements.emit_copy(text, &row_block, O::reg(row));
+        } else {
+            row_elements.emit_default_at(text, module, &row_block, state);
+        }
         let row_head = format!("{tag}_row0");
         text.assign(
             &row_head,
@@ -498,6 +509,37 @@ pub(crate) fn emit_dynamic_default(
     state: &mut EmissionState,
 ) {
     let name = format!("dynvecdefstruct{dest}");
+    emit_dynamic_link(text, owner, &name, buffer, count);
+    emit_default_elements(text, module, owner, &name, buffer, count, state);
+}
+
+/// Links the elements of the zeroed `buffer` and copies those of `source` into
+/// them.
+pub(crate) fn emit_dynamic_copy(
+    text: &mut LlvmModule,
+    owner: &str,
+    dest: u32,
+    buffer: &O,
+    source: O,
+    count: &O,
+) {
+    emit_dynamic_link(
+        text,
+        owner,
+        &format!("dynveccopystruct{dest}"),
+        buffer,
+        count,
+    );
+    let args = vec![
+        (T::Ptr, buffer.clone()),
+        (T::Ptr, source),
+        (T::I64, count.clone()),
+    ];
+    text.emit(I::call(T::Void, &Action::Copy.name(owner), args));
+}
+
+/// Points each pointer in `buffer[0..count]` at its bytes, which follow them.
+fn emit_dynamic_link(text: &mut LlvmModule, owner: &str, name: &str, buffer: &O, count: &O) {
     let bytes = format!("{name}_bytes");
     text.assign(
         &bytes,
@@ -512,7 +554,6 @@ pub(crate) fn emit_dynamic_default(
             (T::I64, count.clone()),
         ],
     ));
-    emit_default_elements(text, module, owner, &name, buffer, count, state);
 }
 
 /// Destroys the owned storage inside each element of a dynamic `STRUCT` vector

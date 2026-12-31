@@ -164,7 +164,7 @@ pub(crate) fn lower_scalar_instruction(
                 block_id,
                 *destination,
                 ty,
-                dynamic_dimensions,
+                dynamic_dimensions[0],
                 state,
             );
         }
@@ -528,6 +528,20 @@ pub(crate) fn lower_scalar_instruction(
             *symbol,
             ty,
             true,
+            state,
+        ),
+        Instruction::Copy {
+            destination,
+            source,
+            ty,
+            ..
+        } if vectors::is_dynamic_vector(ty) => emission1_dynamic::lower_dynamic_copy(
+            text,
+            module,
+            block_id,
+            *destination,
+            *source,
+            ty,
             state,
         ),
         Instruction::Copy {

@@ -92,10 +92,11 @@ pub(crate) fn validate_instruction(
                     .get(symbol)
                     .is_none_or(|ty| struct_copy_supported(module, ty))
         }
+        Instruction::Copy { source, ty, .. } if vectors::is_dynamic_vector(ty) => {
+            values.get(source).and_then(llvm_type).is_some() && dynamic_copy_supported(module, ty)
+        }
         Instruction::Copy { source, ty, .. } => {
-            !vectors::is_dynamic_vector(ty)
-                && values.get(source).and_then(llvm_type).is_some()
-                && llvm_type(ty).is_some()
+            values.get(source).and_then(llvm_type).is_some() && llvm_type(ty).is_some()
         }
         Instruction::Unary {
             operator,
@@ -685,6 +686,21 @@ pub(crate) fn binary_supported(
         }
         _ => false,
     }
+}
+
+/// Whether a dynamic vector of type `ty` has a native copy: one dimension, or
+/// rows of `STRUCT`s.
+fn dynamic_copy_supported(module: &Module, ty: &Type) -> bool {
+    let Type::Vector {
+        element,
+        dimensions,
+    } = ty
+    else {
+        return false;
+    };
+    llvm_type(ty).is_some()
+        && struct_copy_supported(module, element)
+        && (dimensions.len() == 1 || struct_elements::mixed_row_type(module, ty).is_some())
 }
 
 /// Whether a store of `stored` through `count` indices into the vector

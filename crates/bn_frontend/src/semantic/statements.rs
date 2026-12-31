@@ -620,7 +620,7 @@ impl Analyzer {
         }
     }
 
-    /// `FOR EACH`: the iterable is a STRING or a fixed vector, and an explicit
+    /// `FOR EACH`: the iterable is a STRING or a vector, and an explicit
     /// `AS` must accept that element.
     fn each_header(
         &mut self,
@@ -633,23 +633,10 @@ impl Analyzer {
         let iterable_type = self.expression(iterable, locals)?;
         let element = match &iterable_type {
             Type::String => Type::String,
-            Type::Vector {
-                element,
-                dimensions,
-            } => {
-                if dimensions.contains(&bn_types::RUNTIME_DIMENSION) {
-                    return Err(type_mismatch(
-                        bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
-                        "dynamic-length vector",
-                        "FOR EACH iterable",
-                        iterable.span,
-                    ));
-                }
-                (**element).clone()
-            }
+            Type::Vector { element, .. } => (**element).clone(),
             _ => {
                 return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
+                    bn_catalog::text("frontend", "msg.vector_or_string"),
                     display(&iterable_type),
                     "FOR EACH iterable",
                     iterable.span,

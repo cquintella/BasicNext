@@ -93,6 +93,7 @@ fn consumed(
         }
         Instruction::Vector { values, .. } => values.clone(),
         Instruction::Release { value, .. }
+        | Instruction::Copy { source: value, .. }
         | Instruction::Store { value, .. }
         | Instruction::SetIndex { value, .. }
         | Instruction::SetMemberIndex { value, .. }
@@ -145,6 +146,7 @@ fn produces_owned(
         | Instruction::DispatchAwait { ty, .. }
         | Instruction::Vector { ty, .. }
         | Instruction::Default { ty, .. }
+        | Instruction::Copy { ty, .. }
         | Instruction::Take { ty, .. }
         | Instruction::TakeMember { ty, .. }
         | Instruction::Input { ty, .. } => is_arc_type(types, ty),
