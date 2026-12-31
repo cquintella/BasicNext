@@ -241,14 +241,14 @@ impl HostEnv {
         self.policy.provides_keyboard()
     }
 
-    /// Refuses, before `Start`, a module that imports a capability this host
-    /// does not provide at all. A policy that denies every operation still
-    /// provides the capability: each operation then returns an `Error`.
+    /// Refuses, before `Start`, a native member no library serves or a use of a
+    /// capability this host does not provide (denied by policy is provided).
     ///
     /// # Errors
     ///
-    /// `HOST_CAPABILITY_UNAVAILABLE` at the first unprovided import.
+    /// `LIBRARY_LOAD_REFUSED` or `HOST_CAPABILITY_UNAVAILABLE`, at the first one.
     pub(crate) fn refuse_unprovided(&self, module: &Module) -> Result<(), Diagnostic> {
+        module.refuse_native_without_library()?;
         let refusals = [
             (
                 self.provides_filesystem(),

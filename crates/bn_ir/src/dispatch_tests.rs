@@ -29,6 +29,7 @@ fn make_test_module() -> Module {
         filesystem_import: None,
         host_uses: crate::HostUses::default(),
         console_import: None,
+        native_without_library: None,
     }
 }
 

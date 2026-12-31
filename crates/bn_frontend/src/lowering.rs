@@ -367,9 +367,53 @@ fn lower_unvalidated(program: &Program, model: &SemanticModel) -> Result<Module,
         host_uses: host_uses(model),
         filesystem_import: filesystem_import_span(program),
         console_import: console_import_span(program),
+        native_without_library: native_without_library(program, model, None),
     };
     resolve_member_fields(&mut module)?;
     Ok(module)
+}
+
+/// The first native member `program` declares, when no descriptor binds it to a
+/// library. `module` is the name of an imported module.
+fn native_without_library(
+    program: &Program,
+    model: &SemanticModel,
+    module: Option<&str>,
+) -> Option<bn_ir::NativeWithoutLibrary> {
+    program.items.iter().find_map(|item| {
+        let Item::Declaration {
+            kind: DeclarationKind::Class,
+            name: class,
+            statements,
+            ..
+        } = item
+        else {
+            return None;
+        };
+        statements.iter().find_map(|statement| match statement {
+            Statement::MemberFunction {
+                name,
+                body: Some(body),
+                span,
+                ..
+            } if is_native_member(model, class, name, &body.statements) => {
+                let module = module
+                    .map(|module| format!("{module}."))
+                    .unwrap_or_default();
+                Some(bn_ir::NativeWithoutLibrary {
+                    member: format!("{module}{class}.{name}"),
+                    span: *span,
+                })
+            }
+            _ => None,
+        })
+    })
+}
+
+/// Whether the member `name` of `class`, with `body`, is a native declaration:
+/// an empty body in a class that `EXTENDS HOST.NativeHandle`.
+fn is_native_member(model: &SemanticModel, class: &str, name: &str, body: &[Statement]) -> bool {
+    body.is_empty() && name != "DESTRUCTOR" && model.native_handle_classes.contains(class)
 }
 
 /// Lowers and validates one program for a backend handoff.
@@ -621,6 +665,19 @@ fn lower_graph_unvalidated(
         host_uses,
         filesystem_import,
         console_import,
+        native_without_library: graph
+            .modules
+            .iter()
+            .zip(models)
+            .find_map(|(loaded, model)| {
+                if loaded.binding.is_some() {
+                    return None;
+                }
+                let module = (loaded.id != graph.root)
+                    .then(|| loaded.path.file_stem()?.to_str())
+                    .flatten();
+                native_without_library(&loaded.program, model, module)
+            }),
     };
     qualify::canonicalize_imports(&mut module, &source_prefixes);
     resolve_member_fields(&mut module)?;

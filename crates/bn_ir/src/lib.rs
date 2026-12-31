@@ -26,6 +26,7 @@ pub mod dispatch;
 pub mod escape;
 mod model;
 pub mod names;
+mod native_member;
 pub mod ownership;
 mod validate;
 pub mod watch;
@@ -37,6 +38,7 @@ pub use model::{
     MemberRef, Module, ModuleId, OutputStream, Parameter, StaticRef, SymbolId, Terminator, UnaryOp,
     ValueId,
 };
+pub use native_member::NativeWithoutLibrary;
 pub use validate::{
     OwnedValues, defined_value_types, instruction_result, instruction_uses, validate,
     yields_new_string,

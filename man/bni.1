@@ -353,6 +353,8 @@ stop startup before
 with
 .B LIBRARY_LOAD_REFUSED
 (exit status 2).
+.B bni run
+refuses in the same way a native member whose module has no binding descriptor.
 Programs can read the selected file's string registry through
 .BR HOST.Config.Get .
 .B HOST.Config.Set
