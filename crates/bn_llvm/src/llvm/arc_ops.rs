@@ -841,16 +841,20 @@ pub(crate) fn lower_ownership_instruction(
             );
             // An inline STRUCT is already in its final storage. Its release
             // walks that address while the enclosing allocation is still alive.
+            // A field with heap storage keeps it: the destruction of the
+            // object, which frees that storage, runs next (`arc_runtime`).
             if !inline {
                 text.assign(
                     format!("v{}", destination.0),
                     LlvmInst::load(llvm(ty), LlvmOperand::reg(&field_ptr)),
                 );
-                text.emit(LlvmInst::store(
-                    llvm(ty),
-                    zero(ty),
-                    LlvmOperand::reg(&field_ptr),
-                ));
+                if !crate::layout::has_heap_storage(module, ty) {
+                    text.emit(LlvmInst::store(
+                        llvm(ty),
+                        zero(ty),
+                        LlvmOperand::reg(&field_ptr),
+                    ));
+                }
             }
         }
         // 0.7.md, "`STOP`": the check after a call that may stop, and the

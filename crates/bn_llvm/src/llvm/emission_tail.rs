@@ -32,7 +32,6 @@ pub(crate) fn lower_scalar_instruction_tail(
     if lower_ownership_emission(
         text,
         module,
-        function,
         block_id,
         instruction,
         analysis,

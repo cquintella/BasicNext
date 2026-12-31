@@ -88,6 +88,12 @@ pub(crate) fn field_type(module: &Module, owner: &str, field: &str) -> Option<Ty
     })
 }
 
+/// Whether a field of type `ty` points to storage of its own, which ends with
+/// its object: a vector, or an alternative that holds a vector or a `STRUCT`.
+pub(crate) fn has_heap_storage(module: &Module, ty: &Type) -> bool {
+    matches!(ty, Type::Vector { .. }) || crate::alternative_vectors::has_field_storage(module, ty)
+}
+
 /// Heap vector buffers embedded in a class allocation, including buffers
 /// reached through inline STRUCT fields.
 pub(crate) fn vector_fields(module: &Module, owner: &str) -> Vec<(u64, Type)> {
@@ -100,9 +106,7 @@ fn collect_vector_fields(module: &Module, owner: &str, base: u64, fields: &mut V
     for field in class_layout_fields(module, owner) {
         let relative = field_byte_offset(module, &field.reference).expect("validated field");
         let offset = base + u64::from(relative);
-        if matches!(field.ty, Type::Vector { .. })
-            || crate::alternative_vectors::has_field_storage(module, &field.ty)
-        {
+        if has_heap_storage(module, &field.ty) {
             fields.push((offset, field.ty));
         } else if let Some(nested) = struct_owner(module, &field.ty) {
             collect_vector_fields(module, &nested, offset, fields);

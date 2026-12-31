@@ -35,6 +35,8 @@ mod string_region;
 mod value_matrix;
 #[path = "values/vector_differential.rs"]
 mod vector_differential;
+#[path = "values/vector_field_leak.rs"]
+mod vector_field_leak;
 #[path = "values/vector_field_return.rs"]
 mod vector_field_return;
 #[path = "values/vector_large_fixed.rs"]

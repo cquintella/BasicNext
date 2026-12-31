@@ -481,9 +481,10 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
-    /// Moves a field's content out of `object` as an owned value and leaves
-    /// the field `NULL`: the field release of a destroyed object
-    /// (`FunctionKind::ReleaseFields`).
+    /// Moves a field's content out of `object` as an owned value: the field
+    /// release of a destroyed object (`FunctionKind::ReleaseFields`), which
+    /// nothing reads afterwards. A backend may leave in the field the storage
+    /// that it frees with the object.
     TakeMember {
         destination: ValueId,
         object: ValueId,

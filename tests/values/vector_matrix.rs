@@ -43,19 +43,11 @@ const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
     ("element Point / alternative", "TYPE_MISMATCH"),
 ];
 
-/// Known `LeakSanitizer` failures of the matrix: the class frees no such field.
-const KNOWN_LEAK_FAILURES: KnownFailures = &[
-    ("element Point / field class", "LeakSanitizer"),
-    ("element Bag / field class", "LeakSanitizer"),
-];
-
 const STORE_THROUGH_ALTERNATIVE: &str =
     "bnc stores no element or row through a narrowed alternative";
 const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
 const LITERAL_IN_ALTERNATIVE: &str =
     "a literal takes its type from its elements in an alternative destination";
-const STRUCT_VECTOR_FIELD: &str =
-    "bnc does not free a class field that is a vector of STRUCT values";
 const COMPUTED_LENGTH_IN_SESSION: &str = "a session does not keep the computed length of a vector";
 
 /// Why each known failure of the matrix is there (a cell is one known failure
@@ -67,8 +59,6 @@ const KNOWN_REASONS: &[(&str, &str)] = &[
     ("destructure / session", DESTRUCTURED_NAMES),
     ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
     ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
-    ("element Point / field class", STRUCT_VECTOR_FIELD),
-    ("element Bag / field class", STRUCT_VECTOR_FIELD),
     ("computed declare / session", COMPUTED_LENGTH_IN_SESSION),
     ("computed default / session", COMPUTED_LENGTH_IN_SESSION),
     ("computed assign / session", COMPUTED_LENGTH_IN_SESSION),
@@ -223,7 +213,6 @@ fn every_known_failure_states_its_reason() {
         KNOWN_BNC_DYNAMIC_FAILURES,
         KNOWN_ELEMENT_FAILURES,
         KNOWN_SESSION_FAILURES,
-        KNOWN_LEAK_FAILURES,
     ];
     let mut cells = std::collections::BTreeSet::new();
     for list in known {
@@ -385,22 +374,7 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
     let failures = sanitizer_failures(&statics, "vector-asan");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     let failures = leak_failures(&no_statics, "vector-leaks");
-    let mut unexpected = Vec::new();
-    for line in &failures {
-        if !KNOWN_LEAK_FAILURES
-            .iter()
-            .any(|(name, _)| line.starts_with(name))
-        {
-            unexpected.push(line.clone());
-        }
-    }
-    assert!(unexpected.is_empty(), "{}", unexpected.join("\n"));
-    for (name, _) in KNOWN_LEAK_FAILURES {
-        assert!(
-            failures.iter().any(|line| line.starts_with(name)),
-            "`{name}` now passes: remove it from the known-leak list"
-        );
-    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The dimension cells hold the vectors that `bnc` keeps on the heap (computed

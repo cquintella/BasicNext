@@ -62,8 +62,7 @@ pub(crate) fn analyze_function<'a>(
                 previous: Some(previous),
                 ..
             } = instruction
-                && (matches!(ty, Type::Vector { .. })
-                    || crate::alternative_vectors::has_field_storage(module, ty))
+                && crate::layout::has_heap_storage(module, ty)
             {
                 previous_owned_field_payloads.insert(*previous);
             }

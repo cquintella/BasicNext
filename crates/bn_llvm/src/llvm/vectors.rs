@@ -625,7 +625,7 @@ pub(crate) fn emit_member(
     }
 }
 
-/// Frees the heap buffer of a vector field taken during class field release.
+/// Frees the heap buffer that a vector field held before it was replaced.
 pub(crate) fn emit_free_vector_buffer(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
