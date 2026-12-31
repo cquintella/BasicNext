@@ -62,17 +62,24 @@ impl Builder<'_> {
                     .alternatives
                     .first()
                     .is_some_and(|atom| atom.name == "WEAK");
+                let computed = self.computed_dimensions(type_ref)?;
                 for (symbol, initializer, binding_span) in bindings {
+                    let initialized = initializer.is_some();
                     let mut value = if let Some(initializer) = initializer {
                         let value = self.expression(initializer)?;
                         self.patch_await_type(value, ty.clone());
                         value
                     } else {
-                        self.default_value(ty.clone(), type_ref, binding_span)?
+                        self.default_value(ty.clone(), type_ref, &computed, binding_span)?
                     };
                     if weak {
                         // A weak binding owns nothing.
                         self.weak_locals.insert(symbol);
+                    } else if initialized && !computed.is_empty() {
+                        value = self.declared_copy(value, &ty, &computed, binding_span);
+                        if self.is_arc(&ty) {
+                            self.declare_owner(symbol, ty.clone(), binding_span);
+                        }
                     } else if self.is_arc(&ty) {
                         value = self.owned_value(value, binding_span);
                         self.declare_owner(symbol, ty.clone(), binding_span);

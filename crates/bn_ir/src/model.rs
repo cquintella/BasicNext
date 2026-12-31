@@ -685,6 +685,14 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// Stops with `VECTOR_LENGTH_MISMATCH` unless `vector` has these
+    /// `dimensions`, one for each it was declared with; one that is negative or
+    /// above `INTEGER` stops as it does in a `Default`.
+    CheckDimensions {
+        vector: ValueId,
+        dimensions: Box<[ValueId]>,
+        span: Span,
+    },
     EnsureClass {
         class: String,
         span: Span,
@@ -743,6 +751,7 @@ impl Instruction {
             | Self::SetMember { span, .. }
             | Self::SetField { span, .. }
             | Self::EnsureClass { span, .. }
+            | Self::CheckDimensions { span, .. }
             | Self::LoadStatic { span, .. }
             | Self::StoreStatic { span, .. } => *span,
         }
@@ -789,7 +798,8 @@ impl Instruction {
             | Self::ClearScreen { .. }
             | Self::Beep { .. }
             | Self::Release { .. }
-            | Self::EnsureClass { .. } => None,
+            | Self::EnsureClass { .. }
+            | Self::CheckDimensions { .. } => None,
         }
     }
 }

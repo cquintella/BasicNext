@@ -251,9 +251,14 @@ pub(crate) fn emit_vector_length(
         .unwrap_or(crate::layout::vector_ty());
     let destination = format!("v{}", destination.0);
     let rows = I::extract(ty, v(vector), 1);
-    // The first dimension is the one the value carries; the native target has
-    // no vector whose other dimensions are known only at run time. Creating
-    // the vector checked that the product is an `INTEGER`.
+    if let (bn_ir::LengthUnit::Elements, Some(Type::Vector { dimensions, .. })) = (unit, held)
+        && dimensions[1..].contains(&bn_types::RUNTIME_DIMENSION)
+    {
+        crate::dynamic_shapes::emit_elements(text, &destination, &v(vector), dimensions.len());
+        return;
+    }
+    // The first dimension is the one the value carries. Creating the vector
+    // checked that the product is an `INTEGER`.
     let row = match (unit, held) {
         (bn_ir::LengthUnit::Elements, Some(Type::Vector { dimensions, .. })) => {
             bn_types::dimension_product(&dimensions[1..]).unwrap_or(1)

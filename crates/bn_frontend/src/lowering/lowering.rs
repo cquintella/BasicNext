@@ -248,7 +248,8 @@ pub(crate) fn lower_static_init(
         let mut value = if let Some(initializer) = initializer {
             builder.expression(initializer)?
         } else {
-            builder.default_value(ty.clone(), type_ref, *span)?
+            let computed = builder.computed_dimensions(type_ref)?;
+            builder.default_value(ty.clone(), type_ref, &computed, *span)?
         };
         // The initialized field owns its value (a weak field never does).
         if type_ref
@@ -601,7 +602,8 @@ pub(crate) fn emit_field_inits(
         let mut value = if let Some(initializer) = initializer {
             builder.expression(initializer)?
         } else {
-            builder.default_value(ty.clone(), type_ref, *span)?
+            let computed = builder.computed_dimensions(type_ref)?;
+            builder.default_value(ty.clone(), type_ref, &computed, *span)?
         };
         // The initialized field owns its value (a weak field never does).
         if type_ref

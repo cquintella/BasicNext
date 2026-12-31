@@ -1675,7 +1675,24 @@
     "bn::test/programs::opaque_widening::opaque_widening_keeps_the_allocation_tests",
     "bn::test/programs::pointer_alternative_index::a_narrowed_alternative_indexes_the_region_it_holds",
     "bn::test/programs::pointer_alternative_index::an_alternative_that_may_hold_no_region_is_refused_before_it_runs",
-    "bn_interp::lib/bn_interp::executor::diagnostic_tests::string_concat_allocation_failure_reports_allocation_too_large"
+    "bn_interp::lib/bn_interp::executor::diagnostic_tests::string_concat_allocation_failure_reports_allocation_too_large",
+    "bn::test/programs::computed_dimensions::a_declaration_and_an_assignment_copy_the_elements",
+    "bn::test/programs::computed_dimensions::every_dimension_may_be_computed",
+    "bn::test/programs::computed_dimensions::a_literal_initializes_every_computed_dimension",
+    "bn::test/programs::computed_dimensions::a_row_is_a_vector_of_the_remaining_dimensions",
+    "bn::test/programs::computed_dimensions::a_dimension_is_evaluated_once_when_the_declaration_runs",
+    "bn::test/programs::computed_dimensions::a_loop_declares_a_vector_of_another_size_each_turn",
+    "bn::test/programs::computed_dimensions::vectors_rotate_through_a_loop",
+    "bn::test/programs::computed_dimensions::an_assignment_releases_what_it_replaces",
+    "bn::test/programs::computed_dimensions::structs_are_copied_with_their_own_vectors_and_references",
+    "bn::test/programs::computed_dimensions::an_empty_dimension_leaves_no_element",
+    "bn::test/programs::computed_dimensions::a_literal_dimension_takes_only_the_same_literal_one",
+    "bn::test/programs::computed_dimensions::an_open_parameter_takes_a_computed_first_dimension",
+    "bn::test/programs::computed_dimensions::other_dimensions_stop_the_program",
+    "bn::test/programs::computed_dimensions::an_impossible_dimension_stops_the_program",
+    "bn_rt::lib/bn_rt::vector_abi::tests::a_store_keeps_the_rows_of_its_target",
+    "bn_rt::lib/bn_rt::vector_abi::tests::a_vector_without_elements_or_a_missing_pointer_copies_nothing",
+    "bn_rt::lib/bn_rt::vector_abi::tests::the_dimensions_are_read_from_the_first_rows"
   ],
   "matrices": [
     {

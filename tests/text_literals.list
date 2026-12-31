@@ -1138,8 +1138,6 @@ crates/bn_interp/src/executor/instructions.rs	prose	length-bearing value
 crates/bn_interp/src/executor/instructions.rs	prose	non-callable value
 crates/bn_interp/src/executor/instructions.rs	prose	object member
 crates/bn_interp/src/executor/instructions.rs	prose	value without length
-crates/bn_interp/src/executor/instructions.rs	prose	vector dimension is unavailable
-crates/bn_interp/src/executor/instructions.rs	prose	vector dimension must be a non-negative size
 crates/bn_interp/src/executor/library_calls.rs	prose	{library} provider unavailable
 crates/bn_interp/src/executor/objects.rs	prose	non-numeric type
 crates/bn_interp/src/executor/objects.rs	prose	numeric pointer element

@@ -50,6 +50,8 @@ mod closed_pipe;
 mod compiler_parity;
 #[path = "programs/compound_assignment.rs"]
 mod compound_assignment;
+#[path = "programs/computed_dimensions.rs"]
+mod computed_dimensions;
 #[path = "programs/conformance.rs"]
 mod conformance;
 #[path = "programs/copy_end.rs"]

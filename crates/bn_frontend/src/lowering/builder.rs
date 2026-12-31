@@ -157,10 +157,76 @@ impl<'a> Builder<'a> {
         destination
     }
 
+    /// The value of each dimension of `type_ref` that is an expression, in
+    /// order: evaluated once, when the declaration runs.
+    pub(super) fn computed_dimensions(
+        &mut self,
+        type_ref: &TypeReference,
+    ) -> Result<Vec<ValueId>, Diagnostic> {
+        let atom = type_ref.alternatives.first();
+        atom.iter()
+            .flat_map(|atom| &atom.dimensions)
+            .filter_map(|dimension| match dimension {
+                crate::ast::VectorDimension::Literal { .. } => None,
+                crate::ast::VectorDimension::Expression(expression) => {
+                    Some(self.expression(expression))
+                }
+            })
+            .collect()
+    }
+
+    /// The copy of `value` that a local of the computed type `ty` keeps, whose
+    /// dimensions are those declared: the literal ones of `ty` and `computed`.
+    pub(super) fn declared_copy(
+        &mut self,
+        value: ValueId,
+        ty: &Type,
+        computed: &[ValueId],
+        span: Span,
+    ) -> ValueId {
+        let Type::Vector { dimensions, .. } = ty else {
+            return value;
+        };
+        let mut computed = computed.iter().copied();
+        let mut declared = Vec::with_capacity(dimensions.len());
+        for dimension in dimensions {
+            declared.push(if *dimension == bn_types::RUNTIME_DIMENSION {
+                let Some(value) = computed.next() else {
+                    return value;
+                };
+                value
+            } else {
+                let literal = self.value();
+                self.emit(Instruction::Constant {
+                    destination: literal,
+                    value: Constant::Integer(dimension.to_string()),
+                    ty: Type::Integer(crate::types::IntegerType::Int32),
+                    span,
+                });
+                literal
+            });
+        }
+        self.emit(Instruction::CheckDimensions {
+            vector: value,
+            dimensions: declared.into(),
+            span,
+        });
+        let stored = self.owned_value(value, span);
+        let copy = self.value();
+        self.emit(Instruction::Copy {
+            destination: copy,
+            source: stored,
+            ty: ty.clone(),
+            span,
+        });
+        copy
+    }
+
     pub(super) fn default_value(
         &mut self,
         ty: Type,
         type_ref: &TypeReference,
+        computed: &[ValueId],
         span: Span,
     ) -> Result<ValueId, Diagnostic> {
         if matches!(ty, Type::Pointer { .. } | Type::Function { .. }) {
@@ -181,22 +247,19 @@ impl<'a> Builder<'a> {
             });
             return Ok(destination);
         }
-        let destination = self.value();
         let mut dimensions = Vec::new();
-        let mut dynamic_dimensions = Vec::new();
         if let Some(atom) = type_ref.alternatives.first() {
             for dimension in &atom.dimensions {
-                match dimension {
-                    crate::ast::VectorDimension::Literal { value, .. } => dimensions.push(
+                if let crate::ast::VectorDimension::Literal { value, .. } = dimension {
+                    dimensions.push(
                         usize::try_from(*value)
                             .map_err(|_| ir_error("invalid vector dimension", span))?,
-                    ),
-                    crate::ast::VectorDimension::Expression(expression) => {
-                        dynamic_dimensions.push(self.expression(expression)?);
-                    }
+                    );
                 }
             }
         }
+        let dynamic_dimensions = computed.to_vec();
+        let destination = self.value();
         // Each `STRUCT` element runs its own default, which may `STOP`.
         let runs_defaults = matches!(&ty, Type::Vector { element, .. }
             if self.struct_default_name(element).is_some());

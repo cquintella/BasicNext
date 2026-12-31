@@ -33,12 +33,15 @@ pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
     crate::types::dimension_product(dimensions)
 }
 
-/// `INTEGER[]` and `INTEGER[][3]` accept a vector whose first dimension
-/// varies and whose remaining dimensions match (0.7.md, vectors, A8).
-pub(crate) fn open_first_dimension(expected: &[u64], actual: &[u64]) -> bool {
+/// Whether a vector of the dimensions `actual` may go where `expected` is
+/// declared. A dimension that `expected` leaves to run time takes any: the open
+/// first one of a parameter (0.7.md, vectors, A8), and those a local computes,
+/// which its declaration and each assignment check.
+pub(crate) fn open_dimensions(expected: &[u64], actual: &[u64]) -> bool {
     expected.len() == actual.len()
-        && expected.first() == Some(&bn_types::RUNTIME_DIMENSION)
-        && expected[1..] == actual[1..]
+        && expected.iter().zip(actual).all(|(expected, actual)| {
+            *expected == bn_types::RUNTIME_DIMENSION || expected == actual
+        })
 }
 
 pub(crate) fn pointer_lengths_compatible(expected: PointerLength, actual: PointerLength) -> bool {
@@ -117,13 +120,10 @@ pub(crate) fn read_as_float(expected: &Type, actual: &Type) -> bool {
         Type::Vector {
             element,
             dimensions,
-        } => (
-            element,
-            open_first_dimension(expected_dimensions, dimensions),
-        ),
+        } => (element, open_dimensions(expected_dimensions, dimensions)),
         Type::Pointer { element, .. } => (
             element,
-            open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION]),
+            open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION]),
         ),
         _ => return false,
     };

@@ -51,9 +51,6 @@ pub(crate) fn validate_instruction(
         } => {
             (dimensions.is_empty() && dynamic_dimensions.is_empty() && llvm_type(ty).is_some())
                 || vectors::nested_default(ty, dimensions, dynamic_dimensions)
-                || (struct_elements::mixed_row_type(module, ty).is_some()
-                    && dynamic_dimensions.len() == 1
-                    && llvm_type(ty).is_some())
                 || (matches!(ty, Type::Vector { element, dimensions: ty_dimensions, .. }
                 if ty_dimensions.len() == 1
                     && dimensions.len() == 1
@@ -66,9 +63,8 @@ pub(crate) fn validate_instruction(
                 ) || crate::layout::is_one_of(&element_llvm, &[crate::layout::handle_result_ty(), crate::layout::status_pointer_ty(), crate::layout::status_endpoint_ty()])
                     || (is_net_endpoint_type(element) && element_llvm == crate::layout::vector_ty()))))
                 || (matches!(ty, Type::Vector { element, dimensions: ty_dimensions, .. }
-                if ty_dimensions.len() == 1
-                    && dimensions.is_empty()
-                    && dynamic_dimensions.len() == 1
+                if vectors::is_dynamic_vector(ty)
+                    && dimensions.len() + dynamic_dimensions.len() == ty_dimensions.len()
                     && struct_copy_supported(module, element)
                     && llvm_type(ty).is_some()
                     && llvm_type(element).is_some_and(|element_llvm| matches!(
@@ -357,6 +353,14 @@ pub(crate) fn validate_instruction(
                     .all(|index| values.get(index).and_then(llvm_type).is_some())
                 && values.get(value).and_then(llvm_type).is_some()
                 && llvm_type(ty).is_some()
+        }
+        Instruction::CheckDimensions {
+            vector, dimensions, ..
+        } => {
+            values.get(vector).and_then(llvm_type).is_some()
+                && dimensions
+                    .iter()
+                    .all(|dimension| values.get(dimension).and_then(llvm_type).is_some())
         }
         Instruction::EnsureClass { .. } => true,
         Instruction::Member {
@@ -688,19 +692,12 @@ pub(crate) fn binary_supported(
     }
 }
 
-/// Whether a dynamic vector of type `ty` has a native copy: one dimension, or
-/// rows of `STRUCT`s.
+/// Whether a dynamic vector of type `ty` has a native copy.
 fn dynamic_copy_supported(module: &Module, ty: &Type) -> bool {
-    let Type::Vector {
-        element,
-        dimensions,
-    } = ty
-    else {
+    let Type::Vector { element, .. } = ty else {
         return false;
     };
-    llvm_type(ty).is_some()
-        && struct_copy_supported(module, element)
-        && (dimensions.len() == 1 || struct_elements::mixed_row_type(module, ty).is_some())
+    llvm_type(ty).is_some() && struct_copy_supported(module, element)
 }
 
 /// Whether a store of `stored` through `count` indices into the vector
@@ -713,15 +710,7 @@ fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool
     else {
         return false;
     };
-    let fixed = dimensions
-        .iter()
-        .all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION);
-    let mixed = dimensions.len() >= 2
-        && dimensions[0] == bn_types::RUNTIME_DIMENSION
-        && dimensions[1..]
-            .iter()
-            .all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION);
-    if count == 0 || !(fixed || dimensions.len() == 1 || mixed) {
+    if count == 0 {
         return false;
     }
     if count == dimensions.len() {

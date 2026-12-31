@@ -128,6 +128,38 @@ pub(crate) fn lower_access_emission(
             previous,
             ty,
             ..
+        } if crate::vectors::is_dynamic_vector(ty) => {
+            let mut row = format!("dynstore{}", text.fresh_tag());
+            let slot = O::reg(format!("s{}", symbols[symbol]));
+            text.assign(&row, I::load(crate::layout::vector_ty(), slot));
+            for index in indices {
+                let index_ty = analysis.values.get(index).expect("validated index type");
+                let next = state.fresh_value();
+                let from = O::reg(row);
+                // The type of the row: any vector is the same pair.
+                emit_vector_index(
+                    text, block_id, next, from, *index, index_ty, ty, "vector", state,
+                );
+                row = format!("v{}", next.0);
+            }
+            crate::dynamic_shapes::lower_store(
+                text,
+                module,
+                block_id,
+                &O::reg(row),
+                &O::reg(format!("v{}", value.0)),
+                ty,
+                previous.filter(|_| crate::arc_ops::holds_references(module, ty)),
+                state,
+            );
+        }
+        Instruction::SetIndex {
+            symbol,
+            indices,
+            value,
+            previous,
+            ty,
+            ..
         } => {
             let value_ty = analysis
                 .values

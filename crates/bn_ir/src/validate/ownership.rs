@@ -164,8 +164,11 @@ fn produces_owned(
             };
             yields_new_string(instruction, source)
         }
+        // The previous content of a place whose type holds no reference is
+        // asked for by an assignment to a vector of computed dimensions.
         _ => {
-            instruction_defines(instruction).is_some()
+            instruction_type(instruction).is_some_and(|ty| is_arc_type(types, ty))
+                && instruction_defines(instruction).is_some()
                 && matches!(
                     instruction,
                     Instruction::Store { .. }

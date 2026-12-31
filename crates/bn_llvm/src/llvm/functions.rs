@@ -425,7 +425,12 @@ pub(crate) fn emit_function(
             dynamic_vector_buffers.sort_by_key(|value| value.0);
             for value in dynamic_vector_buffers {
                 emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
-                if let Some(Type::Vector { element, .. }) = analysis.values.get(&value)
+                let held = analysis.values.get(&value);
+                if held.is_some_and(|ty| crate::dynamic_shapes::rank(ty) > 1) {
+                    let rows = crate::emission1_dynamic::rows_slot(value.0);
+                    emit_flag_slot(text, &rows, T::Ptr, O::null());
+                }
+                if let Some(Type::Vector { element, .. }) = held
                     && struct_owner(module, element).is_some()
                 {
                     emit_flag_slot(text, &format!("dynveclen{}", value.0), T::I64, O::int(0));

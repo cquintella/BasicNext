@@ -468,16 +468,13 @@ pub(crate) fn cleanup_owned_memory(
         let load = LlvmInst::load(LlvmType::Ptr, reg(format!("dynvecowned{}", value.0)));
         text.assign(pointer.clone(), load);
         let value_ty = analysis.values.get(&value);
-        if let Some(ty) = value_ty
-            && struct_elements::mixed_row_type(module, ty).is_some()
-        {
-            let count = format!("dynvecfreelen{cleanup}_{}", value.0);
-            text.assign(
-                count.clone(),
-                LlvmInst::load(LlvmType::I64, reg(format!("dynveclen{}", value.0))),
-            );
-            struct_elements::emit_mixed_free(text, module, ty, &reg(pointer), &reg(count), state);
-        } else if let Some(Type::Vector { element, .. }) = value_ty
+        if value_ty.is_some_and(|ty| crate::dynamic_shapes::rank(ty) > 1) {
+            let rows = format!("dynvecfreerows{cleanup}_{}", value.0);
+            let slot = crate::emission1_dynamic::rows_slot(value.0);
+            text.assign(rows.clone(), LlvmInst::load(LlvmType::Ptr, reg(slot)));
+            free(text, rows);
+        }
+        if let Some(Type::Vector { element, .. }) = value_ty
             && let Some(owner) = struct_owner(module, element)
         {
             let count = format!("dynvecfreelen{cleanup}_{}", value.0);

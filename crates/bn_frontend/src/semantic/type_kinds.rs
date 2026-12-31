@@ -90,7 +90,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             },
         ) => {
             (expected_dimensions == actual_dimensions
-                || open_first_dimension(expected_dimensions, actual_dimensions))
+                || open_dimensions(expected_dimensions, actual_dimensions))
                 && compatible(expected, actual)
         }
         (
@@ -101,7 +101,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             Type::Pointer {
                 element: actual, ..
             },
-        ) if open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
+        ) if open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
             && compatible(expected, actual) =>
         {
             true

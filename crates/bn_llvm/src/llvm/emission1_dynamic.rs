@@ -3,20 +3,17 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Vectors whose first dimension is known only at run time, including the mixed
-// shape whose nested dimensions are a fixed vector of STRUCTs: their defaults
-// and their copies. Each instruction that makes one owns a heap buffer, freed
-// when it runs again and when the function ends.
+// Vectors with a dimension known only at run time: their defaults and their
+// copies. Each instruction that makes one owns a heap buffer with the
+// elements and, for two or more dimensions, one with the rows, freed when it
+// runs again and when the function ends.
 #![allow(clippy::wildcard_imports, clippy::too_many_arguments)]
+use super::dynamic_shapes::{self, Dimensions, Extent};
 use super::*;
-use crate::ir::{
-    BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
-};
+use crate::ir::{CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 
 /// How the elements of a dynamic vector lie in its buffer.
-enum Shape {
-    /// A table of rows, then the storage of each row, a vector of `STRUCT`s.
-    Rows(Type),
+pub(crate) enum Shape {
     /// A table of pointers, then the bytes of each `STRUCT` of this owner.
     Structs(String),
     /// The elements, one after the other, of this many bytes each.
@@ -24,10 +21,7 @@ enum Shape {
 }
 
 impl Shape {
-    fn of(module: &Module, ty: &Type) -> Self {
-        if let Some(row) = struct_elements::mixed_row_type(module, ty) {
-            return Self::Rows(row);
-        }
+    pub(crate) fn of(module: &Module, ty: &Type) -> Self {
         let Type::Vector { element, .. } = ty else {
             unreachable!(
                 "{}",
@@ -45,6 +39,14 @@ impl Shape {
         });
         Self::Plain(u64::from(bytes))
     }
+
+    /// The bytes of an element where its vector holds it.
+    fn slot_bytes(&self) -> u64 {
+        match self {
+            Self::Structs(_) => struct_elements::POINTER_BYTES,
+            Self::Plain(bytes) => *bytes,
+        }
+    }
 }
 
 pub(crate) fn lower_dynamic_default(
@@ -54,80 +56,188 @@ pub(crate) fn lower_dynamic_default(
     block_id: BlockId,
     destination: ValueId,
     ty: &Type,
-    dimension: ValueId,
+    computed: &[ValueId],
     state: &mut EmissionState,
 ) {
+    let Type::Vector { dimensions, .. } = ty else {
+        return;
+    };
     let dest = destination.0;
+    let mut computed = computed.iter();
+    let lengths = dimensions
+        .iter()
+        .enumerate()
+        .map(|(level, dimension)| {
+            if *dimension != bn_types::RUNTIME_DIMENSION {
+                return O::uint(*dimension);
+            }
+            let id = computed.next().expect("validated computed dimensions");
+            emit_length(
+                text,
+                analysis,
+                block_id,
+                &format!("{dest}_{level}"),
+                *id,
+                state,
+            )
+        })
+        .collect();
+    let dimensions = Dimensions::new(text, lengths);
+    let extent = dimensions.extent(text);
+    extent.emit_limits(text, block_id, dest, state);
     let shape = Shape::of(module, ty);
-    let (len_i32, len_i64) = emit_length(text, analysis, block_id, dest, ty, dimension, state);
-    let buffer = emit_buffer(text, module, block_id, dest, ty, &shape, &len_i64, state);
-    emit_defaults(text, module, dest, ty, &shape, &buffer, &len_i64, state);
-    emit_result(text, dest, buffer, len_i32);
+    let leaves = emit_buffer(
+        text,
+        module,
+        block_id,
+        dest,
+        &shape,
+        &extent.elements,
+        state,
+    );
+    let start = emit_rows(
+        text,
+        block_id,
+        dest,
+        &dimensions,
+        &extent,
+        &shape,
+        &leaves,
+        state,
+    );
+    emit_defaults(
+        text,
+        module,
+        dest,
+        ty,
+        &shape,
+        &leaves,
+        &extent.elements,
+        state,
+    );
+    emit_result(text, dest, start, &dimensions);
 }
 
-/// A copy of `source`, a vector of type `ty`, in a buffer of its own. The
-/// copy takes the references of the elements it receives.
+/// Stops unless the vector `v{vector}` has the dimensions `declared`.
+pub(crate) fn lower_check_dimensions(
+    text: &mut crate::ir::LlvmModule,
+    analysis: &LoweringAnalysis<'_>,
+    block_id: BlockId,
+    vector: ValueId,
+    declared: &[ValueId],
+    state: &mut EmissionState,
+) {
+    let lengths = declared
+        .iter()
+        .map(|id| {
+            let tag = format!("check{}", text.fresh_tag());
+            emit_length(text, analysis, block_id, &tag, *id, state)
+        })
+        .collect();
+    let declared = Dimensions::new(text, lengths);
+    let held = O::reg(format!("v{}", vector.0));
+    let held = Dimensions::of(text, &held, declared.lengths.len());
+    dynamic_shapes::emit_same(text, block_id, &declared, &held, state);
+}
+
+/// `v{destination}`: a copy of the vector value `source`, of type `ty`, in a
+/// buffer of its own. The copy takes the references of the elements it receives.
 pub(crate) fn lower_dynamic_copy(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
     destination: ValueId,
-    source: ValueId,
+    source: &O,
     ty: &Type,
     state: &mut EmissionState,
 ) {
     let dest = destination.0;
     let shape = Shape::of(module, ty);
-    let source = O::reg(format!("v{}", source.0));
-    let [elements, length, wide] =
-        ["from", "len32_", "len64_"].map(|part| format!("dynveccopy{part}{dest}"));
+    let dimensions = Dimensions::of(text, source, dynamic_shapes::rank(ty));
+    let extent = dimensions.extent(text);
+    let count = &extent.elements;
+    let leaves = emit_buffer(text, module, block_id, dest, &shape, count, state);
+    let start = emit_rows(
+        text,
+        block_id,
+        dest,
+        &dimensions,
+        &extent,
+        &shape,
+        &leaves,
+        state,
+    );
+    let from = format!("dynveccopyfrom{dest}");
     text.assign(
-        &elements,
+        &from,
         I::extract(crate::layout::vector_ty(), source.clone(), 0),
     );
-    text.assign(&length, I::extract(crate::layout::vector_ty(), source, 1));
-    text.assign(
-        &wide,
-        I::cast(CastOp::ZExt, T::I32, O::reg(&length), T::I64),
-    );
-    let (elements, count) = (O::reg(elements), O::reg(wide));
-    let buffer = emit_buffer(text, module, block_id, dest, ty, &shape, &count, state);
-    match &shape {
-        Shape::Rows(_) => struct_elements::emit_mixed_rows(
-            text,
-            module,
-            ty,
-            &buffer,
-            &count,
-            Some(&elements),
-            state,
-        ),
-        Shape::Structs(owner) => {
-            struct_elements::emit_dynamic_copy(text, owner, dest, &buffer, elements, &count);
+    let from = O::reg(from);
+    match (&shape, dimensions.lengths.len()) {
+        (Shape::Structs(owner), 1) => {
+            struct_elements::emit_dynamic_copy(text, owner, dest, &leaves, from, count);
         }
-        Shape::Plain(bytes) => {
-            let size = format!("dynveccopybytes{dest}");
-            text.assign(
-                &size,
-                I::binary(BinaryOp::Mul, T::I64, count, O::uint(*bytes)),
-            );
-            crate::vectors::emit_move_bytes(text, buffer.clone(), elements, O::reg(size));
+        (Shape::Structs(owner), _) => {
+            let (table, parts) =
+                dimensions.gather_pointers(text, block_id, count, &[source], state);
+            let from = parts[0].clone();
+            struct_elements::emit_dynamic_copy(text, owner, dest, &leaves, from, count);
+            crate::vectors::free(text, table);
+        }
+        (Shape::Plain(bytes), 1) => {
+            dynamic_shapes::emit_move_elements(text, leaves, from, count, *bytes);
+        }
+        (Shape::Plain(bytes), _) => {
+            dimensions.emit_nest(text, &start, &leaves, from, *bytes);
         }
     }
-    emit_result(text, dest, buffer, O::reg(length));
+    emit_result(text, dest, start, &dimensions);
 }
 
-/// The outer dimension as the length of the vector and as a count of 64 bits,
-/// after the checks that stop the program.
+/// The rows of a vector of two or more dimensions, linked to its elements at
+/// `leaves`; those of the last run of this instruction (a loop) are freed. The
+/// result is where the vector starts.
+fn emit_rows(
+    text: &mut crate::ir::LlvmModule,
+    block_id: BlockId,
+    dest: u32,
+    dimensions: &Dimensions,
+    extent: &Extent,
+    shape: &Shape,
+    leaves: &O,
+    state: &mut EmissionState,
+) -> O {
+    if dimensions.lengths.len() < 2 {
+        return leaves.clone();
+    }
+    let slot = O::reg(rows_slot(dest));
+    let previous = format!("dynvecprevrows{dest}");
+    text.assign(&previous, I::load(T::Ptr, slot.clone()));
+    crate::vectors::free(text, O::reg(previous));
+    text.emit(I::store(T::Ptr, O::null(), slot.clone()));
+    let row = crate::vectors::emit_size(text, &crate::layout::vector_ty());
+    let name = format!("dynvecrowtable{dest}");
+    let rows = dynamic_shapes::emit_calloc(text, block_id, &name, extent.rows.clone(), row, state);
+    text.emit(I::store(T::Ptr, rows.clone(), slot));
+    dimensions.emit_nest(text, &rows, leaves, O::null(), shape.slot_bytes());
+    rows
+}
+
+/// The slot with the row table that the instruction `dest` owns.
+pub(crate) fn rows_slot(dest: u32) -> String {
+    format!("dynvecrows{dest}")
+}
+
+/// The computed dimension `dim_id` as an `i64`, after the checks that stop the
+/// program. `dest` makes its names unique.
 fn emit_length(
     text: &mut crate::ir::LlvmModule,
     analysis: &LoweringAnalysis<'_>,
     block_id: BlockId,
-    dest: u32,
-    ty: &Type,
+    dest: &str,
     dim_id: ValueId,
     state: &mut EmissionState,
-) -> (O, O) {
+) -> O {
     let dim_ty = analysis.values.get(&dim_id).unwrap_or_else(|| {
         panic!(
             "{}",
@@ -157,6 +267,8 @@ fn emit_length(
         O::reg(format!("dynvecwide{dest}"))
     };
 
+    let wide = wide_op.clone();
+
     // Check if dimension < 0 -> trap INVALID_VECTOR_DIMENSION
     let is_neg = I::icmp(ICmpCond::Slt, T::I128, wide_op.clone(), O::int(0));
     text.assign(format!("dynvecneg{dest}"), is_neg);
@@ -171,15 +283,12 @@ fn emit_length(
         bn_diag::DiagId::INVALID_VECTOR_DIMENSION,
         vec![(
             "message",
-            Fact::Text(
-                bn_catalog::text("llvm", "msg.vector_dimension_must_be_a_non_negative_size").into(),
-            ),
+            Fact::Text(bn_diag::trap_texts::VECTOR_DIMENSION_NEGATIVE.into()),
         )],
     );
 
-    // The element count, `LEN`, is an `INTEGER`: a dimension, or its product
-    // with the row's, above the largest one traps before any allocation.
-    let largest = largest_outer_dimension(ty);
+    // A dimension above the largest `INTEGER` traps before any allocation.
+    let largest = i64::from(i32::MAX);
     let is_too_large = I::icmp(ICmpCond::Sgt, T::I128, wide_op, O::int(largest));
     text.assign(format!("dynvecbig{dest}"), is_too_large);
     let fits_label = format!("dynvecfits{dest}");
@@ -197,37 +306,18 @@ fn emit_length(
         )],
     );
 
-    // Coerce/cast to i32 for fat pointer and i64 for byte size
-    let len_i32 = if dim_llvm == T::I32 {
-        dim_op.clone()
-    } else if dim_llvm == T::I64 {
-        let tr = I::cast(CastOp::Trunc, T::I64, dim_op.clone(), T::I32);
-        text.assign(format!("dynveclen32_{dest}"), tr);
-        O::reg(format!("dynveclen32_{dest}"))
-    } else {
-        let ext = I::cast(CastOp::ZExt, dim_llvm.clone(), dim_op.clone(), T::I32);
-        text.assign(format!("dynveclen32_{dest}"), ext);
-        O::reg(format!("dynveclen32_{dest}"))
-    };
-
-    let len_i64 = if dim_llvm == T::I64 {
-        dim_op
-    } else {
-        let ext = I::cast(CastOp::ZExt, T::I32, len_i32.clone(), T::I64);
-        text.assign(format!("dynveclen64_{dest}"), ext);
-        O::reg(format!("dynveclen64_{dest}"))
-    };
-    (len_i32, len_i64)
+    let length = format!("dynveclen64_{dest}");
+    text.assign(&length, I::cast(CastOp::Trunc, T::I128, wide, T::I64));
+    O::reg(length)
 }
 
 /// Frees the buffer that the last run of this instruction left (a loop), and
-/// reserves a zeroed one for `count` outer elements.
+/// reserves a zeroed one for `count` elements.
 fn emit_buffer(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     block_id: BlockId,
     dest: u32,
-    ty: &Type,
     shape: &Shape,
     count: &O,
     state: &mut EmissionState,
@@ -237,70 +327,23 @@ fn emit_buffer(
     let previous = format!("dynvecprev{dest}");
     text.assign(&previous, I::load(T::Ptr, owned_slot.clone()));
     let previous = O::reg(previous);
-    if matches!(shape, Shape::Plain(_)) {
-        crate::vectors::free(text, previous);
-    } else {
+    if let Shape::Structs(owner) = shape {
         let length = format!("dynvecprevlen{dest}");
         text.assign(&length, I::load(T::I64, len_slot.clone()));
         let length = O::reg(length);
-        if let Shape::Structs(owner) = shape {
-            struct_elements::emit_dynamic_free(text, owner, previous, length);
-        } else {
-            struct_elements::emit_mixed_free(text, module, ty, &previous, &length, state);
-        }
+        struct_elements::emit_dynamic_free(text, owner, previous, length);
         text.emit(I::store(T::I64, O::int(0), len_slot.clone()));
+    } else {
+        crate::vectors::free(text, previous);
     }
     text.emit(I::store(T::Ptr, O::null(), owned_slot.clone()));
 
     let stride = match shape {
-        Shape::Rows(row) => {
-            let row = struct_elements::elements(module, row).expect("mixed row elements");
-            let row_size = crate::vectors::emit_size(text, &row.storage());
-            let entry_size = crate::vectors::emit_size(text, &crate::layout::vector_ty());
-            let stride = format!("dynvecstride{dest}");
-            text.assign(
-                &stride,
-                I::binary(BinaryOp::Add, T::I64, row_size, entry_size),
-            );
-            O::reg(stride)
-        }
         Shape::Structs(owner) => O::uint(struct_elements::dynamic_element_stride(module, owner)),
         Shape::Plain(bytes) => O::uint(*bytes),
     };
-    // `calloc` refuses a product that does not fit; a `mul` here would wrap.
-    text.assign(
-        format!("dynvecbuf{dest}"),
-        I::call(
-            T::Ptr,
-            "calloc",
-            vec![(T::I64, count.clone()), (T::I64, stride)],
-        ),
-    );
-    let buf_reg = O::reg(format!("dynvecbuf{dest}"));
-    let has_len = I::icmp(ICmpCond::Sgt, T::I64, count.clone(), O::int(0));
-    let is_null = I::icmp(ICmpCond::Eq, T::Ptr, buf_reg.clone(), O::null());
-    text.assign(format!("dynveclenpos{dest}"), has_len);
-    text.assign(format!("dynvecnull{dest}"), is_null);
-    let alloc_failed = I::binary(
-        BinaryOp::And,
-        T::I1,
-        O::reg(format!("dynveclenpos{dest}")),
-        O::reg(format!("dynvecnull{dest}")),
-    );
-    text.assign(format!("dynvecoom{dest}"), alloc_failed);
-    let alloc_ok_label = format!("dynvecallocok{dest}");
-    traps::emit_trap(
-        text,
-        block_id,
-        state,
-        &O::reg(format!("dynvecoom{dest}")),
-        alloc_ok_label,
-        bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-        vec![(
-            "detail",
-            Fact::Text(bn_catalog::text("llvm", "msg.vector_allocation_failed").into()),
-        )],
-    );
+    let name = format!("dynvecbuf{dest}");
+    let buf_reg = dynamic_shapes::emit_calloc(text, block_id, &name, count.clone(), stride, state);
     text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
     if !matches!(shape, Shape::Plain(_)) {
         text.emit(I::store(T::I64, count.clone(), len_slot));
@@ -324,9 +367,7 @@ fn emit_defaults(
     let Type::Vector { element, .. } = ty else {
         return;
     };
-    if matches!(shape, Shape::Rows(_)) {
-        struct_elements::emit_mixed_rows(text, module, ty, buf_reg, len_i64, None, state);
-    } else if let Shape::Structs(owner) = shape {
+    if let Shape::Structs(owner) = shape {
         struct_elements::emit_dynamic_default(text, module, owner, dest, buf_reg, len_i64, state);
     } else if crate::type_names::is_net_endpoint_type(element) {
         let tag = format!("dynvecdefendpoint{dest}");
@@ -366,29 +407,16 @@ fn emit_defaults(
     }
 }
 
-/// The vector value `{ buffer, length }`.
-fn emit_result(text: &mut crate::ir::LlvmModule, dest: u32, buffer: O, length: O) {
+/// `v{dest}`: the vector value that starts at `start`.
+fn emit_result(text: &mut crate::ir::LlvmModule, dest: u32, start: O, dimensions: &Dimensions) {
+    let length = format!("dynvecfatlen{dest}");
+    let first = dimensions.lengths[0].clone();
+    text.assign(&length, I::cast(CastOp::Trunc, T::I64, first, T::I32));
     crate::vectors::emit_fat(
         text,
         format!("dynvecfat0_{dest}"),
         format!("v{dest}"),
-        buffer,
-        length,
+        start,
+        O::reg(length),
     );
-}
-
-/// The largest outer dimension whose vector still has an `INTEGER` element
-/// count. A row with no elements leaves the outer dimension its own limit.
-fn largest_outer_dimension(ty: &Type) -> i64 {
-    let largest = i64::from(i32::MAX);
-    let Type::Vector { dimensions, .. } = ty else {
-        return largest;
-    };
-    dimensions[1..]
-        .iter()
-        .filter(|dimension| **dimension != bn_types::RUNTIME_DIMENSION)
-        .try_fold(1_i64, |row, dimension| {
-            row.checked_mul(i64::try_from(*dimension).ok()?)
-        })
-        .map_or(0, |row| if row == 0 { largest } else { largest / row })
 }

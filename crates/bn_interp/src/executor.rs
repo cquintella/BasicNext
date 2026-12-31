@@ -28,6 +28,7 @@ mod overflow;
 mod ownership;
 mod print_output;
 mod values;
+mod vector_shapes;
 mod watch;
 pub(crate) use function_execution::FunctionExecution;
 

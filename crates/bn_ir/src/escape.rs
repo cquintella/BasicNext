@@ -91,6 +91,7 @@ pub fn escaping_symbols<S: std::hash::BuildHasher>(
                 | Instruction::Unary { .. }
                 | Instruction::Cast { .. }
                 | Instruction::Length { .. }
+                | Instruction::CheckDimensions { .. }
                 | Instruction::Index { .. }
                 | Instruction::Release { .. } => true,
                 Instruction::Call { callee, .. } => borrowing_call(callee),

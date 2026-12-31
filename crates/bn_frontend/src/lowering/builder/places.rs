@@ -351,13 +351,17 @@ impl Builder<'_> {
                 }
                 let weak_target = matches!(&place, AssignPlace::Binding { symbol, .. } if self.weak_locals.contains(symbol))
                     || self.is_weak_field(target);
-                let (value, previous) = if self.is_arc(ty) && !weak_target {
-                    (self.owned_value(value, span), Some(self.value()))
+                let counted = self.is_arc(ty) && !weak_target;
+                // The elements go into the vector the declaration made, whose
+                // dimensions they must have.
+                let previous = (counted || is_computed_vector(ty)).then(|| self.value());
+                let value = if counted {
+                    self.owned_value(value, span)
                 } else {
-                    (value, None)
+                    value
                 };
                 self.write_place(place, value, previous, ty, span);
-                if let Some(previous) = previous {
+                if let Some(previous) = previous.filter(|_| counted) {
                     self.emit(Instruction::Release {
                         value: previous,
                         destructor: None,
@@ -557,4 +561,9 @@ impl Builder<'_> {
             }
         }
     }
+}
+
+/// Whether a dimension of `ty` is known only when the program runs.
+fn is_computed_vector(ty: &Type) -> bool {
+    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
 }

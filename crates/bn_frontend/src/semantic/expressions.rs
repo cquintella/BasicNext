@@ -24,10 +24,28 @@ impl ExpressionTyping for Analyzer {
             return self.struct_literal_as(expression, values, expected, &fields, locals);
         }
         if matches!(&expression.kind, ExpressionKind::Vector { values } if values.is_empty())
-            && matches!(expected, Type::Vector { .. })
+            && let Type::Vector {
+                element,
+                dimensions,
+            } = expected
         {
-            self.record_expression(expression.id, expression.span, expected, None);
-            return Ok(expected.clone());
+            // The literal has no row, and so no length of its own below: the
+            // declared ones hold, but for those left to run time.
+            let dimensions = dimensions
+                .iter()
+                .enumerate()
+                .map(|(level, dimension)| match *dimension {
+                    _ if level == 0 => 0,
+                    bn_types::RUNTIME_DIMENSION => 0,
+                    length => length,
+                })
+                .collect();
+            let literal = Type::Vector {
+                element: element.clone(),
+                dimensions,
+            };
+            self.record_expression(expression.id, expression.span, &literal, None);
+            return Ok(literal);
         }
         if let (
             ExpressionKind::Vector { .. },

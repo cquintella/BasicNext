@@ -1,6 +1,10 @@
 #[test]
 fn trap_texts_are_the_catalog_entries() {
     assert_eq!(
+        super::VECTOR_DIMENSION_NEGATIVE,
+        bn_catalog::text("llvm", "msg.vector_dimension_must_be_a_non_negative_size")
+    );
+    assert_eq!(
         super::FOR_STEP_ZERO,
         bn_catalog::text("frontend", "msg.for_step_cannot_be_zero")
     );
