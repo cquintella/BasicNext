@@ -235,6 +235,16 @@ impl<'a> Builder<'a> {
         destination
     }
 
+    /// True when `expression` names a parameter or a local binding, which hides
+    /// a `CONST` or `FUNCTION` of the module that has the same name.
+    pub(super) fn names_local(&self, expression: &Expression) -> bool {
+        self.model
+            .expression(expression.id)
+            .and_then(|resolved| resolved.symbol_id)
+            .and_then(|id| self.model.symbols.iter().find(|symbol| symbol.id == id))
+            .is_some_and(|symbol| !symbol.module_level)
+    }
+
     pub(super) fn expression_symbol(
         &mut self,
         expression: &Expression,

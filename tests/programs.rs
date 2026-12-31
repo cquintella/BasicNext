@@ -94,6 +94,8 @@ mod library_call_site;
 mod library_dispatch;
 #[path = "programs/library_path.rs"]
 mod library_path;
+#[path = "programs/local_names.rs"]
+mod local_names;
 #[path = "programs/loop_scope.rs"]
 mod loop_scope;
 #[path = "programs/math_expressions.rs"]

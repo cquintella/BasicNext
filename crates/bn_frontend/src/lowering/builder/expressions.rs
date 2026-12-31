@@ -61,24 +61,13 @@ impl Builder<'_> {
                 span: expression.span,
             },
             ExpressionKind::Name { name } => {
-                let symbol_id = self
-                    .model
-                    .expression(expression.id)
-                    .and_then(|e| e.symbol_id);
-                let is_constant = symbol_id
-                    .is_some_and(|id| self.model.symbols.iter().any(|s| s.id == id && s.constant));
+                let local = self.names_local(expression);
                 let constant_value = self
                     .model
                     .module_constants
                     .get(&(self.module_id, name.clone()))
-                    .or_else(|| {
-                        self.model
-                            .module_constants
-                            .iter()
-                            .find(|((_, n), _)| n == name)
-                            .map(|(_, v)| v)
-                    });
-                if is_constant && let Some(value) = constant_value {
+                    .filter(|_| !local);
+                if let Some(value) = constant_value {
                     Instruction::Constant {
                         destination,
                         value: module_constant(value),
@@ -101,7 +90,7 @@ impl Builder<'_> {
                             span: expression.span,
                         }
                     }
-                } else if matches!(ty, Type::Function { .. }) {
+                } else if !local && matches!(ty, Type::Function { .. }) {
                     let qualified = format!("{}{name}", self.prefix);
                     if let Some(host_func) = self.model.host_aliases.get(name) {
                         Instruction::Constant {

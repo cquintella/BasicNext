@@ -111,6 +111,9 @@ pub struct ResolvedSymbol {
     pub type_name: String,
     pub ty: Type,
     pub constant: bool,
+    /// Declared by the module (`CONST`, `FUNCTION`, `CLASS`, an import), not by
+    /// a function: only then may its name be looked up among the module's.
+    pub module_level: bool,
     pub span: Span,
 }
 

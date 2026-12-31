@@ -75,6 +75,10 @@ impl Analyzer {
             type_name: display(&symbol.ty),
             ty: symbol.ty.clone(),
             constant: symbol.constant,
+            module_level: self
+                .globals
+                .get(name)
+                .is_some_and(|global| global.id == symbol.id),
             span,
         });
     }
