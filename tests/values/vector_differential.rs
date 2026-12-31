@@ -352,8 +352,9 @@ fn random_vector_programs_match_the_model_on_both_backends() {
     }
 }
 
-/// The AddressSanitizer check is not vacuous: a planted read of a vector the
-/// program released is reported with its seed name.
+/// A sanitized run that stops is reported with its seed name. The stop here is
+/// the check of the runtime; `vector_matrix` plants the read that only
+/// `AddressSanitizer` sees.
 #[cfg(unix)]
 #[test]
 fn a_planted_use_after_release_is_found() {
@@ -370,7 +371,7 @@ fn a_planted_use_after_release_is_found() {
         "the seed is in the failure: {report}"
     );
     assert!(
-        report.contains("USE_AFTER_RELEASE") || report.contains("AddressSanitizer"),
+        report.contains("USE_AFTER_RELEASE"),
         "the planted use after release is named: {report}"
     );
 }

@@ -321,8 +321,10 @@ pub fn run_three_mode_matrix(
 }
 
 const SANITIZED_TIMEOUT: Duration = Duration::from_secs(120);
-const ADDRESS_SANITIZER_CLANG: &str =
-    "#!/bin/sh\nexec clang -fsanitize=address -fno-omit-frame-pointer \"$@\"\n";
+/// `bnc` emits no `sanitize_address`, and LLVM instruments the loads and stores
+/// of no function without it, so the flag of LLVM adds it to every function.
+/// That pass does not run at `-O0`: a sanitized build keeps the default level.
+const ADDRESS_SANITIZER_CLANG: &str = "#!/bin/sh\nexec clang -fsanitize=address -fno-omit-frame-pointer -mllvm -force-attribute=sanitize_address \"$@\"\n";
 const WITHOUT_LEAK_DETECTION: &str = "detect_leaks=0";
 const WITH_LEAK_DETECTION: &str = "detect_leaks=1";
 
@@ -345,14 +347,22 @@ pub fn leak_failures(cells: &[Cell], label: &str) -> Vec<String> {
     sanitized_failures(cells, label, WITH_LEAK_DETECTION)
 }
 
+/// Writes to `directory` the `clang` that builds with `AddressSanitizer`, and
+/// returns its path.
 #[cfg(unix)]
-fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> Vec<String> {
+pub fn sanitizing_clang(directory: &TestDir) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let directory = TestDir::new(label).expect("create test directory");
     let wrapper = directory.join("asan-clang");
     std::fs::write(&wrapper, ADDRESS_SANITIZER_CLANG).expect("write clang wrapper");
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
         .expect("make the wrapper executable");
+    wrapper
+}
+
+#[cfg(unix)]
+fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> Vec<String> {
+    let directory = TestDir::new(label).expect("create test directory");
+    let wrapper = sanitizing_clang(&directory);
     std::fs::write(
         directory.join("config.toml"),
         format!("[toolchain]\nclang = \"{}\"\n", wrapper.display()),

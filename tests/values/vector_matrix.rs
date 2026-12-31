@@ -16,7 +16,9 @@ use super::support;
 use std::time::Duration;
 
 #[cfg(unix)]
-use support::matrix::{leak_failures, run_cell_on_three_modes, sanitizer_failures};
+use support::matrix::{
+    leak_failures, run_cell_on_three_modes, sanitizer_failures, sanitizing_clang,
+};
 use support::{
     TestDir, bnr,
     matrix::{Cell, KnownFailures, run_three_mode_matrix, selected},
@@ -388,4 +390,67 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
             "`{name}` now passes: remove it from the known-leak list"
         );
     }
+}
+
+/// The dimension cells hold the vectors that `bnc` keeps on the heap (computed
+/// and open dimensions): none reads released memory or leaks.
+#[cfg(unix)]
+#[test]
+fn address_sanitizer_finds_no_fault_in_the_dimension_cells() {
+    let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
+    let failures = leak_failures(&cells, "vector-dimension-leaks");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A function of generated LLVM that reads a buffer after its release, with no
+/// call that `AddressSanitizer` intercepts at the read.
+#[cfg(unix)]
+const READ_OF_A_RELEASED_BUFFER: &str = "declare ptr @malloc(i64)
+declare void @free(ptr)
+
+define i32 @main() {
+  %buffer = call ptr @malloc(i64 8)
+  store volatile i32 7, ptr %buffer
+  call void @free(ptr %buffer)
+  %read = load volatile i32, ptr %buffer
+  %status = sub i32 %read, %read
+  ret i32 %status
+}
+";
+
+/// The sanitized runs of the matrices see the loads and stores of the generated
+/// code, not only the calls to the C library: LLVM instruments a function only
+/// when it carries `sanitize_address`, which `bnc` does not emit.
+#[cfg(unix)]
+#[test]
+fn the_sanitizer_reports_a_generated_read_of_a_released_buffer() {
+    let directory = TestDir::new("vector-planted-read").expect("create test directory");
+    let module = directory.join("module.ll");
+    std::fs::write(&module, READ_OF_A_RELEASED_BUFFER).expect("write the module");
+    let program = directory.join("planted");
+    let timeout = Duration::from_secs(60);
+    let built = run(
+        std::process::Command::new(sanitizing_clang(&directory))
+            .arg("-O2")
+            .arg(&module)
+            .arg("-o")
+            .arg(&program),
+        None,
+        timeout,
+    )
+    .expect("run clang");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut ran = run(&mut std::process::Command::new(&program), None, timeout)
+        .expect("run the planted program");
+    ran.accept_expected_status();
+    let report = String::from_utf8_lossy(&ran.stderr);
+    assert!(!ran.status.success(), "the planted read is silent");
+    assert!(
+        report.contains("AddressSanitizer: heap-use-after-free"),
+        "the planted read is named: {report}"
+    );
 }
