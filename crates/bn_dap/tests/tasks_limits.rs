@@ -131,12 +131,17 @@ END FUNCTION
                 assert!(took < limit * 5, "it took {took:?}");
                 assert_eq!(frames[0]["name"], "Start");
                 let scopes = client.request("scopes", &json!({"frameId": frames[0]["id"]}));
-                let shown = &scopes["body"]["scopes"];
-                assert_eq!(*shown, json!([]), "the stack alone");
-                break;
+                // A `Start` that was only slow has come to a statement by now, and
+                // shows its locals: it was not blocked, so this stop proves nothing.
+                if scopes["body"]["scopes"] == json!([]) {
+                    break;
+                }
             }
         }
-        assert!(started.elapsed() < MESSAGE_WAIT, "Start never blocks");
+        assert!(
+            started.elapsed() < MESSAGE_WAIT,
+            "Start never shows its stack alone"
+        );
         client.request("continue", &json!({"threadId": stop["body"]["threadId"]}));
     }
     leave(&mut client);
