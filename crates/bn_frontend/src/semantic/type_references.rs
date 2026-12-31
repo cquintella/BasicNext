@@ -213,16 +213,14 @@ pub(crate) fn type_from_atom(atom: &crate::ast::TypeAtom) -> Type {
                 .dimensions
                 .iter()
                 .map(|dimension| match dimension {
-                    crate::ast::VectorDimension::Literal { value, .. } => {
-                        value.parse::<u64>().unwrap_or(u64::MAX)
-                    }
-                    crate::ast::VectorDimension::Expression(_) => u64::MAX,
+                    crate::ast::VectorDimension::Literal { value, .. } => u64::from(*value),
+                    crate::ast::VectorDimension::Expression(_) => bn_types::RUNTIME_DIMENSION,
                 })
                 .collect::<Vec<_>>();
             Type::Vector {
                 element: Box::new(base),
                 dimensions: if dimensions.is_empty() {
-                    vec![u64::MAX]
+                    vec![bn_types::RUNTIME_DIMENSION]
                 } else {
                     dimensions
                 },
@@ -250,7 +248,7 @@ fn bracket_dimensions(parts: &[String]) -> BracketDimensions {
             "LeftBracket" if depth == 0 => {
                 found = true;
                 if parts.get(index + 1).map(String::as_str) == Some("RightBracket") {
-                    dimensions.push(u64::MAX);
+                    dimensions.push(bn_types::RUNTIME_DIMENSION);
                     index += 2;
                     continue;
                 }
@@ -524,7 +522,7 @@ impl Analyzer {
 
 enum BracketDimensions {
     Absent,
-    /// Every bracket group is `[]` (`u64::MAX`) or an integer literal, in order.
+    /// Every bracket group is `[]` (`RUNTIME_DIMENSION`) or an integer literal, in order.
     Known(Vec<u64>),
     /// A dimension is an expression (`INTEGER[n]`). Callers keep the older shape.
     Expression,

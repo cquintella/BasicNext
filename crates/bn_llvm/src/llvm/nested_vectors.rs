@@ -31,7 +31,7 @@ pub(crate) fn nest(ty: &Type) -> Option<Nest<'_>> {
     else {
         return None;
     };
-    let fixed = dimensions.len() >= 2 && !dimensions.contains(&u64::MAX);
+    let fixed = dimensions.len() >= 2 && !dimensions.contains(&bn_types::RUNTIME_DIMENSION);
     fixed.then_some(Nest {
         dimensions,
         element: llvm_type(element)?,

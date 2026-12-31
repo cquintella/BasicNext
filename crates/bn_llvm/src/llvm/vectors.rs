@@ -722,9 +722,9 @@ pub(crate) fn extract_optional_float(
     );
 }
 
-/// Whether `ty` is a dynamically sized vector (`u64::MAX` dimension).
+/// Whether `ty` is a dynamically sized vector (`bn_types::RUNTIME_DIMENSION` dimension).
 pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&u64::MAX))
+    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
 }
 
 /// The storage of a fixed vector and its outermost count: `[count x element]`
@@ -742,7 +742,7 @@ pub(crate) fn fixed_vector_array(ty: &Type) -> Option<(T, u64)> {
     };
     let length = usize::try_from(*count)
         .ok()
-        .filter(|_| *count != u64::MAX)?;
+        .filter(|_| *count != bn_types::RUNTIME_DIMENSION)?;
     Some((T::Array(length, Box::new(llvm_type(element)?)), *count))
 }
 

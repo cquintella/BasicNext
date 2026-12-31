@@ -57,7 +57,7 @@ impl Analyzer {
                         for dimension in &atom.dimensions {
                             let (value, span) = match dimension {
                                 crate::ast::VectorDimension::Literal { value, span } => {
-                                    (value.parse::<i128>().ok(), *span)
+                                    (Some(i128::from(*value)), *span)
                                 }
                                 crate::ast::VectorDimension::Expression(expression) => {
                                     let dimension_type = self.expression(expression, locals)?;
@@ -634,7 +634,7 @@ impl Analyzer {
                 element,
                 dimensions,
             } => {
-                if dimensions.contains(&u64::MAX) {
+                if dimensions.contains(&bn_types::RUNTIME_DIMENSION) {
                     return Err(type_mismatch(
                         bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
                         "dynamic-length vector",

@@ -132,7 +132,7 @@ impl Analyzer {
                 Type::Pointer {
                     element: actual, ..
                 },
-            ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+            ) if open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
                 && self.compatible(expected, actual) =>
             {
                 true

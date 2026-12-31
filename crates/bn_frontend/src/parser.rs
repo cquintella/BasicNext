@@ -97,23 +97,6 @@ fn require_host_capability_name(name: &str) -> Result<(), &'static str> {
 mod expressions;
 use expressions::ExpressionParser;
 
-/// Value of an integer literal's text: decimal, `0x` hexadecimal, or `0b`
-/// binary, with an optional leading minus.
-fn integer_literal_value(text: &str) -> Option<i128> {
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(digits) => (true, digits),
-        None => (false, text),
-    };
-    let magnitude = if let Some(digits) = digits.strip_prefix("0x") {
-        i128::from_str_radix(digits, 16).ok()?
-    } else if let Some(digits) = digits.strip_prefix("0b") {
-        i128::from_str_radix(digits, 2).ok()?
-    } else {
-        digits.parse::<i128>().ok()?
-    };
-    Some(if negative { -magnitude } else { magnitude })
-}
-
 /// `constant-literal` in `0.7.ebnf` (0.6.2 C1): a minus sign applied to one
 /// integer or floating-point literal is itself a literal, so `-1` folds into
 /// `Literal::Integer("-1")`. Negative integers are written in decimal
@@ -130,7 +113,7 @@ fn negative_literal(initializer: Expression) -> Expression {
     }
     let literal = match &operand.kind {
         ExpressionKind::Literal(Literal::Integer(text)) => {
-            let Some(value) = integer_literal_value(text) else {
+            let Some(value) = bn_types::literals::parse_signed_integer(text) else {
                 return initializer;
             };
             Literal::Integer((-value).to_string())
@@ -175,11 +158,14 @@ fn float_literal_initializer(type_ref: &TypeReference, initializer: Expression) 
         span: initializer.span,
     }
 }
+/// The text of a type or operator token. An integer in a type is a length, which
+/// later passes compare and print: it is written in decimal whatever its form.
 fn text(token: &Token) -> String {
     match &token.kind {
+        TokenKind::Integer(value) => bn_types::literals::parse_integer(value)
+            .map_or_else(|| value.clone(), |length| length.to_string()),
         TokenKind::Keyword(value) => (*value).to_string(),
-        TokenKind::Identifier(value) => value.clone(),
-        TokenKind::Integer(value) | TokenKind::Float(value) | TokenKind::String(value) => {
+        TokenKind::Identifier(value) | TokenKind::Float(value) | TokenKind::String(value) => {
             value.clone()
         }
         TokenKind::Special(value) => (*value).into(),

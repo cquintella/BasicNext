@@ -34,6 +34,11 @@ pub fn import_test_matches(module: ModuleId, name: &str, test: &str) -> bool {
     test == name || test == format!("#{}.{name}", module.0)
 }
 
+/// The dimension of a [`Type::Vector`] whose length is known only when the
+/// program runs (`T[n]`, `T[]`). No written length reaches it: the parser
+/// refuses one above the largest `INTEGER`.
+pub const RUNTIME_DIMENSION: u64 = u64::MAX;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Type {
     Boolean,
@@ -265,7 +270,7 @@ fn write_canonical_type(out: &mut String, ty: &Type, depth: usize) {
         } => {
             write_canonical_type(out, element, depth + 1);
             for dimension in dimensions {
-                if *dimension == u64::MAX {
+                if *dimension == RUNTIME_DIMENSION {
                     out.push_str("[]");
                 } else {
                     out.push('[');
@@ -373,7 +378,7 @@ pub const fn integer_byte_size(kind: IntegerType) -> u64 {
 
 #[must_use]
 pub fn dimension_product(dimensions: &[u64]) -> Option<u64> {
-    if dimensions.contains(&u64::MAX) {
+    if dimensions.contains(&RUNTIME_DIMENSION) {
         return None;
     }
     dimensions

@@ -188,8 +188,7 @@ impl<'a> Builder<'a> {
             for dimension in &atom.dimensions {
                 match dimension {
                     crate::ast::VectorDimension::Literal { value, .. } => dimensions.push(
-                        value
-                            .parse::<usize>()
+                        usize::try_from(*value)
                             .map_err(|_| ir_error("invalid vector dimension", span))?,
                     ),
                     crate::ast::VectorDimension::Expression(expression) => {

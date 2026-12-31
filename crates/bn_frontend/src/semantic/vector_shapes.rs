@@ -37,7 +37,7 @@ pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
 /// varies and whose remaining dimensions match (0.7.md, vectors, A8).
 pub(crate) fn open_first_dimension(expected: &[u64], actual: &[u64]) -> bool {
     expected.len() == actual.len()
-        && expected.first() == Some(&u64::MAX)
+        && expected.first() == Some(&bn_types::RUNTIME_DIMENSION)
         && expected[1..] == actual[1..]
 }
 
@@ -123,7 +123,7 @@ pub(crate) fn read_as_float(expected: &Type, actual: &Type) -> bool {
         ),
         Type::Pointer { element, .. } => (
             element,
-            open_first_dimension(expected_dimensions, &[u64::MAX]),
+            open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION]),
         ),
         _ => return false,
     };

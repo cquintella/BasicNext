@@ -81,7 +81,10 @@ pub(crate) fn mixed_row_type(module: &Module, ty: &Type) -> Option<Type> {
     else {
         return None;
     };
-    if dimensions.len() < 2 || dimensions[0] != u64::MAX || dimensions[1..].contains(&u64::MAX) {
+    if dimensions.len() < 2
+        || dimensions[0] != bn_types::RUNTIME_DIMENSION
+        || dimensions[1..].contains(&bn_types::RUNTIME_DIMENSION)
+    {
         return None;
     }
     layout::struct_owner(module, element)?;

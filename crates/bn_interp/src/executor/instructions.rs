@@ -134,7 +134,7 @@ impl Executor<'_, '_> {
                 {
                     let mut dynamics = dynamic_dimensions.iter();
                     for dimension in declared {
-                        if *dimension == u64::MAX {
+                        if *dimension == bn_types::RUNTIME_DIMENSION {
                             evaluated.push(evaluate(dynamics.next().copied())?);
                         } else {
                             evaluated.push(super::overflow::vector_length(*dimension, *span)?);

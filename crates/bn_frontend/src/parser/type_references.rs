@@ -404,7 +404,8 @@ impl<'a> TypeParser<'a> {
                 if !matches!(self.peek().map(|t| &t.kind), Some(TokenKind::Integer(_))) {
                     return Err(self.error_at_current("msg.pointer_dimension_literal"));
                 }
-                self.take();
+                let length = self.take();
+                written_length(length, length.span)?;
                 if !self.symbol(Symbol::RightBracket) {
                     return Err(self.error_at_current("msg.pointer_close_bracket"));
                 }
@@ -525,12 +526,12 @@ impl<'a> TypeParser<'a> {
         match content {
             [] => Ok(None),
             [
-                Token {
-                    kind: TokenKind::Integer(value),
+                length @ Token {
+                    kind: TokenKind::Integer(_),
                     ..
                 },
             ] => Ok(Some(crate::ast::VectorDimension::Literal {
-                value: value.clone(),
+                value: written_length(length, span)?,
                 span,
             })),
             _ if self.allow_expression_dimensions
@@ -579,6 +580,22 @@ fn is_absence_token(token: Option<&Token>) -> bool {
         token.map(|t| &t.kind),
         Some(TokenKind::Keyword("NULL" | "NA" | "EOF"))
     )
+}
+
+/// The value of a length written in a type. A vector or region has at
+/// most the largest `INTEGER` elements, whatever the type is for.
+pub(super) fn written_length(length: &Token, span: Span) -> Result<u32, Diagnostic> {
+    text(length)
+        .parse::<i32>()
+        .ok()
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(|| {
+            Diagnostic::single_text(
+                crate::diagnostic::DiagId::NUMERIC_OVERFLOW,
+                "vector dimension does not fit INTEGER",
+                span,
+            )
+        })
 }
 
 fn syntax_error_at(message: &str, span: Span) -> Diagnostic {

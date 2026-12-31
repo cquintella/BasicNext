@@ -697,12 +697,14 @@ fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool
     else {
         return false;
     };
-    let fixed = dimensions.iter().all(|dimension| *dimension != u64::MAX);
+    let fixed = dimensions
+        .iter()
+        .all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION);
     let mixed = dimensions.len() >= 2
-        && dimensions[0] == u64::MAX
+        && dimensions[0] == bn_types::RUNTIME_DIMENSION
         && dimensions[1..]
             .iter()
-            .all(|dimension| *dimension != u64::MAX);
+            .all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION);
     if count == 0 || !(fixed || dimensions.len() == 1 || mixed) {
         return false;
     }

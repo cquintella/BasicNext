@@ -10,9 +10,6 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
-/// A vector dimension written `T[n]` or `T[]`: the length is not a literal.
-const RUNTIME_DIMENSION: u64 = u64::MAX;
-
 impl Builder<'_> {
     pub(super) fn destructure(
         &mut self,
@@ -187,7 +184,9 @@ impl Builder<'_> {
 
     fn region_length_is_runtime(ty: &Type) -> bool {
         match ty {
-            Type::Vector { dimensions, .. } => dimensions.first() == Some(&RUNTIME_DIMENSION),
+            Type::Vector { dimensions, .. } => {
+                dimensions.first() == Some(&bn_types::RUNTIME_DIMENSION)
+            }
             Type::Pointer {
                 length: PointerLength::Dynamic,
                 ..

@@ -360,7 +360,7 @@ fn validate_instruction_types(
                 ));
             };
             if dimensions.first().is_some_and(|dimension| {
-                *dimension != u64::MAX && *dimension != values.len() as u64
+                *dimension != bn_types::RUNTIME_DIMENSION && *dimension != values.len() as u64
             }) {
                 return Err(invalid_ir(
                     "vector value count does not match its first dimension",
