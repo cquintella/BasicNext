@@ -364,7 +364,11 @@ fn emit_general_alternative_ownership(
         } else if **member == Type::String || is_error_type(member) {
             emit_string_buffer(text, op, &ptr_op);
         } else if matches!(member, Type::Vector { .. } | Type::Pointer { .. }) {
-            let vec_ty = crate::layout::vector_ty();
+            let vec_ty = if crate::layout::opaque_pointer_member(member) {
+                crate::layout::region_ty()
+            } else {
+                crate::layout::vector_ty()
+            };
             text.assign(
                 format!("{step}_len64"),
                 LlvmInst::extract(layout.clone(), operand.clone(), 2),
@@ -382,16 +386,57 @@ fn emit_general_alternative_ownership(
                 format!("{step}_v0"),
                 LlvmInst::insert(vec_ty.clone(), LlvmOperand::undef(), Ptr, ptr_op.clone(), 0),
             );
-            text.assign(
-                format!("{step}_vec"),
-                LlvmInst::insert(
-                    vec_ty,
-                    LlvmOperand::reg(format!("{step}_v0")),
-                    I32,
-                    LlvmOperand::reg(format!("{step}_len")),
-                    1,
-                ),
-            );
+            if crate::layout::opaque_pointer_member(member) {
+                text.assign(
+                    format!("{step}_vec1"),
+                    LlvmInst::insert(
+                        vec_ty.clone(),
+                        LlvmOperand::reg(format!("{step}_v0")),
+                        I32,
+                        LlvmOperand::reg(format!("{step}_len")),
+                        1,
+                    ),
+                );
+                text.assign(
+                    format!("{step}_codeshift"),
+                    LlvmInst::binary(
+                        crate::ir::BinaryOp::LShr,
+                        I64,
+                        LlvmOperand::reg(format!("{step}_len64")),
+                        LlvmOperand::int(32),
+                    ),
+                );
+                text.assign(
+                    format!("{step}_code"),
+                    LlvmInst::cast(
+                        CastOp::Trunc,
+                        I64,
+                        LlvmOperand::reg(format!("{step}_codeshift")),
+                        I32,
+                    ),
+                );
+                text.assign(
+                    format!("{step}_vec"),
+                    LlvmInst::insert(
+                        vec_ty,
+                        LlvmOperand::reg(format!("{step}_vec1")),
+                        I32,
+                        LlvmOperand::reg(format!("{step}_code")),
+                        2,
+                    ),
+                );
+            } else {
+                text.assign(
+                    format!("{step}_vec"),
+                    LlvmInst::insert(
+                        vec_ty,
+                        LlvmOperand::reg(format!("{step}_v0")),
+                        I32,
+                        LlvmOperand::reg(format!("{step}_len")),
+                        1,
+                    ),
+                );
+            }
             emit_ownership(
                 text,
                 module,

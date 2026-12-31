@@ -12,8 +12,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Constant, DeclarationKind, Function, Instruction, Item, PendingLayout, Program, Type,
-    is_host_or_builtin_owner,
+    Constant, DeclarationKind, Function, Instruction, Item, Module, ModuleId, PendingLayout,
+    Program, Type, ir_module_id, is_host_or_builtin_owner,
 };
 
 /// `class.method` as lowered: `prefix` qualifies a module class, while a global
@@ -130,5 +130,74 @@ fn qualify_test_name(name: &mut String, prefix: &str, declared: &HashSet<String>
     let base_end = name.find('[').unwrap_or(name.len());
     if declared.contains(&name[..base_end]) {
         *name = qualified_class_name(prefix, name);
+    }
+}
+
+/// Rewrites every type of `module` that names a class, struct or interface
+/// imported from a module of BN source to its canonical name. A type of a
+/// library served through its binding keeps the imported form, so a backend
+/// never takes a program's class for the library class of the same name.
+/// `prefixes` gives the prefix of each source module.
+pub(super) fn canonicalize_imports(module: &mut Module, prefixes: &HashMap<ModuleId, String>) {
+    for function in &mut module.functions {
+        canonicalize(&mut function.return_type, prefixes);
+        for parameter in &mut function.parameters {
+            canonicalize(&mut parameter.ty, prefixes);
+        }
+        for instruction in function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| block.instructions.iter_mut())
+        {
+            if let Some(ty) = instruction.ty_mut() {
+                canonicalize(ty, prefixes);
+            }
+        }
+    }
+}
+
+/// [`canonicalize_imports`] for the field types of the layouts.
+pub(super) fn canonicalize_layouts(
+    layouts: &mut HashMap<String, PendingLayout>,
+    prefixes: &HashMap<ModuleId, String>,
+) {
+    for field in layouts
+        .values_mut()
+        .flat_map(|layout| layout.fields.iter_mut())
+    {
+        canonicalize(&mut field.ty, prefixes);
+    }
+}
+
+fn canonicalize(ty: &mut Type, prefixes: &HashMap<ModuleId, String>) {
+    match ty {
+        Type::ImportedNamed { module, name } => {
+            if let Some(prefix) = prefixes.get(&ir_module_id(*module)) {
+                *ty = Type::Named(qualified_class_name(prefix, name));
+            }
+        }
+        Type::ImportedTypeName { module, name } => {
+            if let Some(prefix) = prefixes.get(&ir_module_id(*module)) {
+                *ty = Type::TypeName(qualified_class_name(prefix, name));
+            }
+        }
+        Type::Alternative(members) => {
+            for member in members {
+                canonicalize(member, prefixes);
+            }
+        }
+        Type::Vector { element, .. } | Type::Pointer { element, .. } => {
+            canonicalize(element, prefixes);
+        }
+        Type::Function {
+            parameters,
+            return_type,
+        } => {
+            for parameter in parameters {
+                canonicalize(parameter, prefixes);
+            }
+            canonicalize(return_type, prefixes);
+        }
+        _ => {}
     }
 }

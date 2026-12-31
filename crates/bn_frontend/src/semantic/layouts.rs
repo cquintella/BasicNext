@@ -10,11 +10,6 @@ impl Analyzer {
             // A program cannot construct an `Error`, so it has no default
             // (error.md, "No default value"), nor do vectors of it.
             Type::Named(name) | Type::TypeName(name) if name == "Error" || name == "Task" => true,
-            Type::ImportedNamed { name, .. } | Type::ImportedTypeName { name, .. }
-                if name == "Error" =>
-            {
-                true
-            }
             // A vector has a default only when its element has one: `Box[2]`,
             // an interface vector and `Error[2]` need `=` (0.7.md, defaults).
             Type::Vector { element, .. } => self.type_requires_initializer(element),

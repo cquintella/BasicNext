@@ -116,7 +116,11 @@ fn emit_status_is(
     };
     let aggregate = llvm_type(left_ty).expect("status layout");
     let own = format!("v{}", destination.0);
-    if test_name == "Error" {
+    if test_name == "Error" && members.iter().any(is_error_type) {
+        text.assign(own, I::extract(aggregate, v(left), 0));
+        return true;
+    }
+    if (test_name == "NULL" || matches!(right_ty, Type::Null)) && members.contains(&Type::Null) {
         text.assign(own, I::extract(aggregate, v(left), 0));
         return true;
     }
@@ -126,10 +130,10 @@ fn emit_status_is(
         emit_eof_is(text, destination, left);
         return true;
     }
-    // `T OR Error`: `IS T` means "not an error".
+    // `T OR Error` / `T OR NULL`: `IS T` means flag field 0 is false.
     let value_ty = match members.as_slice() {
-        [first, second] if is_error_type(first) => Some(second),
-        [first, second] if is_error_type(second) => Some(first),
+        [first, second] if is_error_type(first) || matches!(first, Type::Null) => Some(second),
+        [first, second] if is_error_type(second) || matches!(second, Type::Null) => Some(first),
         _ => None,
     };
     if value_ty.is_some_and(|value_ty| alternative_is(value_ty, test_name)) {

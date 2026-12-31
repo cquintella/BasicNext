@@ -414,7 +414,7 @@ impl<'a> OwnershipFrame<'a> {
     }
 }
 
-type TextPositions = bn_core_text::scalar_cursor::ScalarCursors<std::sync::Weak<str>>;
+type TextPositions = bn_core_text::scalar_cursor::ScalarCursors<std::sync::Weak<String>>;
 
 pub(crate) struct Executor<'a, 'debug> {
     text_position: std::cell::RefCell<TextPositions>,

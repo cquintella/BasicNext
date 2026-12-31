@@ -284,6 +284,51 @@ pub(crate) fn string_payload_address(global: &str) -> crate::ir::LlvmInst {
     )
 }
 
+/// The immortal payload a scalar default points at: the empty `STRING` or the
+/// canonical `UTC` `TIMEZONE`. Other pointer types have no non-null default.
+#[must_use]
+pub(crate) fn default_payload_global(ty: &Type) -> Option<&'static str> {
+    if *ty == Type::String {
+        Some(".bn_empty")
+    } else if matches!(ty, Type::Named(name) if name == "TIMEZONE") {
+        Some(".bn_utc")
+    } else {
+        None
+    }
+}
+
+/// The default `HOST.Net.Endpoint` value in `destination`: the immortal
+/// payload of the unspecified IPv4 address and port 0.
+pub(crate) fn emit_endpoint_default(
+    text: &mut crate::ir::LlvmModule,
+    tag: &str,
+    destination: &str,
+) {
+    use crate::ir::{InstSink as _, LlvmInst, LlvmOperand, LlvmType};
+    let layout = vector_ty();
+    let head = format!("{tag}head");
+    text.assign(
+        &head,
+        LlvmInst::insert(
+            layout.clone(),
+            LlvmOperand::undef(),
+            LlvmType::Ptr,
+            string_payload(".bn_any_addr"),
+            0,
+        ),
+    );
+    text.assign(
+        destination,
+        LlvmInst::insert(
+            layout,
+            LlvmOperand::reg(&head),
+            LlvmType::I32,
+            LlvmOperand::int(0),
+            1,
+        ),
+    );
+}
+
 /// `{ i1, ptr, i64 }`: a handle or status result (`T OR Error`).
 pub(crate) fn handle_result_ty() -> crate::ir::LlvmType {
     use crate::ir::LlvmType::{I1, I64, Ptr};
@@ -355,6 +400,7 @@ pub(crate) enum AlternativeLayout {
     /// `{ i32 tag, ptr, i64 }`: every other form (`general_alternative.rs`).
     General,
     /// `{ ptr, i32 }`: `POINTER TO T OR NULL`, the region, null for `NULL`.
+    /// `POINTER TO VOID OR NULL` is `General`.
     Region,
 }
 
@@ -365,9 +411,9 @@ impl AlternativeLayout {
         let sentinel = members.len() == 2
             && ((members.contains(&Type::Null)
                 && members.iter().any(|ty| {
-                    matches!(ty, Type::Named(name) if name != "Error")
-                        || matches!(ty, Type::ImportedNamed { name, .. } if name != "Error")
-                            && llvm_type(ty) == Some(LlvmType::Ptr)
+                    (matches!(ty, Type::Named(name) if name != "Error")
+                        || matches!(ty, Type::ImportedNamed { .. }))
+                        && llvm_type(ty) == Some(LlvmType::Ptr)
                 }))
                 || (members.contains(&Type::String) && members.contains(&Type::EndOfFile)));
         let status = string_or_error(members)
@@ -382,17 +428,19 @@ impl AlternativeLayout {
             || integer_eof_or_error(members)
             || imported_or_error(members)
             || opaque_or_error(members);
+        // `POINTER TO VOID OR NULL` takes the general layout, which keeps the
+        // element code of the allocation.
         let region = members.len() == 2
             && members.contains(&Type::Null)
-            && members
-                .iter()
-                .any(|member| matches!(member, Type::Pointer { .. }));
+            && members.iter().any(|member| {
+                matches!(member, Type::Pointer { .. }) && !opaque_pointer_member(member)
+            });
         Some(if sentinel {
             Self::Sentinel
         } else if status {
             Self::Status
-        } else if net_or_error(members) {
-            // HOST.Net aggregate results OR Error.
+        } else if net_or_error(members) || status_or_null(members) {
+            // HOST.Net, FS.File and Task aggregate results OR Error / OR NULL.
             if members.iter().any(is_net_addresses_type) {
                 Self::StatusPointer
             } else if members.iter().any(is_net_endpoint_type) {
@@ -402,10 +450,10 @@ impl AlternativeLayout {
             }
         } else if late_status {
             Self::Status
-        } else if general_members(members) {
-            Self::General
         } else if region {
             Self::Region
+        } else if general_members(members) {
+            Self::General
         } else {
             return None;
         })
@@ -466,21 +514,6 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         {
             Some(handle_result_ty())
         }
-        Type::ImportedNamed { name, .. }
-            if name == "Address" || name == "PingReply" || name == "Error" =>
-        {
-            Some(handle_result_ty())
-        }
-        Type::ImportedNamed { name, .. } if name == "Addresses" => Some(status_pointer_ty()),
-        Type::ImportedNamed { name, .. } if name == "Endpoint" => Some(vector_ty()),
-        Type::ImportedNamed { name, .. }
-            if matches!(
-                name.as_str(),
-                "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"
-            ) =>
-        {
-            Some(handle_result_ty())
-        }
         Type::ImportedNamed { name, .. } if dispatch_handle_name(name) => Some(handle_result_ty()),
         Type::ImportedTypeName { name, .. } if dispatch_handle_name(name) => {
             Some(handle_result_ty())
@@ -515,7 +548,12 @@ pub(crate) fn is_native_vector(ty: &Type) -> bool {
         ty,
         Type::Vector { element, dimensions }
             if !dimensions.is_empty()
-                && (dimensions.iter().all(|dimension| *dimension != u64::MAX) || dimensions.len() == 1)
+                && (dimensions.iter().all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION)
+                    || dimensions.len() == 1
+                    || (dimensions[0] == bn_types::RUNTIME_DIMENSION
+                        && dimensions[1..]
+                            .iter()
+                            .all(|dimension| *dimension != bn_types::RUNTIME_DIMENSION)))
                 && llvm_type(element).is_some()
     )
 }
@@ -571,7 +609,11 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
     distinct
         && !input_result
         && members.iter().all(|member| {
-            stage_one_member(member) || pointer_payload_member(member) || vector_member(member)
+            stage_one_member(member)
+                || pointer_payload_member(member)
+                || vector_member(member)
+                || region_member(member)
+                || opaque_pointer_member(member)
         })
 }
 
@@ -584,15 +626,52 @@ pub(crate) fn vector_member(member: &Type) -> bool {
     matches!(member, Type::Vector { .. }) && llvm_type(member) == Some(vector_ty())
 }
 
+pub(crate) fn region_member(member: &Type) -> bool {
+    matches!(member, Type::Pointer { .. }) && llvm_type(member) == Some(vector_ty())
+}
+
+/// `POINTER TO VOID`, the opaque pointer whose descriptor is `{ ptr, i32, i32 }`.
+pub(crate) fn opaque_pointer_member(member: &Type) -> bool {
+    matches!(
+        member,
+        Type::Pointer { element, .. } if matches!(element.as_ref(), Type::Named(name) if name == "VOID")
+    )
+}
+
+/// The `POINTER TO T[]` member of a general alternative (`{ i32, ptr, i64 }`)
+/// whose element is `element`, when a narrowed local is mutated by `SetIndex`:
+/// the slot keeps the whole alternative.
+pub(crate) fn general_region_member<'a>(ty: &'a Type, element: &Type) -> Option<&'a Type> {
+    let Type::Alternative(members) = ty else {
+        return None;
+    };
+    (AlternativeLayout::of(members) == Some(AlternativeLayout::General))
+        .then(|| {
+            members.iter().find(|member| {
+                region_member(member)
+                    && matches!(member, Type::Pointer { element: held, .. } if **held == *element)
+            })
+        })
+        .flatten()
+}
+
 /// A class or interface instance member (a `ptr` to an object or boxed
 /// `HOST.NativeHandle`). Two of them in one alternative share the `OBJECT`
 /// code, so `general_members` rejects that; whether an imported name is a
 /// class/interface and not a `STRUCT` is checked by target validation.
 pub(crate) fn pointer_member(member: &Type) -> bool {
-    (is_local_class_pointer(member) || matches!(member, Type::ImportedNamed { .. }))
+    (is_local_class_pointer(member)
+        || is_module_type(member)
+        || matches!(member, Type::ImportedNamed { .. }))
         && !is_error_type(member)
         && !matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
         && llvm_type(member) == Some(LlvmType::Ptr)
+}
+
+/// A type written with its canonical name, `#<module>.<Name>`.
+pub(crate) fn is_module_type(ty: &Type) -> bool {
+    matches!(ty, Type::Named(name) | Type::TypeName(name)
+        if bn_ir::ownership::parse_qualified_module_name(name).is_some())
 }
 
 fn is_local_class_pointer(member: &Type) -> bool {

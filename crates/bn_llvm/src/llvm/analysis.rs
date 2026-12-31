@@ -31,7 +31,7 @@ pub(crate) fn analyze_function<'a>(
     let mut caller_struct_results = HashSet::new();
     let mut previous_struct_storage = HashSet::new();
     let mut previous_owned_field_payloads = HashSet::new();
-    let mut dynamic_vector_defaults = HashSet::new();
+    let mut dynamic_vector_buffers = HashSet::new();
     // Bindings a `RELEASE` ends: a later use is checked at run time.
     let released_symbols = function
         .blocks
@@ -207,11 +207,13 @@ pub(crate) fn analyze_function<'a>(
                             && dimensions.is_empty()
                             && dynamic_dimensions.len() == 1
                             && llvm_type(element).is_some()))
-                    || vectors::nested_default(ty, dimensions, dynamic_dimensions) =>
+                    || vectors::nested_default(ty, dimensions, dynamic_dimensions)
+                    || (struct_elements::mixed_row_type(module, ty).is_some()
+                        && dynamic_dimensions.len() == 1) =>
                 {
                     if !dynamic_dimensions.is_empty() {
                         uses_heap = true;
-                        dynamic_vector_defaults.insert(*destination);
+                        dynamic_vector_buffers.insert(*destination);
                     }
                     values.insert(*destination, ty.clone());
                 }
@@ -247,6 +249,14 @@ pub(crate) fn analyze_function<'a>(
                         // A STRUCT store copies into the binding's storage.
                         intrinsics.insert(crate::runtime_abi::memmove());
                     }
+                }
+                Instruction::Copy {
+                    destination, ty, ..
+                } if vectors::is_dynamic_vector(ty) => {
+                    uses_heap = true;
+                    intrinsics.insert(crate::runtime_abi::memmove());
+                    dynamic_vector_buffers.insert(*destination);
+                    values.insert(*destination, ty.clone());
                 }
                 Instruction::Copy {
                     destination, ty, ..
@@ -382,26 +392,44 @@ pub(crate) fn analyze_function<'a>(
                 Instruction::Print {
                     values: printed, ..
                 } => {
-                    if printed.iter().any(|value| {
-                        matches!(
-                            values.get(value),
-                            Some(
-                                Type::Float(_)
-                                    | Type::FloatLiteral
-                                    | Type::NotAvailable
-                                    | Type::Alternative(_)
-                            )
-                        )
-                    }) {
+                    fn type_contains(ty: &Type, pred: &impl Fn(&Type) -> bool) -> bool {
+                        if pred(ty) {
+                            return true;
+                        }
+                        match ty {
+                            Type::Vector { element, .. } => type_contains(element, pred),
+                            Type::Alternative(members) => {
+                                members.iter().any(|member| type_contains(member, pred))
+                            }
+                            _ => false,
+                        }
+                    }
+                    if printed
+                        .iter()
+                        .filter_map(|value| values.get(value))
+                        .any(|ty| {
+                            type_contains(ty, &|member| {
+                                matches!(
+                                    member,
+                                    Type::Float(_)
+                                        | Type::FloatLiteral
+                                        | Type::NotAvailable
+                                        | Type::Alternative(_)
+                                )
+                            })
+                        })
+                    {
                         uses_float_print = true;
                     }
-                    if printed.iter().filter_map(|value| values.get(value)).any(|ty| {
-                        let prints_temporal = |member: &Type| {
-                            matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
-                        };
-                        prints_temporal(ty)
-                            || general_alternative(ty).is_some_and(|members| members.iter().any(prints_temporal))
-                    }) {
+                    if printed
+                        .iter()
+                        .filter_map(|value| values.get(value))
+                        .any(|ty| {
+                            type_contains(ty, &|member| {
+                                matches!(member, Type::Named(name) if name == "DATE" || name == "TIME")
+                            })
+                        })
+                    {
                         uses_temporal_print = true;
                     }
                 }
@@ -522,7 +550,7 @@ pub(crate) fn analyze_function<'a>(
             }
             if let Instruction::Store { value, ty, .. } = instruction
                 && vectors::is_dynamic_vector(ty)
-                && (!dynamic_vector_defaults.contains(value)
+                && (!dynamic_vector_buffers.contains(value)
                     || !dynamic_vector_targets.insert(*value))
             {
                 return Err(unsupported_instruction(
@@ -649,7 +677,7 @@ pub(crate) fn analyze_function<'a>(
         caller_struct_results,
         previous_struct_storage,
         previous_owned_field_payloads,
-        dynamic_vector_defaults,
+        dynamic_vector_buffers,
         consumable_string_concats,
         uses_string_concat,
         uses_bn_rt,

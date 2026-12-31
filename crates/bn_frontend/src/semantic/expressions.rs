@@ -592,22 +592,20 @@ impl Analyzer {
                         object.span,
                     )),
                     Type::String | Type::HostArgs => Ok(Type::String),
-                    Type::Alternative(types) => types
-                        .iter()
-                        .find_map(|ty| match ty {
-                            Type::Pointer { element, .. } if !is_void(element) => {
-                                Some(*element.clone())
-                            }
-                            _ => None,
-                        })
-                        .ok_or_else(|| {
+                    // Only `POINTER TO T OR NULL` indexes before a test: the
+                    // null region is a run-time stop. Any other alternative
+                    // may hold a value that is no region, or a region of
+                    // another element, so `IS` narrows it first.
+                    Type::Alternative(types) => {
+                        nullable_region_element(&types).cloned().ok_or_else(|| {
                             type_mismatch(
                                 "indexable alternative",
                                 display(&Type::Alternative(types)),
                                 "index operation",
                                 object.span,
                             )
-                        }),
+                        })
+                    }
                     Type::Unknown => Err(error(
                         DiagId::UNRESOLVED_TYPE,
                         "indexed expression has no resolved type",

@@ -3,6 +3,7 @@
 //! runtime libraries when HOST is used.
 
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -13,14 +14,16 @@ use bn_diag::DiagId;
 
 use bn_cli::{
     diagnostics::tool_diagnostic,
+    native_archive::PreparedArchive,
     options::Options,
     output::{emit_output, tool_error},
     process_log::{LogLevel, ProcessLog},
+    static_library::{archive_file_name, stage_archive_file},
 };
 
 use crate::{
     options::BuildOptions,
-    toolchain::{configured_bn_rt_lib, configured_clang, configured_library_archive},
+    toolchain::{configured_bn_rt_lib, configured_clang, missing_library_archive_message},
 };
 
 /// Flags for every native executable. On Windows the emitted IR carries no
@@ -188,8 +191,31 @@ impl BuildDir {
         ))
     }
 
+    /// Creates a private build directory beside `source`, falling back to the
+    /// system temporary directory when the source tree is read-only.
+    pub(crate) fn for_source(source: &Path) -> io::Result<Self> {
+        Self::beside(source).or_else(|_| {
+            Self::beside(&std::env::temp_dir().join(source.file_name().unwrap_or_default()))
+        })
+    }
+
     pub(crate) fn join(&self, name: &str) -> PathBuf {
         self.0.join(name)
+    }
+
+    /// Creates an exclusive private subdirectory inside this build directory.
+    pub(crate) fn subdir(&self, name: &str) -> io::Result<PathBuf> {
+        let path = self.0.join(name);
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        let builder = {
+            use std::os::unix::fs::DirBuilderExt as _;
+            let mut builder = builder;
+            builder.mode(0o700);
+            builder
+        };
+        builder.create(&path)?;
+        Ok(path)
     }
 }
 
@@ -221,12 +247,22 @@ pub(crate) fn product_path(options: &Options) -> Option<std::path::PathBuf> {
     }))
 }
 
+/// Reports a failure creating or populating the private build directory.
+pub(crate) fn report_build_dir_error(error: &io::Error) {
+    eprintln!(
+        "{}",
+        bn_catalog::fill("cli", "msg.build_dir_failed", &[("error", error)])
+    );
+}
+
 #[allow(clippy::too_many_lines)] // External tool command construction stays auditable here.
 pub(crate) fn emit_build_output(
     llvm: String,
     link_metadata: &bn_llvm::NativeLinkMetadata,
     options: &Options,
     build_options: BuildOptions,
+    build_dir: Option<BuildDir>,
+    prepared_archives: &BTreeMap<String, PreparedArchive>,
     process_log: &mut ProcessLog,
 ) -> ExitCode {
     if options.emit == Some(bn_cli::options::Emit::Llvm) {
@@ -241,14 +277,15 @@ pub(crate) fn emit_build_output(
     // back to the system temporary directory, where the same exclusive,
     // private creation is equally safe.
     let source = Path::new(&options.path);
-    let build_dir = match BuildDir::beside(source).or_else(|_| {
-        BuildDir::beside(&std::env::temp_dir().join(source.file_name().unwrap_or_default()))
-    }) {
-        Ok(build_dir) => build_dir,
-        Err(error) => {
-            eprintln!("error: cannot create a private build directory: {error}");
-            return tool_error();
-        }
+    let build_dir = match build_dir {
+        Some(build_dir) => build_dir,
+        None => match BuildDir::for_source(source) {
+            Ok(build_dir) => build_dir,
+            Err(error) => {
+                report_build_dir_error(&error);
+                return tool_error();
+            }
+        },
     };
     let temporary = build_dir.join("module.ll");
     if let Err(error) = write_new(&temporary, &llvm) {
@@ -292,25 +329,47 @@ pub(crate) fn emit_build_output(
         let mut static_libs = Vec::new();
         let mut provider_archives = Vec::new();
         for archive in &link_metadata.archives {
-            let path =
-                match configured_library_archive(archive, &options.library_paths, prefer_release) {
-                    Ok(path) => path,
-                    Err(message) => {
-                        eprintln!(
-                            "{}",
-                            tool_diagnostic(
-                                DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
-                                message,
-                                &options.diagnostic_catalog,
-                            )
-                        );
-                        return tool_error();
-                    }
-                };
+            let path = match prepared_archives.get(archive) {
+                Some(PreparedArchive::Staged(staged)) => staged.staged_path.clone(),
+                Some(PreparedArchive::Missing { setting, searched }) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            missing_library_archive_message(archive, setting, searched),
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+                Some(PreparedArchive::Invalid(message)) => {
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            message.clone(),
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+                Some(PreparedArchive::VerifiedInPlace(_)) | None => {
+                    let setting = format!("{}_LIB", archive.to_ascii_uppercase());
+                    eprintln!(
+                        "{}",
+                        tool_diagnostic(
+                            DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                            missing_library_archive_message(archive, &setting, &[]),
+                            &options.diagnostic_catalog,
+                        )
+                    );
+                    return tool_error();
+                }
+            };
             static_libs.push(path.display().to_string());
             provider_archives.push((archive.clone(), path));
         }
-        let bn_rt = match configured_bn_rt_lib(prefer_release) {
+        let bn_rt_source = match configured_bn_rt_lib(prefer_release) {
             Ok(path) => path,
             Err(message) => {
                 eprintln!(
@@ -324,6 +383,29 @@ pub(crate) fn emit_build_output(
                 return tool_error();
             }
         };
+        let runtime_dir = match build_dir.subdir("runtime") {
+            Ok(dir) => dir,
+            Err(error) => {
+                report_build_dir_error(&error);
+                return tool_error();
+            }
+        };
+        let rt_file_name = bn_rt_source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map_or_else(|| archive_file_name("bn_rt"), ToOwned::to_owned);
+        let bn_rt = runtime_dir.join(rt_file_name);
+        if let Err(message) = stage_archive_file(&bn_rt_source, &bn_rt) {
+            eprintln!(
+                "{}",
+                tool_diagnostic(
+                    DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
+                    message,
+                    &options.diagnostic_catalog,
+                )
+            );
+            return tool_error();
+        }
         match crate::link_owner::verify_runtime_ownership(&bn_rt, &provider_archives) {
             Ok(provenance) => {
                 process_log.event(LogLevel::Info, "link", "runtime-owner", provenance);

@@ -18,7 +18,7 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, nest};
+pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, emit_vector_length, nest};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -112,20 +112,6 @@ pub(crate) fn emit_vector(
         pointer,
         O::uint(u64::from(len)),
     );
-}
-
-pub(crate) fn emit_vector_length(
-    text: &mut crate::ir::LlvmModule,
-    destination: ValueId,
-    vector: ValueId,
-    analysis: &LoweringAnalysis<'_>,
-) {
-    let ty = analysis
-        .values
-        .get(&vector)
-        .and_then(llvm_type)
-        .unwrap_or(crate::layout::vector_ty());
-    text.assign(format!("v{}", destination.0), I::extract(ty, v(vector), 1));
 }
 
 pub(crate) fn emit_allocate(
@@ -673,7 +659,7 @@ pub(crate) fn emit_vector_index(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
     destination: ValueId,
-    object: ValueId,
+    object: O,
     index: ValueId,
     index_ty: &Type,
     ty: &Type,
@@ -687,12 +673,9 @@ pub(crate) fn emit_vector_index(
     let index = lower_index(text, index, index_ty);
     text.assign(
         format!("vecptr{dest}"),
-        I::extract(vector_ty(), v(object), 0),
+        I::extract(vector_ty(), object.clone(), 0),
     );
-    text.assign(
-        format!("veclen{dest}"),
-        I::extract(vector_ty(), v(object), 1),
-    );
+    text.assign(format!("veclen{dest}"), I::extract(vector_ty(), object, 1));
     if context == "region" {
         emit_null_region_check(text, block_id, state, &r("ptr"));
     }
@@ -725,9 +708,9 @@ pub(crate) fn extract_optional_float(
     );
 }
 
-/// Whether `ty` is a dynamically sized vector (`u64::MAX` dimension).
+/// Whether `ty` is a dynamically sized vector (`bn_types::RUNTIME_DIMENSION` dimension).
 pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&u64::MAX))
+    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
 }
 
 /// The storage of a fixed vector and its outermost count: `[count x element]`
@@ -745,7 +728,7 @@ pub(crate) fn fixed_vector_array(ty: &Type) -> Option<(T, u64)> {
     };
     let length = usize::try_from(*count)
         .ok()
-        .filter(|_| *count != u64::MAX)?;
+        .filter(|_| *count != bn_types::RUNTIME_DIMENSION)?;
     Some((T::Array(length, Box::new(llvm_type(element)?)), *count))
 }
 
@@ -804,6 +787,10 @@ pub(crate) fn emit_size(text: &mut crate::ir::LlvmModule, block: &T) -> O {
 /// Moves the bytes of one `block`.
 pub(crate) fn emit_move(text: &mut crate::ir::LlvmModule, block: &T, target: O, source: O) {
     let bytes = emit_size(text, block);
+    emit_move_bytes(text, target, source, bytes);
+}
+
+pub(crate) fn emit_move_bytes(text: &mut crate::ir::LlvmModule, target: O, source: O, bytes: O) {
     let args = vec![
         (T::Ptr, target),
         (T::Ptr, source),

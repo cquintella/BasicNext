@@ -34,6 +34,9 @@
 #                       --test programs:abi_c_library
 #   --baseline <rev>    run the same tests on <rev> in a temporary worktree and
 #                       report new and fixed failures; exit 1 only on new ones
+#   --lint-only         run only the fast static checks (whitespace, format and
+#                       clippy -D warnings); skip prerequisites, fixtures and
+#                       every test, for the pre-commit stage
 #   --no-clippy         skip clippy
 #   --no-fmt            skip the format check
 #   -h, --help          this text
@@ -82,6 +85,7 @@ since=HEAD
 baseline=""
 run_fmt=1
 run_clippy=1
+skip_tests=0
 packages=""
 tests=""
 list_only=0
@@ -94,6 +98,7 @@ while [ $# -gt 0 ]; do
     --package) [ $# -ge 2 ] || die "--package needs a name"; packages="$packages $2"; shift 2 ;;
     --test) [ $# -ge 2 ] || die "--test needs a target"; tests="$tests $2"; shift 2 ;;
     --baseline) [ $# -ge 2 ] || die "--baseline needs a revision"; baseline=$2; shift 2 ;;
+    --lint-only) skip_tests=1; shift ;;
     --no-clippy) run_clippy=0; shift ;;
     --no-fmt) run_fmt=0; shift ;;
     --list-packages) list_only=1; shift ;;
@@ -253,7 +258,7 @@ if [ -n "$package_args" ] && [ "$run_fmt" = 1 ]; then
 fi
 if [ -n "$package_args" ] && [ "$run_clippy" = 1 ]; then
   # shellcheck disable=SC2086
-  step "cargo clippy" "$workspace" "$log_dir/clippy.log" cargo clippy $package_args --all-targets
+  step "cargo clippy" "$workspace" "$log_dir/clippy.log" cargo clippy $package_args --all-targets -- -D warnings
   # Findings in the changed files only: older findings elsewhere are not this change's.
   for file in $changed; do
     grep -A0 -E "^ *--> $file:" "$log_dir/clippy.log" 2>/dev/null | sed 's/^ *--> /  clippy: /'
@@ -272,6 +277,10 @@ done
 
 # A failing format or clippy step fails the run whatever the tests do.
 lint_status=$status
+if [ "$skip_tests" = 1 ]; then
+  [ "$lint_status" = 0 ] && exit 0
+  exit 1
+fi
 status=0
 
 # Before the tests: the tree's status.

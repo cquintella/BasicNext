@@ -76,6 +76,8 @@ mod exec_sandbox;
 mod exec_signal_child;
 #[path = "programs/float32_literals.rs"]
 mod float32_literals;
+#[path = "programs/for_each_open_length.rs"]
+mod for_each_open_length;
 #[path = "programs/fs_directories_policy.rs"]
 mod fs_directories_policy;
 #[path = "programs/host_handle_release.rs"]
@@ -88,12 +90,16 @@ mod host_registry;
 mod host_without_import;
 #[path = "programs/imported_subclass_assignability.rs"]
 mod imported_subclass_assignability;
+#[path = "programs/imported_type_names.rs"]
+mod imported_type_names;
 #[path = "programs/library_call_site.rs"]
 mod library_call_site;
 #[path = "programs/library_dispatch.rs"]
 mod library_dispatch;
 #[path = "programs/library_path.rs"]
 mod library_path;
+#[path = "programs/local_names.rs"]
+mod local_names;
 #[path = "programs/loop_scope.rs"]
 mod loop_scope;
 #[path = "programs/math_expressions.rs"]
@@ -104,10 +110,20 @@ mod narrowing;
 mod native_handle_interface;
 #[path = "programs/nesting_limits.rs"]
 mod nesting_limits;
+#[path = "programs/opaque_widening.rs"]
+mod opaque_widening;
 #[path = "programs/parity.rs"]
 mod parity;
 #[path = "programs/parity_regressions.rs"]
 mod parity_regressions;
+#[path = "programs/pointer_alternative_index.rs"]
+mod pointer_alternative_index;
+#[path = "programs/pointer_vector_or_error.rs"]
+mod pointer_vector_or_error;
+#[path = "programs/print_vectors.rs"]
+mod print_vectors;
+#[path = "programs/printed_class_names.rs"]
+mod printed_class_names;
 #[path = "programs/runtime_locks.rs"]
 mod runtime_locks;
 #[path = "programs/signed_zero.rs"]
@@ -126,3 +142,7 @@ mod task_parity;
 mod temporal_failures;
 #[path = "programs/use_version.rs"]
 mod use_version;
+#[path = "programs/vector_dimension_literals.rs"]
+mod vector_dimension_literals;
+#[path = "programs/vector_lengths.rs"]
+mod vector_lengths;

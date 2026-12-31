@@ -28,6 +28,7 @@ fn print_helper(format: &str) -> &'static str {
     match format {
         ".bn_fmt_int" => "bn_rt_print_int",
         ".bn_fmt_uint" => "bn_rt_print_uint",
+        ".bn_fmt_class" => "bn_rt_print_class",
         _ => "bn_rt_print_cstr",
     }
 }
@@ -107,6 +108,7 @@ pub(crate) fn lower_print_emission(
         }
         lower_print_value(
             text,
+            analysis.module,
             *value,
             analysis
                 .values
@@ -312,6 +314,67 @@ pub(crate) fn lower_print_handle_error_union(
     true
 }
 
+/// Prints a `HOST.Net` value in an `OR NULL` status aggregate: `NULL` when
+/// field 0 is true, otherwise the value's type name.
+pub(crate) fn lower_print_handle_null_union(
+    text: &mut crate::ir::LlvmModule,
+    value: ValueId,
+    ty: &Type,
+    state: &mut EmissionState,
+) -> bool {
+    let Type::Alternative(alternatives) = ty else {
+        return false;
+    };
+    let [first, second] = alternatives.as_slice() else {
+        return false;
+    };
+    let name = match (first, second) {
+        (Type::Named(name), Type::Null) | (Type::Null, Type::Named(name))
+            if name != "Error" && name != "VOID" =>
+        {
+            name
+        }
+        _ => return false,
+    };
+    let Some(union) = llvm_type(ty) else {
+        return false;
+    };
+    if !crate::layout::is_one_of(
+        &union,
+        &[
+            handle_result_ty(),
+            crate::layout::status_pointer_ty(),
+            crate::layout::status_endpoint_ty(),
+        ],
+    ) {
+        return false;
+    }
+    let count = state.print_count;
+    let is_null = format!("handlenull{count}");
+    text.assign(
+        &is_null,
+        I::extract(union, O::reg(format!("v{}", value.0)), 0),
+    );
+    let selected = format!("handlenullstr{count}");
+    text.assign(
+        &selected,
+        I::select(
+            O::reg(is_null),
+            T::Ptr,
+            O::global(".bn_null"),
+            O::global(type_name_global(name)),
+        ),
+    );
+    print_text(
+        text,
+        Some(format!("handlenullprint{count}")),
+        ".bn_fmt_str",
+        (T::Ptr, O::reg(selected)),
+    );
+    state.print_count += 1;
+    true
+}
+
 /// The global holding `name` as a C string, defined at the end of the module
 /// by [`define_type_name_globals`]: the symbol carries the name in hex.
 pub(crate) fn type_name_global(name: &str) -> String {
@@ -320,6 +383,105 @@ pub(crate) fn type_name_global(name: &str) -> String {
         hex
     });
     format!("@.bn_typename_{hex}")
+}
+
+/// What `PRINT` writes for a value of a declared or host type.
+enum PrintedName {
+    /// The class in the object's header (`@.bn_cls_*`), read when it runs.
+    ObjectClass,
+    /// The name of the type: the value holds no class name.
+    Fixed(String),
+}
+
+/// How `PRINT` names a value of type `ty`, or `None` for a type printed by its
+/// value. Only a class, an interface and a library handle have a header; any
+/// other pointer (a `HOST.Exec.Result`) must not be read as one.
+fn printed_name(module: &Module, ty: &Type) -> Option<PrintedName> {
+    let (Type::Named(name) | Type::ImportedNamed { name, .. }) = ty else {
+        return None;
+    };
+    if is_struct_type(module, ty) {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        return Some(PrintedName::Fixed(short.into()));
+    }
+    if crate::arc::is_class_type(module, ty)
+        || crate::type_names::is_interface_type(module, ty)
+        || crate::type_names::boxed_library_handle_class(module, ty).is_some()
+    {
+        return Some(PrintedName::ObjectClass);
+    }
+    let by_value = matches!(ty, Type::Named(name) if matches!(
+        name.as_str(),
+        "DATE" | "TIME" | "TIMEZONE" | "Error" | "VOID"
+    ));
+    (!by_value && llvm_type(ty) == Some(LlvmType::Ptr)).then(|| PrintedName::Fixed(name.clone()))
+}
+
+fn print_name(
+    text: &mut crate::ir::LlvmModule,
+    object: LlvmOperand,
+    name: PrintedName,
+    state: &mut EmissionState,
+) {
+    let count = state.print_count;
+    let (format, argument) = match name {
+        PrintedName::Fixed(name) => (".bn_fmt_str", LlvmOperand::global(type_name_global(&name))),
+        PrintedName::ObjectClass => {
+            let class = format!("objclass{count}");
+            text.assign(&class, LlvmInst::load(LlvmType::Ptr, object));
+            (".bn_fmt_class", LlvmOperand::reg(class))
+        }
+    };
+    let args = vec![
+        (LlvmType::Ptr, LlvmOperand::global(format)),
+        (LlvmType::Ptr, argument),
+    ];
+    print_text_call(text, format!("print{count}"), args);
+    state.print_count += 1;
+}
+
+/// `PRINT` of `member OR NULL` held as one pointer: `NULL`, or what `PRINT`
+/// writes for a value of type `member`.
+fn lower_print_nullable(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    value: ValueId,
+    member: &Type,
+    state: &mut EmissionState,
+) {
+    let own = LlvmOperand::reg(format!("v{}", value.0));
+    let count = state.print_count;
+    state.print_count += 1;
+    let is_null = format!("printnullcond{count}");
+    let null_label = format!("printnull{count}");
+    let value_label = format!("printobject{count}");
+    let join_label = format!("printjoin{count}");
+    let null = LlvmOperand::null();
+    text.assign(
+        &is_null,
+        LlvmInst::icmp(ICmpCond::Eq, LlvmType::Ptr, own.clone(), null),
+    );
+    cond_br(
+        text,
+        LlvmOperand::reg(is_null),
+        null_label.clone(),
+        value_label.clone(),
+    );
+    state.control_flow.label(text, null_label.clone());
+    let args = vec![
+        (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_str")),
+        (LlvmType::Ptr, LlvmOperand::global(".bn_null")),
+    ];
+    print_text_call(text, null_label, args);
+    br(text, join_label.clone());
+    state.control_flow.label(text, value_label);
+    if let Some(name) = printed_name(module, member) {
+        print_name(text, own, name, state);
+    } else {
+        lower_print_value(text, module, value, member, state);
+    }
+    br(text, join_label.clone());
+    state.control_flow.label(text, join_label);
 }
 
 /// Defines every `@.bn_typename_<hex>` the module references.
@@ -359,6 +521,7 @@ fn print_text_call(
 
 pub(crate) fn lower_print_value(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     value: ValueId,
     ty: &Type,
     state: &mut EmissionState,
@@ -367,7 +530,7 @@ pub(crate) fn lower_print_value(
     let own = reg(format!("v{}", value.0));
     let global = LlvmOperand::global;
     if let Some(members) = general_alternative(ty) {
-        emit_print(text, value, members, state);
+        emit_print(text, module, value, members, state);
         return;
     }
     if *ty == Type::Null {
@@ -415,7 +578,9 @@ pub(crate) fn lower_print_value(
         );
         return;
     }
-    if lower_print_handle_error_union(text, value, ty, state) {
+    if lower_print_handle_error_union(text, value, ty, state)
+        || lower_print_handle_null_union(text, value, ty, state)
+    {
         return;
     }
     let union = union_ty();
@@ -442,10 +607,9 @@ pub(crate) fn lower_print_value(
         element,
         dimensions,
     } = ty
-        && dimensions.len() == 1
-        && matches!(element.as_ref(), Type::Integer(IntegerType::Int32))
+        && !dimensions.is_empty()
     {
-        lower_print_int32_vector(text, value, dimensions[0], state);
+        lower_print_vector(text, module, value, element, dimensions, state);
         return;
     }
     for (name, runtime) in [("DATE", "bn_rt_print_date"), ("TIME", "bn_rt_print_time")] {
@@ -513,93 +677,14 @@ pub(crate) fn lower_print_value(
         return;
     }
     if let Type::Alternative(alternatives) = ty
-        && alternatives.len() == 2
-        && alternatives.contains(&Type::Null)
-        && let Some(name) = alternatives.iter().find_map(|item| match item {
-            Type::Named(name) => Some(name.as_str()),
-            Type::ImportedNamed { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
+        && let [member, Type::Null] | [Type::Null, member] = alternatives.as_slice()
+        && matches!(member, Type::Named(_) | Type::ImportedNamed { .. })
     {
-        let short_name = name.rsplit('.').next().unwrap_or(name);
-        let name_sym = print_emission::type_name_global(short_name);
-        let count = state.print_count;
-        let is_null = LlvmInst::icmp(
-            crate::ir::ICmpCond::Eq,
-            LlvmType::Ptr,
-            own.clone(),
-            LlvmOperand::null(),
-        );
-        text.assign(format!("printnullcond{count}"), is_null);
-        let target_str = LlvmInst::select(
-            LlvmOperand::reg(format!("printnullcond{count}")),
-            LlvmType::Ptr,
-            global(".bn_null"),
-            global(&name_sym),
-        );
-        text.assign(format!("printstr{count}"), target_str);
-        let args = vec![
-            (LlvmType::Ptr, global(".bn_fmt_str")),
-            (LlvmType::Ptr, LlvmOperand::reg(format!("printstr{count}"))),
-        ];
-        print_text_call(text, format!("print{count}"), args);
-        state.print_count += 1;
+        lower_print_nullable(text, module, value, member, state);
         return;
     }
-    if let Type::Named(name) = ty
-        && !matches!(
-            name.as_str(),
-            "DATE" | "TIME" | "TIMEZONE" | "Error" | "VOID"
-        )
-        && !name.starts_with(bn_catalog::text("llvm", "msg.host_net"))
-        && !name.starts_with("FS.")
-        && llvm_type(ty) == Some(LlvmType::Ptr)
-    {
-        let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
-        let display_name = if matches!(short_name, "Secret" | "SecretKey" | "PrivateKey") {
-            "***"
-        } else {
-            short_name
-        };
-        let name_sym = print_emission::type_name_global(display_name);
-        let count = state.print_count;
-        let args = vec![
-            (LlvmType::Ptr, global(".bn_fmt_str")),
-            (LlvmType::Ptr, global(&name_sym)),
-        ];
-        print_text_call(text, format!("print{count}"), args);
-        state.print_count += 1;
-        return;
-    }
-    if let Type::ImportedNamed { name, .. } = ty
-        && !matches!(
-            name.as_str(),
-            "Address"
-                | "PingReply"
-                | "Error"
-                | "Addresses"
-                | "Endpoint"
-                | "TCPStream"
-                | "TCPListener"
-                | "UDPSocket"
-                | "UDPPacket"
-        )
-        && llvm_type(ty) == Some(LlvmType::Ptr)
-    {
-        let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
-        let display_name = if matches!(short_name, "Secret" | "SecretKey" | "PrivateKey") {
-            "***"
-        } else {
-            short_name
-        };
-        let name_sym = print_emission::type_name_global(display_name);
-        let count = state.print_count;
-        let args = vec![
-            (LlvmType::Ptr, global(".bn_fmt_str")),
-            (LlvmType::Ptr, global(&name_sym)),
-        ];
-        print_text_call(text, format!("print{count}"), args);
-        state.print_count += 1;
+    if let Some(name) = printed_name(module, ty) {
+        print_name(text, own, name, state);
         return;
     }
     if matches!(ty, Type::Pointer { .. }) {
@@ -694,23 +779,48 @@ pub(crate) fn lower_print_value(
     state.print_count += 1;
 }
 
-fn lower_print_int32_vector(
+fn lower_print_vector(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     value: ValueId,
-    length: u64,
+    element: &Type,
+    dimensions: &[u64],
     state: &mut EmissionState,
 ) {
     let reg = LlvmOperand::reg;
     let vector = state.print_count;
     print_byte(text, format!("vecopen{vector}"), 91);
-    let fat = LlvmType::struct_of([LlvmType::Ptr, LlvmType::I32]);
+    let fat = crate::layout::vector_ty();
+    let source = reg(format!("v{}", value.0));
     text.assign(
         format!("vecprintdata{vector}"),
-        LlvmInst::extract(fat, reg(format!("v{}", value.0)), 0),
+        LlvmInst::extract(fat.clone(), source.clone(), 0),
     );
+    text.assign(
+        format!("vecprintlen32_{vector}"),
+        LlvmInst::extract(fat, source, 1),
+    );
+    text.assign(
+        format!("vecprintlen{vector}"),
+        LlvmInst::cast(
+            CastOp::ZExt,
+            LlvmType::I32,
+            reg(format!("vecprintlen32_{vector}")),
+            LlvmType::I64,
+        ),
+    );
+    let item_ty = if dimensions.len() > 1 {
+        Type::Vector {
+            element: Box::new(element.clone()),
+            dimensions: dimensions[1..].to_vec(),
+        }
+    } else {
+        element.clone()
+    };
+    let item_llvm = llvm_type(&item_ty).expect("validated printable vector element type");
     state.print_count += 1;
     let tag = format!("vecprintloop{vector}");
-    let length = LlvmOperand::uint(length);
+    let length = reg(format!("vecprintlen{vector}"));
     crate::counted_loop::emit_loop_to(text, state, &tag, &length, |text, state, at| {
         let item = state.print_count;
         let (first, next, own) = (
@@ -731,25 +841,15 @@ fn lower_print_int32_vector(
         let at = vec![(LlvmType::I64, at.clone())];
         text.assign(
             format!("vecitemptr{item}"),
-            LlvmInst::gep(LlvmType::I32, reg(format!("vecprintdata{vector}")), at),
+            LlvmInst::gep(item_llvm.clone(), reg(format!("vecprintdata{vector}")), at),
         );
+        let held = state.fresh_value();
         text.assign(
-            format!("vecitem{item}"),
-            LlvmInst::load(LlvmType::I32, reg(format!("vecitemptr{item}"))),
+            format!("v{}", held.0),
+            LlvmInst::load(item_llvm.clone(), reg(format!("vecitemptr{item}"))),
         );
-        let wide = LlvmInst::cast(
-            CastOp::SExt,
-            LlvmType::I32,
-            reg(format!("vecitem{item}")),
-            LlvmType::I64,
-        );
-        text.assign(format!("vecitem64_{item}"), wide);
-        let args = vec![
-            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_int")),
-            (LlvmType::I64, reg(format!("vecitem64_{item}"))),
-        ];
-        print_text_call(text, format!("vecprint{item}"), args);
         state.print_count += 1;
+        lower_print_value(text, module, held, &item_ty, state);
     });
     let close = state.print_count;
     print_byte(text, format!("vecclose{close}"), 93);
@@ -760,6 +860,7 @@ fn lower_print_int32_vector(
 /// the member as `PRINT` prints a value of that type.
 pub(crate) fn emit_print(
     text: &mut crate::ir::LlvmModule,
+    module: &Module,
     value: ValueId,
     members: &[Type],
     state: &mut EmissionState,
@@ -803,7 +904,7 @@ pub(crate) fn emit_print(
         // `PRINT` lowering prints it.
         let held = state.fresh_value();
         if *member == Type::Null {
-            lower_print_value(text, held, &Type::Null, state);
+            lower_print_value(text, module, held, &Type::Null, state);
         } else if let Some(global) = match member {
             Type::NotAvailable => Some(".bn_na"),
             Type::EndOfFile => Some(".bn_eof"),
@@ -811,10 +912,10 @@ pub(crate) fn emit_print(
         } {
             let address = crate::layout::string_payload_address(global);
             text.assign(format!("v{}", held.0), address);
-            lower_print_value(text, held, &Type::String, state);
+            lower_print_value(text, module, held, &Type::String, state);
         } else {
             extract(text, &format!("v{}", held.0), &value_reg(value), member);
-            lower_print_value(text, held, member, state);
+            lower_print_value(text, module, held, member, state);
         }
         text.emit(LlvmInst::Br {
             dest: label("done"),

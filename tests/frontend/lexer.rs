@@ -43,6 +43,18 @@ fn lexical_error_fixtures_are_rejected() {
 }
 
 #[test]
+fn unsupported_escape_spans_the_backslash_and_the_rejected_character() {
+    for (text, escape) in [("\"é\\qZ\"", "\\q"), ("\"\\éZ\"", "\\é"), ("\"\\", "\\")] {
+        let source = SourceFile::new("escape.bn", text);
+        let error = lex(&source).expect_err("unsupported escape");
+        let start = text.find(escape).expect("escape is present");
+        assert_eq!(error.code, "E0001");
+        assert_eq!(error.span.start().offset, start);
+        assert_eq!(error.span.end().offset, start + escape.len());
+    }
+}
+
+#[test]
 fn token_stream_and_spans_are_exact() {
     let source = SourceFile::new(
         "tokens.bn",

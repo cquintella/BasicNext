@@ -27,13 +27,11 @@ impl Executor<'_, '_> {
             (Value::Error { code, .. }, "Code") => {
                 Ok(Value::Integer(i128::from(*code), IntegerType::Int32))
             }
-            (Value::Error { message, .. }, "Message") => {
-                Ok(Value::String(std::sync::Arc::clone(message)))
-            }
+            (Value::Error { message, .. }, "Message") => Ok(Value::String(message.clone())),
             (Value::Error { detail, .. }, "Domain") => Ok(Value::String(
                 detail
                     .as_ref()
-                    .map(|fields| std::sync::Arc::clone(&fields.domain))
+                    .map(|fields| fields.domain.clone())
                     .unwrap_or_default(),
             )),
             (Value::Error { detail, .. }, "Operation" | "Cause") => Ok(Value::String(

@@ -227,11 +227,11 @@ impl Catalog {
             .iter()
             .map(|cause| substitute(cause, &spec.args))
             .collect::<Result<Vec<_>, _>>()?;
-        let help = entry
-            .help
-            .as_ref()
-            .map(|help| substitute(help, &spec.args))
-            .transpose()?;
+        let help = match (replaced_help(spec), &entry.help) {
+            (Some(help), _) => Some(help),
+            (None, Some(help)) => Some(substitute(help, &spec.args)?),
+            (None, None) => None,
+        };
         let labels = spec
             .labels
             .iter()
@@ -369,6 +369,9 @@ pub(crate) fn render_structured_message(spec: &DiagnosticSpec) -> String {
                     _ => spec
                         .args
                         .iter()
+                        .filter(|(name, _)| {
+                            replaced_help(spec).is_none() || name != crate::schema::HELP
+                        })
                         .map(|(_, value)| value.to_string())
                         .collect::<Vec<_>>()
                         .join(", "),
@@ -376,6 +379,18 @@ pub(crate) fn render_structured_message(spec: &DiagnosticSpec) -> String {
             },
             |(_, value)| value.to_string(),
         )
+}
+
+/// The help the producer gave in place of the one of the catalog.
+fn replaced_help(spec: &DiagnosticSpec) -> Option<String> {
+    let optional = |name: &str| {
+        let mut schema = spec.id.argument_schema().iter();
+        schema.any(|argument| argument.name == name && !argument.required)
+    };
+    spec.args
+        .iter()
+        .find(|(name, _)| name == crate::schema::HELP && optional(name))
+        .map(|(_, value)| value.to_string())
 }
 
 pub(crate) fn validate_arguments(spec: &DiagnosticSpec) -> Result<(), String> {
@@ -398,7 +413,10 @@ pub(crate) fn validate_arguments(spec: &DiagnosticSpec) -> Result<(), String> {
             ));
         }
     }
-    if let Some(missing) = schema.iter().find(|argument| !seen.contains(argument.name)) {
+    if let Some(missing) = schema
+        .iter()
+        .find(|argument| argument.required && !seen.contains(argument.name))
+    {
         return Err(format!(
             "missing diagnostic argument for {}: {}",
             spec.id.code(),

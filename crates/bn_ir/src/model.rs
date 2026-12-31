@@ -424,6 +424,16 @@ pub struct BasicBlock {
     pub terminator: Terminator,
 }
 
+/// What [`Instruction::Length`] counts in a vector of several dimensions; for
+/// any other value the two are the same.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LengthUnit {
+    /// The elements: the product of the dimensions, which is `LEN`.
+    Elements,
+    /// The rows: the first dimension, which bounds a single index.
+    Rows,
+}
+
 #[derive(Clone, Debug)]
 pub enum Instruction {
     Constant {
@@ -503,6 +513,8 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// A copy of a value. The copy of a counted one takes the references of
+    /// `source`, which is consumed.
     Copy {
         destination: ValueId,
         source: ValueId,
@@ -619,9 +631,11 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// The length of a vector, a `STRING`, a region or `HOST.Args`.
     Length {
         destination: ValueId,
         vector: ValueId,
+        unit: LengthUnit,
         span: Span,
     },
     SizeOf {

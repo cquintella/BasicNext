@@ -86,8 +86,8 @@ pub(super) fn emit_host_handle_count(
     let Some(layout) = llvm_type(ty) else {
         return;
     };
-    // `Address OR NULL` and its like are a bare pointer here, and the target
-    // stores no value but `NULL` in one: there is nothing to count.
+    // Bare-pointer `OR NULL` alternatives (such as `HOST.Exec.Result OR NULL`)
+    // are not status aggregates; `HOST.Net` `OR NULL` uses status layouts.
     if layout == Ptr && matches!(ty, Type::Alternative(_)) {
         return;
     }

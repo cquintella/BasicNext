@@ -341,10 +341,12 @@ fn float_power_operand(
 
 pub(crate) fn emit_string_concat(
     text: &mut crate::ir::LlvmModule,
+    block_id: BlockId,
     destination: ValueId,
     left: ValueId,
     right: ValueId,
     consume_left: bool,
+    state: &mut EmissionState,
 ) {
     let dest = destination.0;
     let symbol = if consume_left {
@@ -363,6 +365,20 @@ pub(crate) fn emit_string_concat(
         ],
     );
     text.assign(format!("v{dest}"), call);
+    let failed = format!("concatfail{dest}");
+    text.assign(
+        &failed,
+        I::icmp(ICmpCond::Eq, T::Ptr, O::reg(format!("v{dest}")), O::null()),
+    );
+    let ok = take_continuation(block_id, state);
+    super::traps::emit_failure_trap(
+        text,
+        block_id,
+        state,
+        &O::reg(failed),
+        ok,
+        &[bn_diag::DiagId::ALLOCATION_TOO_LARGE],
+    );
 }
 
 /// The intrinsic a `^` on `ty` calls: `llvm.pow` for floating point, the

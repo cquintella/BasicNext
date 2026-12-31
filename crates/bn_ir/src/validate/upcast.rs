@@ -66,8 +66,8 @@ fn call_types_compatible_inner(module: Option<&Module>, actual: &Type, expected:
         && actual_dimensions.iter().zip(expected_dimensions).all(
             |(actual_dimension, expected_dimension)| {
                 actual_dimension == expected_dimension
-                    || *actual_dimension == u64::MAX
-                    || *expected_dimension == u64::MAX
+                    || *actual_dimension == bn_types::RUNTIME_DIMENSION
+                    || *expected_dimension == bn_types::RUNTIME_DIMENSION
             },
         )
     {
@@ -128,8 +128,8 @@ pub(crate) fn upcast_compatible(module: &Module, actual: &Type, expected: &Type)
             && actual_dimensions.iter().zip(expected_dimensions).all(
                 |(actual_dimension, expected_dimension)| {
                     actual_dimension == expected_dimension
-                        || *actual_dimension == u64::MAX
-                        || *expected_dimension == u64::MAX
+                        || *actual_dimension == bn_types::RUNTIME_DIMENSION
+                        || *expected_dimension == bn_types::RUNTIME_DIMENSION
                 },
             )
     )
@@ -252,8 +252,8 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                 && actual_dimensions.iter().zip(expected_dimensions).all(
                     |(actual_dimension, expected_dimension)| {
                         actual_dimension == expected_dimension
-                            || *actual_dimension == u64::MAX
-                            || *expected_dimension == u64::MAX
+                            || *actual_dimension == bn_types::RUNTIME_DIMENSION
+                            || *expected_dimension == bn_types::RUNTIME_DIMENSION
                     }
                 )
         )

@@ -417,14 +417,19 @@ pub(crate) fn emit_function(
                     O::null(),
                 );
             }
-            let mut dynamic_vector_defaults = analysis
-                .dynamic_vector_defaults
+            let mut dynamic_vector_buffers = analysis
+                .dynamic_vector_buffers
                 .iter()
                 .copied()
                 .collect::<Vec<_>>();
-            dynamic_vector_defaults.sort_by_key(|value| value.0);
-            for value in dynamic_vector_defaults {
+            dynamic_vector_buffers.sort_by_key(|value| value.0);
+            for value in dynamic_vector_buffers {
                 emit_flag_slot(text, &format!("dynvecowned{}", value.0), T::Ptr, O::null());
+                if let Some(Type::Vector { element, .. }) = analysis.values.get(&value)
+                    && struct_owner(module, element).is_some()
+                {
+                    emit_flag_slot(text, &format!("dynveclen{}", value.0), T::I64, O::int(0));
+                }
             }
             let mut multi_defs = analysis.multi_defs.iter().collect::<Vec<_>>();
             multi_defs.sort_by_key(|value| value.0);

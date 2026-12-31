@@ -84,7 +84,9 @@ pub(crate) struct LoweringAnalysis<'a> {
     caller_struct_results: HashSet<ValueId>,
     previous_struct_storage: HashSet<ValueId>,
     previous_owned_field_payloads: HashSet<ValueId>,
-    dynamic_vector_defaults: HashSet<ValueId>,
+    /// Values whose instruction owns a heap buffer: a default or a copy of a
+    /// dynamic vector (`emission1_dynamic`).
+    dynamic_vector_buffers: HashSet<ValueId>,
     consumable_string_concats: HashSet<ValueId>,
     uses_string_concat: bool,
     uses_bn_rt: bool,
@@ -497,7 +499,8 @@ use type_names::{
     float_or_error, float_union_payload, imported_or_error, integer_eof_or_error, integer_or_error,
     integer_union_payload, is_error_type, is_integer_handle_type, is_net_address_type,
     is_net_addresses_type, is_net_endpoint_type, is_unsigned, is_void_type, net_or_error,
-    scalar_na_or_error, string_eof_or_error, string_na_or_error, string_or_error, void_or_error,
+    scalar_na_or_error, status_or_null, string_eof_or_error, string_na_or_error, string_or_error,
+    void_or_error,
 };
 #[path = "llvm/control_flow.rs"]
 mod control_flow;
@@ -526,6 +529,8 @@ use layout::{function_return_llvm, is_native_pointer, is_native_vector, is_regio
 #[path = "llvm/emission1.rs"]
 mod emission1;
 use emission1::lower_scalar_instruction;
+#[path = "llvm/emission1_dynamic.rs"]
+mod emission1_dynamic;
 #[path = "llvm/emission2.rs"]
 mod emission2;
 use emission2::{
@@ -635,7 +640,7 @@ use vectors::{
 mod indexed_store;
 #[path = "llvm/struct_elements.rs"]
 mod struct_elements;
-use indexed_store::{emit_pointer_set_index, emit_vector_set_indices};
+use indexed_store::{emit_pointer_set_index, emit_region_place_set_index, emit_vector_set_indices};
 #[path = "llvm/calls.rs"]
 mod calls;
 use calls::{emit_user_signature, lower_user_call, store_parameters};

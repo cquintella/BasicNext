@@ -3,6 +3,7 @@
 //! with every stage mirrored into the companion process log.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -10,7 +11,7 @@ use std::{
 use bn_cli::{
     diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::load_frontend,
-    native_archive::check_used_native_archives,
+    native_archive::{PreparedArchive, check_used_native_archives, prepare_used_native_archives},
     options::Options,
     output::{language_error, tool_error},
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
@@ -22,7 +23,7 @@ use bn_llvm::{
 use bn_source::SourceFile;
 
 use crate::{
-    artifact::{emit_build_output, product_path},
+    artifact::{BuildDir, emit_build_output, product_path, report_build_dir_error},
     options::{BuildOptions, Optimization},
 };
 
@@ -133,18 +134,54 @@ fn build_inner(
             return code;
         }
     };
-    if !build_options.dynamic_libraries
-        && let Err(diagnostic) = check_used_native_archives(
-            &frontend,
-            options,
-            build_options.optimization.prefers_release(),
-        )
-    {
-        eprintln!(
-            "{}",
-            present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
-        );
-        return language_error();
+    let prefer_release = build_options.optimization.prefers_release();
+    let emit_llvm = options.emit == Some(bn_cli::options::Emit::Llvm);
+    let mut build_dir = None;
+    let mut prepared_archives: BTreeMap<String, PreparedArchive> = BTreeMap::new();
+    if !build_options.dynamic_libraries {
+        if emit_llvm {
+            if let Err(diagnostic) = check_used_native_archives(&frontend, options, prefer_release)
+            {
+                eprintln!(
+                    "{}",
+                    present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
+                );
+                return language_error();
+            }
+        } else {
+            let dir = match BuildDir::for_source(Path::new(&options.path)) {
+                Ok(dir) => dir,
+                Err(error) => {
+                    report_build_dir_error(&error);
+                    return tool_error();
+                }
+            };
+            let providers_dir = match dir.subdir("providers") {
+                Ok(providers_dir) => providers_dir,
+                Err(error) => {
+                    report_build_dir_error(&error);
+                    return tool_error();
+                }
+            };
+            match prepare_used_native_archives(
+                &frontend,
+                options,
+                prefer_release,
+                Some(&providers_dir),
+            ) {
+                Ok(prepared) => {
+                    prepared_archives = prepared;
+                    build_dir = Some(dir);
+                }
+                Err(diagnostic) => {
+                    eprintln!(
+                        "{}",
+                        present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
+                    );
+                    return language_error();
+                }
+            }
+        }
     }
     process_log.event(
         LogLevel::Info,
@@ -303,7 +340,15 @@ fn build_inner(
             if options.emit != Some(bn_cli::options::Emit::Llvm) {
                 process_log.event(LogLevel::Info, "link", "start", "write artifact");
             }
-            emit_build_output(llvm, &link_metadata, options, build_options, process_log)
+            emit_build_output(
+                llvm,
+                &link_metadata,
+                options,
+                build_options,
+                build_dir,
+                &prepared_archives,
+                process_log,
+            )
         }
         Err(message) => {
             process_log.event(

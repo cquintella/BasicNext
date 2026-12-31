@@ -7,9 +7,7 @@
 // operators, casts) with constant propagation through the block state.
 #![allow(clippy::wildcard_imports)]
 use super::*;
-use crate::ir::{
-    BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T,
-};
+use crate::ir::{BinaryOp, CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 #[path = "emission_tail.rs"]
 mod emission_tail;
 use emission_tail::lower_scalar_instruction_tail;
@@ -143,11 +141,11 @@ pub(crate) fn lower_scalar_instruction(
         Instruction::Default {
             destination, ty, ..
         } if vectors::nest(ty).is_some() => {
-            let strings = matches!(ty, Type::Vector { element, .. } if **element == Type::String);
-            let Some(nest) = vectors::nest(ty) else {
-                unreachable!()
-            };
-            nest.emit_default(text, destination.0, strings, state);
+            if let Type::Vector { element, .. } = ty
+                && let Some(nest) = vectors::nest(ty)
+            {
+                nest.emit_default(text, destination.0, element, state);
+            }
         }
         Instruction::Default {
             destination,
@@ -155,196 +153,19 @@ pub(crate) fn lower_scalar_instruction(
             dimensions,
             dynamic_dimensions,
             ..
-        } if dimensions.is_empty() && dynamic_dimensions.len() == 1 => {
-            let Type::Vector { element, .. } = ty else {
-                unreachable!(
-                    "{}",
-                    bn_catalog::text("llvm", "msg.validated_dynamic_default_type")
-                );
-            };
-            let dest = destination.0;
-            let dim_id = dynamic_dimensions[0];
-            let dim_ty = analysis.values.get(&dim_id).unwrap_or_else(|| {
-                panic!(
-                    "{}",
-                    bn_catalog::text("llvm", "msg.validated_dynamic_dimension_type",)
-                )
-            });
-            let dim_llvm = llvm_type(dim_ty).unwrap_or_else(|| {
-                panic!(
-                    "{}",
-                    bn_catalog::text("llvm", "msg.validated_dynamic_dimension_llvm_type",)
-                )
-            });
-            let dim_op = O::reg(format!("v{}", dim_id.0));
-
-            let wide_op = if dim_llvm == T::I128 {
-                dim_op.clone()
-            } else {
-                let op = if is_unsigned(dim_ty) {
-                    CastOp::ZExt
-                } else {
-                    CastOp::SExt
-                };
-                text.assign(
-                    format!("dynvecwide{dest}"),
-                    I::cast(op, dim_llvm.clone(), dim_op.clone(), T::I128),
-                );
-                O::reg(format!("dynvecwide{dest}"))
-            };
-
-            // Check if dimension < 0 -> trap INVALID_VECTOR_DIMENSION
-            let is_neg = I::icmp(ICmpCond::Slt, T::I128, wide_op.clone(), O::int(0));
-            text.assign(format!("dynvecneg{dest}"), is_neg);
-            let ok_label = format!("dynvecok{dest}");
-            let neg_op = O::reg(format!("dynvecneg{dest}"));
-            traps::emit_trap(
+        } if dynamic_dimensions.len() == 1
+            && matches!(ty, Type::Vector { .. })
+            && (dimensions.is_empty() || struct_elements::mixed_row_type(module, ty).is_some()) =>
+        {
+            emission1_dynamic::lower_dynamic_default(
                 text,
+                module,
+                analysis,
                 block_id,
+                *destination,
+                ty,
+                dynamic_dimensions[0],
                 state,
-                &neg_op,
-                ok_label,
-                bn_diag::DiagId::INVALID_VECTOR_DIMENSION,
-                vec![(
-                    "message",
-                    Fact::Text(
-                        bn_catalog::text(
-                            "llvm",
-                            "msg.vector_dimension_must_be_a_non_negative_size",
-                        )
-                        .into(),
-                    ),
-                )],
-            );
-
-            // Check if dimension > i32::MAX -> trap NUMERIC_OVERFLOW
-            let is_too_large =
-                I::icmp(ICmpCond::Sgt, T::I128, wide_op, O::int(i64::from(i32::MAX)));
-            text.assign(format!("dynvecbig{dest}"), is_too_large);
-            let fits_label = format!("dynvecfits{dest}");
-            let big_op = O::reg(format!("dynvecbig{dest}"));
-            traps::emit_trap(
-                text,
-                block_id,
-                state,
-                &big_op,
-                fits_label,
-                bn_diag::DiagId::NUMERIC_OVERFLOW,
-                vec![(
-                    "operation",
-                    Fact::Text(bn_diag::trap_texts::CONVERTING_TO_INTEGER.into()),
-                )],
-            );
-
-            // Coerce/cast to i32 for fat pointer and i64 for byte size
-            let len_i32 = if dim_llvm == T::I32 {
-                dim_op.clone()
-            } else if dim_llvm == T::I64 {
-                let tr = I::cast(CastOp::Trunc, T::I64, dim_op.clone(), T::I32);
-                text.assign(format!("dynveclen32_{dest}"), tr);
-                O::reg(format!("dynveclen32_{dest}"))
-            } else {
-                let ext = I::cast(CastOp::ZExt, dim_llvm.clone(), dim_op.clone(), T::I32);
-                text.assign(format!("dynveclen32_{dest}"), ext);
-                O::reg(format!("dynveclen32_{dest}"))
-            };
-
-            let len_i64 = if dim_llvm == T::I64 {
-                dim_op
-            } else {
-                let ext = I::cast(CastOp::ZExt, T::I32, len_i32.clone(), T::I64);
-                text.assign(format!("dynveclen64_{dest}"), ext);
-                O::reg(format!("dynveclen64_{dest}"))
-            };
-
-            let elem_bytes = u64::from(
-                llvm_storage_layout(module, element)
-                    .unwrap_or_else(|| {
-                        panic!(
-                            "{}",
-                            bn_catalog::text("llvm", "msg.validated_vector_element_type")
-                        )
-                    })
-                    .0,
-            );
-
-            // Free any previous buffer owned by this Default site (e.g. inside a loop)
-            let owned_slot = O::reg(format!("dynvecowned{dest}"));
-            let prev_ptr = format!("dynvecprev{dest}");
-            text.assign(&prev_ptr, I::load(T::Ptr, owned_slot.clone()));
-            text.emit(I::call(T::Void, "free", vec![(T::Ptr, O::reg(prev_ptr))]));
-
-            // Allocate zero-initialized buffer on the heap via calloc(len_i64, elem_bytes)
-            text.assign(
-                format!("dynvecbuf{dest}"),
-                I::call(
-                    T::Ptr,
-                    "calloc",
-                    vec![(T::I64, len_i64.clone()), (T::I64, O::uint(elem_bytes))],
-                ),
-            );
-            let buf_reg = O::reg(format!("dynvecbuf{dest}"));
-            let has_len = I::icmp(ICmpCond::Sgt, T::I64, len_i64.clone(), O::int(0));
-            let is_null = I::icmp(ICmpCond::Eq, T::Ptr, buf_reg.clone(), O::null());
-            text.assign(format!("dynveclenpos{dest}"), has_len);
-            text.assign(format!("dynvecnull{dest}"), is_null);
-            let alloc_failed = I::binary(
-                BinaryOp::And,
-                T::I1,
-                O::reg(format!("dynveclenpos{dest}")),
-                O::reg(format!("dynvecnull{dest}")),
-            );
-            text.assign(format!("dynvecoom{dest}"), alloc_failed);
-            let alloc_ok_label = format!("dynvecallocok{dest}");
-            traps::emit_trap(
-                text,
-                block_id,
-                state,
-                &O::reg(format!("dynvecoom{dest}")),
-                alloc_ok_label,
-                bn_diag::DiagId::ALLOCATION_TOO_LARGE,
-                vec![(
-                    "detail",
-                    Fact::Text(bn_catalog::text("llvm", "msg.vector_allocation_failed").into()),
-                )],
-            );
-            text.emit(I::store(T::Ptr, buf_reg.clone(), owned_slot));
-
-            // calloc's zero bits are the default of every admitted element
-            // but STRING, which defaults to "" as a scalar STRING does: one
-            // loop stores the immortal empty payload in every slot.
-            if **element == Type::String {
-                let tag = format!("dynvecdefstring{dest}");
-                super::counted_loop::emit_loop_to(text, state, &tag, &len_i64, |text, _, at| {
-                    let slot = format!("{tag}_slot");
-                    text.assign(
-                        &slot,
-                        I::gep(T::Ptr, buf_reg.clone(), vec![(T::I64, at.clone())]),
-                    );
-                    text.emit(I::store(
-                        T::Ptr,
-                        crate::layout::string_payload(".bn_empty"),
-                        O::reg(slot),
-                    ));
-                });
-            }
-
-            // Construct fat vector { ptr, i32 }
-            let fat = T::struct_of([T::Ptr, T::I32]);
-            let pointer = O::reg(format!("dynvecbuf{dest}"));
-            text.assign(
-                format!("dynvecfat0_{dest}"),
-                I::insert(fat.clone(), O::undef(), T::Ptr, pointer, 0),
-            );
-            text.assign(
-                format!("v{dest}"),
-                I::insert(
-                    fat,
-                    O::reg(format!("dynvecfat0_{dest}")),
-                    T::I32,
-                    len_i32,
-                    1,
-                ),
             );
         }
         Instruction::Default {
@@ -372,11 +193,33 @@ pub(crate) fn lower_scalar_instruction(
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
             text.entry_alloca(format!("vecdefault{dest}"), array.clone());
-            if **element == Type::String {
-                // A STRING element defaults to "", as a scalar STRING does:
-                // one loop stores the empty payload in every slot.
+            if crate::type_names::is_net_endpoint_type(element) {
                 let (array_ty, base_ptr) = (array.clone(), base.clone());
-                let tag = format!("vecdefstring{dest}");
+                let tag = format!("vecdefendpoint{dest}");
+                let value_name = format!("{tag}_value");
+                crate::layout::emit_endpoint_default(text, &tag, &value_name);
+                let value = O::reg(&value_name);
+                super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
+                    let slot = format!("{tag}_slot");
+                    text.assign(
+                        &slot,
+                        I::gep(
+                            array_ty.clone(),
+                            base_ptr.clone(),
+                            vec![(T::I32, O::int(0)), (T::I64, at.clone())],
+                        ),
+                    );
+                    text.emit(I::store(
+                        crate::layout::vector_ty(),
+                        value.clone(),
+                        O::reg(slot),
+                    ));
+                });
+            } else if let Some(global) = crate::layout::default_payload_global(element) {
+                // STRING and TIMEZONE elements default as their scalar
+                // values do (empty string, UTC): one loop stores the payload.
+                let (array_ty, base_ptr) = (array.clone(), base.clone());
+                let tag = format!("vecdefptr{dest}");
                 super::counted_loop::emit_counted_loop(text, state, &tag, len, |text, _, at| {
                     let slot = format!("{tag}_slot");
                     text.assign(
@@ -389,7 +232,7 @@ pub(crate) fn lower_scalar_instruction(
                     );
                     text.emit(I::store(
                         T::Ptr,
-                        crate::layout::string_payload(".bn_empty"),
+                        crate::layout::string_payload(global),
                         O::reg(slot),
                     ));
                 });
@@ -404,6 +247,8 @@ pub(crate) fn lower_scalar_instruction(
                             &[
                                 crate::layout::handle_result_ty(),
                                 crate::layout::status_pointer_ty(),
+                                crate::layout::status_endpoint_ty(),
+                                crate::layout::vector_ty(),
                             ],
                         ) => {}
                     _ => unreachable!(
@@ -452,14 +297,12 @@ pub(crate) fn lower_scalar_instruction(
                 text.assign(format!("v{}", destination.0), fadd);
             }
             T::Ptr => {
-                // A STRING default is the immortal empty literal, including
-                // inside a STRUCT `$default`. The calloc below is the STRUCT
-                // (or class) value itself; applying it to a STRING field
-                // yields a zeroed header, and releasing that field traps.
-                let value = if *ty == Type::String {
-                    crate::layout::string_payload_address(".bn_empty")
-                } else if matches!(ty, Type::Named(name) if name == "TIMEZONE") {
-                    crate::layout::string_payload_address(".bn_utc")
+                // A STRING or TIMEZONE default is its immortal payload,
+                // including inside a STRUCT `$default`. The calloc below is
+                // the STRUCT (or class) value itself; applying it to a STRING
+                // field yields a zeroed header, and releasing that field traps.
+                let value = if let Some(global) = crate::layout::default_payload_global(ty) {
+                    crate::layout::string_payload_address(global)
                 } else if function.kind == FunctionKind::Default {
                     // The STRUCT is built in the zeroed storage its caller
                     // passed (`return_storage`), and returned in place.
@@ -472,6 +315,16 @@ pub(crate) fn lower_scalar_instruction(
             }
             layout if layout == crate::layout::optional_float_ty() => {
                 emit_optional_float_default(text, *destination);
+            }
+            layout
+                if layout == crate::layout::vector_ty()
+                    && crate::type_names::is_net_endpoint_type(ty) =>
+            {
+                crate::layout::emit_endpoint_default(
+                    text,
+                    &format!("vecdefendpoint{}", destination.0),
+                    &format!("v{}", destination.0),
+                );
             }
             // An aggregate default: every field zero or null, built field by
             // field as `RETURN` builds it (`%<prefix>0_` … then `%v`).
@@ -504,10 +357,12 @@ pub(crate) fn lower_scalar_instruction(
                 let T::Struct(fields) = aggregate.clone() else {
                     unreachable!("aggregate layout");
                 };
+                let default_absent =
+                    matches!(ty, Type::Alternative(members) if status_or_null(members));
                 let mut previous = O::undef();
                 for (index, field) in fields.iter().enumerate() {
                     let zero = match field {
-                        T::I1 => O::bool(false),
+                        T::I1 => O::bool(index == 0 && default_absent),
                         T::Ptr => O::null(),
                         _ => O::int(0),
                     };
@@ -589,7 +444,7 @@ pub(crate) fn lower_scalar_instruction(
                     slot_ty,
                     state,
                 )
-            } else if value_llvm != slot_llvm {
+            } else if value_llvm != slot_llvm || value_ty != slot_ty {
                 coerce_to_type(text, module, *value, value_ty, slot_ty)
             } else {
                 O::reg(format!("v{}", value.0))
@@ -673,6 +528,20 @@ pub(crate) fn lower_scalar_instruction(
             *symbol,
             ty,
             true,
+            state,
+        ),
+        Instruction::Copy {
+            destination,
+            source,
+            ty,
+            ..
+        } if vectors::is_dynamic_vector(ty) => emission1_dynamic::lower_dynamic_copy(
+            text,
+            module,
+            block_id,
+            *destination,
+            *source,
+            ty,
             state,
         ),
         Instruction::Copy {

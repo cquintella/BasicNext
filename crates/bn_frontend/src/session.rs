@@ -14,7 +14,7 @@ use bn_source::{SourceFile, Span};
 use crate::{
     lexer::{LexFailure, OpenLexicalConstruct, lex_for_submission},
     parser::{parse, parse_expression},
-    token::{Symbol, Token, TokenKind, is_reserved_word},
+    token::{Symbol, Token, TokenKind, is_reserved_word, special_float_literal},
 };
 
 /// Category of token produced during session classification for syntax highlighting.
@@ -580,13 +580,15 @@ fn scan_classified_tokens(source: &str) -> Vec<ClassifiedToken> {
                     .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
                     .count();
                 let kind = match &remaining[..length] {
+                    text if special_float_literal(text).is_some() => Kind::Special,
                     text if is_reserved_word(text) => Kind::Keyword,
-                    "NULL" | "NA" | "EOF" | "TRUE" | "FALSE" => Kind::Special,
                     _ => Kind::Identifier,
                 };
                 (kind, length)
             }
-            '+' | '-' | '*' | '/' | '%' | '^' | '=' | '<' | '>' => (Kind::Operator, 1),
+            '+' | '-' | '*' | '/' | '%' | '^' | '=' | '<' | '>' => {
+                (Kind::Operator, operator_highlight_length(remaining))
+            }
             '(' | ')' | '[' | ']' | ',' | '.' | ':' | ';' => (Kind::Symbol, 1),
             _ => (Kind::Other, character.len_utf8()),
         };
@@ -611,6 +613,17 @@ fn scan_classified_tokens(source: &str) -> Vec<ClassifiedToken> {
     }
 
     tokens
+}
+
+/// Longest compound operator at the start of `source`, mirroring the lexer's set.
+fn operator_highlight_length(source: &str) -> usize {
+    const COMPOUND: [&str; 12] = [
+        "**=", "**", "+=", "-=", "++", "--", "*=", "/=", "%=", "<=", ">=", "<>",
+    ];
+    COMPOUND
+        .iter()
+        .find(|operator| source.starts_with(**operator))
+        .map_or(1, |operator| operator.len())
 }
 
 fn string_highlight_length(source: &str) -> usize {

@@ -17,7 +17,7 @@ pub(crate) fn length_type(ty: &Type, span: Span) -> Result<Type, Diagnostic> {
         } => Ok(Type::Integer(IntegerType::Int32)),
         Type::Pointer { element, .. } if is_void(element) => Ok(Type::Integer(IntegerType::Int32)),
         Type::Vector { dimensions, .. } => {
-            if !dimensions.contains(&u64::MAX) {
+            if !dimensions.contains(&bn_types::RUNTIME_DIMENSION) {
                 require_integer_fit(dimension_product(dimensions), span)?;
             }
             Ok(Type::Integer(IntegerType::Int32))

@@ -75,6 +75,10 @@ impl Analyzer {
             type_name: display(&symbol.ty),
             ty: symbol.ty.clone(),
             constant: symbol.constant,
+            module_level: self
+                .globals
+                .get(name)
+                .is_some_and(|global| global.id == symbol.id),
             span,
         });
     }
@@ -132,7 +136,7 @@ impl Analyzer {
                 Type::Pointer {
                     element: actual, ..
                 },
-            ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+            ) if open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
                 && self.compatible(expected, actual) =>
             {
                 true

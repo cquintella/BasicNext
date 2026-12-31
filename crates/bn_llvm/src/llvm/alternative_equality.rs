@@ -56,14 +56,20 @@ pub(crate) fn has_member_equality(left: &Type, right: &Type) -> bool {
         .into_iter()
         .all(|(ty, other)| {
             let represented = match ty {
-                Type::Alternative(members) => matches!(
-                    AlternativeLayout::of(members),
+                Type::Alternative(members) => match AlternativeLayout::of(members) {
                     Some(
                         AlternativeLayout::General
-                            | AlternativeLayout::Status
-                            | AlternativeLayout::Sentinel
-                    )
-                ),
+                        | AlternativeLayout::Status
+                        | AlternativeLayout::Sentinel,
+                    ) => true,
+                    // Dedicated aggregates compare their presence against NULL.
+                    Some(
+                        AlternativeLayout::StatusEndpoint
+                        | AlternativeLayout::StatusPointer
+                        | AlternativeLayout::Region,
+                    ) => matches!(other, Type::Null),
+                    _ => false,
+                },
                 _ => general_members(operand_members(ty, other)),
             };
             represented
@@ -180,7 +186,11 @@ fn emit_member_equal(
         if has_value {
             extract(text, &name, operand, member);
         } else {
-            let field = if pointer_payload_member(member) { 1 } else { 2 };
+            let field = if pointer_payload_member(member) || crate::layout::region_member(member) {
+                1
+            } else {
+                2
+            };
             text.assign(
                 name.clone(),
                 LlvmInst::extract(layout(), operand.clone(), field),
@@ -206,7 +216,7 @@ fn emit_member_equal(
     } else {
         // An object is its address; an integer, `BOOLEAN`, `DATE` or `TIME`
         // its bits.
-        let ty = if pointer_payload_member(member) {
+        let ty = if pointer_payload_member(member) || crate::layout::region_member(member) {
             Ptr
         } else {
             I64

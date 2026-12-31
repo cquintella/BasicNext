@@ -290,6 +290,9 @@ pub enum ArgumentKind {
 pub struct ArgumentSpec {
     pub name: &'static str,
     pub kind: ArgumentKind,
+    /// False for an argument a producer may leave out: a `help` that replaces
+    /// the one of the catalog.
+    pub required: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -737,6 +740,17 @@ impl Diagnostic {
             }],
         )
         .expect("type-mismatch diagnostic schema")
+    }
+
+    /// Replaces the help of the catalog by one that names what to write. Only
+    /// for a structured diagnostic whose schema has an optional `help`.
+    #[must_use]
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        if let Some(spec) = &mut self.structured {
+            spec.args
+                .push((schema::HELP.into(), DiagnosticValue::Text(help.into())));
+        }
+        self
     }
 
     /// Creates a diagnostic from facts that are independent of presentation.

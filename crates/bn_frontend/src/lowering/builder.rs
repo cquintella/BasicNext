@@ -188,8 +188,7 @@ impl<'a> Builder<'a> {
             for dimension in &atom.dimensions {
                 match dimension {
                     crate::ast::VectorDimension::Literal { value, .. } => dimensions.push(
-                        value
-                            .parse::<usize>()
+                        usize::try_from(*value)
                             .map_err(|_| ir_error("invalid vector dimension", span))?,
                     ),
                     crate::ast::VectorDimension::Expression(expression) => {
@@ -234,6 +233,16 @@ impl<'a> Builder<'a> {
             span,
         });
         destination
+    }
+
+    /// True when `expression` names a parameter or a local binding, which hides
+    /// a `CONST` or `FUNCTION` of the module that has the same name.
+    pub(super) fn names_local(&self, expression: &Expression) -> bool {
+        self.model
+            .expression(expression.id)
+            .and_then(|resolved| resolved.symbol_id)
+            .and_then(|id| self.model.symbols.iter().find(|symbol| symbol.id == id))
+            .is_some_and(|symbol| !symbol.module_level)
     }
 
     pub(super) fn expression_symbol(

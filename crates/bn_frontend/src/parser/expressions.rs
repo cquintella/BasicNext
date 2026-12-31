@@ -651,7 +651,9 @@ impl<'a> ExpressionParser<'a> {
                     if !matches!(*self.peek_kind(), TokenKind::Integer(_)) {
                         return Err(self.error("pointer shape requires an integer literal"));
                     }
-                    tokens.push(self.take());
+                    let length = self.take();
+                    super::type_references::written_length(length, length.span)?;
+                    tokens.push(length);
                 }
                 if !self.symbol(Symbol::RightBracket) {
                     return Err(self.error("expected ] in pointer type test"));
@@ -672,11 +674,12 @@ impl<'a> ExpressionParser<'a> {
                 self.tokens.get(self.index..self.index + 3)
                 && matches!(open.kind, TokenKind::Symbol(Symbol::LeftBracket))
                 && matches!(close.kind, TokenKind::Symbol(Symbol::RightBracket))
-                && let TokenKind::Integer(value) = &size.kind
+                && matches!(size.kind, TokenKind::Integer(_))
             {
+                let span = Span::new(open.span.start(), close.span.end());
                 dimensions.push(crate::ast::VectorDimension::Literal {
-                    value: value.clone(),
-                    span: Span::new(open.span.start(), close.span.end()),
+                    value: super::type_references::written_length(size, span)?,
+                    span,
                 });
                 tokens.extend(group);
                 self.index += 3;

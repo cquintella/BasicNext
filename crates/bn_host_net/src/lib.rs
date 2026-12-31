@@ -493,7 +493,7 @@ impl NetProvider {
                         span,
                     ));
                 };
-                Ok(Value::String(std::sync::Arc::clone(value)))
+                Ok(Value::String(value.clone()))
             }
             "HOST.Net.Address.IsIPv4"
             | "HOST.Net.Address.IsIPv6"
@@ -661,7 +661,7 @@ impl NetProvider {
                     Ok(Value::Record {
                         record: RecordValue::new(
                             "HOST.Net.Address",
-                            vec![Value::String(std::sync::Arc::clone(network))],
+                            vec![Value::String(network.clone())],
                         ),
                     })
                 } else {

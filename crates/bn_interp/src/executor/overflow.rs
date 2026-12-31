@@ -64,3 +64,18 @@ pub(super) fn vector_length(count: u64, span: Span) -> Result<usize, Diagnostic>
     integer_from_u64(count, span)?;
     usize::try_from(count).map_err(|_| integer_overflow(span))
 }
+
+/// What `Length` counts in `elements`: its rows, or the elements of every row.
+/// The rows of a vector have one length, so the first one stands for them.
+pub(super) fn counted(elements: &[Value], unit: bn_ir::LengthUnit) -> usize {
+    let mut count = elements.len();
+    let mut row = elements;
+    while unit == bn_ir::LengthUnit::Elements
+        && let Some(Value::Vector(inner)) = row.first()
+    {
+        // Creating the vector checked that the product is an `INTEGER`.
+        count = count.saturating_mul(inner.len());
+        row = inner;
+    }
+    count
+}

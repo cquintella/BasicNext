@@ -57,7 +57,7 @@ impl Analyzer {
                         for dimension in &atom.dimensions {
                             let (value, span) = match dimension {
                                 crate::ast::VectorDimension::Literal { value, span } => {
-                                    (value.parse::<i128>().ok(), *span)
+                                    (Some(i128::from(*value)), *span)
                                 }
                                 crate::ast::VectorDimension::Expression(expression) => {
                                     let dimension_type = self.expression(expression, locals)?;
@@ -82,7 +82,10 @@ impl Analyzer {
                                 if value > i128::from(i32::MAX) {
                                     return Err(error(
                                         DiagId::NUMERIC_OVERFLOW,
-                                        "vector dimension does not fit INTEGER",
+                                        bn_catalog::text(
+                                            "frontend",
+                                            "msg.vector_dimension_overflow",
+                                        ),
                                         span,
                                     ));
                                 }
@@ -617,7 +620,7 @@ impl Analyzer {
         }
     }
 
-    /// `FOR EACH`: the iterable is a STRING or a fixed vector, and an explicit
+    /// `FOR EACH`: the iterable is a STRING or a vector, and an explicit
     /// `AS` must accept that element.
     fn each_header(
         &mut self,
@@ -630,23 +633,10 @@ impl Analyzer {
         let iterable_type = self.expression(iterable, locals)?;
         let element = match &iterable_type {
             Type::String => Type::String,
-            Type::Vector {
-                element,
-                dimensions,
-            } => {
-                if dimensions.contains(&u64::MAX) {
-                    return Err(type_mismatch(
-                        bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
-                        "dynamic-length vector",
-                        "FOR EACH iterable",
-                        iterable.span,
-                    ));
-                }
-                (**element).clone()
-            }
+            Type::Vector { element, .. } => (**element).clone(),
             _ => {
                 return Err(type_mismatch(
-                    bn_catalog::text("frontend", "msg.fixed_length_vector_or_string"),
+                    bn_catalog::text("frontend", "msg.vector_or_string"),
                     display(&iterable_type),
                     "FOR EACH iterable",
                     iterable.span,

@@ -3,6 +3,21 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
+/// What to write to change the value of a parameter, which is constant.
+fn parameter_help(name: &str, ty: &Type) -> String {
+    // No local has an open length, so there is no declaration to copy it with.
+    if matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
+    {
+        return bn_catalog::fill("frontend", "msg.open_parameter_help", &[("name", &name)]);
+    }
+    let ty = display(ty);
+    bn_catalog::fill(
+        "frontend",
+        "msg.parameter_help",
+        &[("name", &name), ("type", &ty)],
+    )
+}
+
 impl Analyzer {
     /// Checks a write target and returns the type it stores (a local's
     /// declared type). It leaves the target's narrowing alone: the value is
@@ -27,12 +42,17 @@ impl Analyzer {
                     } else {
                         format!("CONST '{name}'")
                     };
-                    return Err(type_mismatch(
+                    let refused = type_mismatch(
                         "mutable binding",
                         found,
                         "assignment target",
                         expression.span,
-                    ));
+                    );
+                    return Err(if symbol.parameter {
+                        refused.with_help(parameter_help(name, &symbol.declared_ty))
+                    } else {
+                        refused
+                    });
                 }
                 self.record_expression(
                     expression.id,
@@ -99,12 +119,13 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
     ) -> Result<(), Diagnostic> {
         match self.parameter_owning(container, locals)? {
-            Some(name) => Err(type_mismatch(
+            Some((name, ty)) => Err(type_mismatch(
                 bn_catalog::text("frontend", "msg.mutable_binding"),
                 bn_catalog::fill("frontend", "msg.parameter_component", &[("name", &name)]),
                 bn_catalog::text("frontend", "msg.assignment_target"),
                 target.span,
-            )),
+            )
+            .with_help(parameter_help(&name, &ty))),
             None => Ok(()),
         }
     }
@@ -115,7 +136,7 @@ impl Analyzer {
         &mut self,
         container: &Expression,
         locals: &HashMap<String, Symbol>,
-    ) -> Result<Option<String>, Diagnostic> {
+    ) -> Result<Option<(String, Type)>, Diagnostic> {
         let container_type = self.expression(container, locals)?;
         let is_value = matches!(container_type, Type::Vector { .. })
             || self.struct_field_list(&container_type).is_some();
@@ -126,7 +147,7 @@ impl Analyzer {
             ExpressionKind::Name { name } => Ok(self
                 .lookup(name, locals)
                 .filter(|symbol| symbol.parameter)
-                .map(|_| name.clone())),
+                .map(|symbol| (name.clone(), symbol.declared_ty.clone()))),
             ExpressionKind::Member { object, .. } | ExpressionKind::Index { object, .. } => {
                 self.parameter_owning(object, locals)
             }

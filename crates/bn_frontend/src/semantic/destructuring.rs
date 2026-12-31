@@ -10,9 +10,6 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 
-/// A vector dimension written `T[n]` or `T[]`: the length is not a literal.
-const RUNTIME_DIMENSION: u64 = u64::MAX;
-
 impl Analyzer {
     pub(crate) fn destructure(
         &mut self,
@@ -119,7 +116,7 @@ impl Analyzer {
                 } else {
                     (**element).clone()
                 };
-                let length = (*first != RUNTIME_DIMENSION).then_some(*first);
+                let length = (*first != bn_types::RUNTIME_DIMENSION).then_some(*first);
                 Ok((row, length))
             }
             Type::Pointer { element, length } => match length {

@@ -109,6 +109,7 @@ pub(crate) fn lower_value_emission(
         Instruction::Length {
             destination,
             vector,
+            unit,
             ..
         } if matches!(
             analysis.values.get(vector),
@@ -116,7 +117,7 @@ pub(crate) fn lower_value_emission(
         ) =>
         {
             block_state.constants.remove(destination);
-            emit_vector_length(text, *destination, *vector, analysis);
+            emit_vector_length(text, *destination, *vector, *unit, analysis);
         }
         Instruction::Vector {
             destination,

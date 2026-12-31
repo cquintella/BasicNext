@@ -429,7 +429,7 @@ pub(crate) fn cleanup_owned_memory(
         reason = "collected, then sorted by symbol id below"
     )]
     for (symbol, ty) in &analysis.symbols {
-        if let Some(owner) = struct_owner(module, ty) {
+        if let Some(owner) = crate::alternative_structs::storage_owner(module, ty) {
             struct_symbols.push((symbol.0, *symbol, owner));
         }
     }
@@ -458,7 +458,7 @@ pub(crate) fn cleanup_owned_memory(
     }
     struct_elements::emit_frame_end(text, module, state);
     let mut dynamic_vectors = analysis
-        .dynamic_vector_defaults
+        .dynamic_vector_buffers
         .iter()
         .copied()
         .collect::<Vec<_>>();
@@ -467,7 +467,28 @@ pub(crate) fn cleanup_owned_memory(
         let pointer = format!("dynvecfree{cleanup}_{}", value.0);
         let load = LlvmInst::load(LlvmType::Ptr, reg(format!("dynvecowned{}", value.0)));
         text.assign(pointer.clone(), load);
-        free(text, pointer);
+        let value_ty = analysis.values.get(&value);
+        if let Some(ty) = value_ty
+            && struct_elements::mixed_row_type(module, ty).is_some()
+        {
+            let count = format!("dynvecfreelen{cleanup}_{}", value.0);
+            text.assign(
+                count.clone(),
+                LlvmInst::load(LlvmType::I64, reg(format!("dynveclen{}", value.0))),
+            );
+            struct_elements::emit_mixed_free(text, module, ty, &reg(pointer), &reg(count), state);
+        } else if let Some(Type::Vector { element, .. }) = value_ty
+            && let Some(owner) = struct_owner(module, element)
+        {
+            let count = format!("dynvecfreelen{cleanup}_{}", value.0);
+            text.assign(
+                count.clone(),
+                LlvmInst::load(LlvmType::I64, reg(format!("dynveclen{}", value.0))),
+            );
+            struct_elements::emit_dynamic_free(text, &owner, reg(pointer), reg(count));
+        } else {
+            free(text, pointer);
+        }
     }
 }
 

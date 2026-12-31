@@ -9,10 +9,9 @@
 use bn_ir::Module;
 use bn_types::{IntegerType, Type};
 
-/// Whether `ty` is the language's `Error`, local or imported.
+/// Whether `ty` is the language's `Error`; a class a program calls `Error` is not.
 pub(crate) fn is_error_type(ty: &Type) -> bool {
     matches!(ty, Type::Named(name) if name == "Error")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Error")
 }
 
 pub(crate) fn string_na_or_error(alternatives: &[Type]) -> bool {
@@ -57,41 +56,48 @@ pub(crate) fn integer_eof_or_error(alternatives: &[Type]) -> bool {
 }
 
 pub(crate) fn is_net_address_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Address" || name == "Address")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Address")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Address")
 }
 
 pub(crate) fn is_net_ping_reply_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply" || name == "PingReply")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "PingReply")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply")
 }
 
 pub(crate) fn is_net_addresses_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses" || name == "Addresses")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Addresses")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses")
 }
 
 pub(crate) fn is_net_endpoint_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint" || name == "Endpoint")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Endpoint")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint")
 }
 
 pub(crate) fn is_net_handle_type(ty: &Type) -> bool {
     matches!(ty, Type::Named(name) if matches!(name.as_str(), "HOST.Net.TCPStream" | "HOST.Net.TCPListener" | "HOST.Net.UDPSocket" | "HOST.Net.UDPPacket"))
-        || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
+}
+
+pub(crate) fn is_net_value_type(ty: &Type) -> bool {
+    is_net_address_type(ty)
+        || is_net_cidr_type(ty)
+        || is_net_ping_reply_type(ty)
+        || is_net_addresses_type(ty)
+        || is_net_endpoint_type(ty)
+        || is_net_handle_type(ty)
 }
 
 pub(crate) fn net_or_error(alternatives: &[Type]) -> bool {
     alternatives.len() == 2
         && alternatives.iter().any(is_error_type)
+        && alternatives
+            .iter()
+            .any(|ty| is_net_value_type(ty) || matches!(ty, Type::String))
+}
+
+pub(crate) fn status_or_null(alternatives: &[Type]) -> bool {
+    alternatives.len() == 2
+        && alternatives.contains(&Type::Null)
         && alternatives.iter().any(|ty| {
-            is_net_address_type(ty)
-                || is_net_cidr_type(ty)
-                || is_net_ping_reply_type(ty)
-                || is_net_addresses_type(ty)
-                || is_net_endpoint_type(ty)
-                || is_net_handle_type(ty)
-                || matches!(ty, Type::String)
+            is_net_value_type(ty)
+                || matches!(ty, Type::Named(name) if name == "FS.File" || name == "Task")
         })
 }
 
@@ -152,12 +158,8 @@ pub(crate) fn dispatch_handle_name(name: &str) -> bool {
     )
 }
 
-/// True for `HOST.Net.CIDR`, under its full or its imported name.
 pub(crate) fn is_net_cidr_type(ty: &Type) -> bool {
-    let full = bn_catalog::text("net", "type.cidr");
-    let short = full.rsplit('.').next().unwrap_or(full);
-    matches!(ty, Type::Named(name) if name == full || name == short)
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == short)
+    matches!(ty, Type::Named(name) if name == bn_catalog::text("net", "type.cidr"))
 }
 
 /// Whether `ty` is `VOID`.
@@ -172,10 +174,11 @@ pub(crate) fn imported_or_error(alternatives: &[Type]) -> bool {
             .iter()
             .any(|ty| matches!(ty, Type::Named(name) if name == "Error"))
         && alternatives.iter().any(|ty| {
-            matches!(
-                ty,
-                Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
-            )
+            crate::layout::is_module_type(ty)
+                || matches!(
+                    ty,
+                    Type::ImportedNamed { .. } | Type::ImportedTypeName { .. }
+                )
         })
 }
 
@@ -204,6 +207,7 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
                 .collect::<Result<Vec<_>, _>>();
             tested.as_ref() == Ok(dimensions) && alternative_is(element, name)
         }),
+        Type::Pointer { .. } => bn_types::pointers::pointer_member_matches(value_ty, test),
         Type::Function {
             parameters,
             return_type,

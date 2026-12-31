@@ -102,19 +102,17 @@ impl Executor<'_, '_> {
                 dynamic_dimensions,
                 span,
             } => {
-                let mut evaluated = dimensions.to_vec();
-                for dimension in dynamic_dimensions {
-                    let value = integer(
-                        values.get(*dimension).ok_or_else(|| {
-                            runtime_error(
+                let evaluate = |dimension: Option<ValueId>| -> Result<usize, Diagnostic> {
+                    let value = match dimension.and_then(|id| values.get(id)) {
+                        Some(value) => integer(value, *span)?.0,
+                        None => {
+                            return Err(runtime_error(
                                 bn_diag::DiagId::UNINITIALIZED_VALUE,
                                 "vector dimension is unavailable",
                                 *span,
-                            )
-                        })?,
-                        *span,
-                    )?
-                    .0;
+                            ));
+                        }
+                    };
                     let dimension = u64::try_from(value).map_err(|_| {
                         runtime_error(
                             if value < 0 {
@@ -126,8 +124,27 @@ impl Executor<'_, '_> {
                             *span,
                         )
                     })?;
-                    let dimension = super::overflow::vector_length(dimension, *span)?;
-                    evaluated.push(dimension);
+                    super::overflow::vector_length(dimension, *span)
+                };
+                let mut evaluated = Vec::new();
+                if let Type::Vector {
+                    dimensions: declared,
+                    ..
+                } = ty
+                {
+                    let mut dynamics = dynamic_dimensions.iter();
+                    for dimension in declared {
+                        if *dimension == bn_types::RUNTIME_DIMENSION {
+                            evaluated.push(evaluate(dynamics.next().copied())?);
+                        } else {
+                            evaluated.push(super::overflow::vector_length(*dimension, *span)?);
+                        }
+                    }
+                } else {
+                    evaluated = dimensions.to_vec();
+                    for dimension in dynamic_dimensions {
+                        evaluated.push(evaluate(Some(*dimension))?);
+                    }
                 }
                 set(
                     values,
@@ -362,7 +379,7 @@ impl Executor<'_, '_> {
                 {
                     result?
                 } else {
-                    let name = std::sync::Arc::clone(name);
+                    let name = name.clone();
                     self.call_named_from_slots(&name, arguments, values, *span)?
                 };
                 // A call that stopped returns nothing; only the STOP path of
@@ -384,7 +401,7 @@ impl Executor<'_, '_> {
                 span,
             } => {
                 let task_name = match value(values, *task, *span)? {
-                    Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                    Value::Function(name) => Some(name.clone()),
                     _ => None,
                 };
                 let task_args = arguments
@@ -393,7 +410,7 @@ impl Executor<'_, '_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 if let (Some(callee_id), Some(queue_id)) = (callee, queue) {
                     let callee_name = match value(values, *callee_id, *span)? {
-                        Value::Function(name) => Some(std::sync::Arc::clone(name)),
+                        Value::Function(name) => Some(name.clone()),
                         _ => None,
                     };
                     if let (Some(callee_name), Some(task_name)) = (callee_name, task_name) {
@@ -668,10 +685,13 @@ impl Executor<'_, '_> {
             Instruction::Length {
                 destination,
                 vector,
+                unit,
                 span,
             } => {
                 let length = match value(values, *vector, *span)? {
-                    Value::Vector(elements) => integer_from_count(elements.len(), *span)?,
+                    Value::Vector(elements) => {
+                        integer_from_count(super::overflow::counted(elements, *unit), *span)?
+                    }
                     Value::String(text) => integer_from_count(text.chars().count(), *span)?,
                     Value::HostArgs => integer_from_count(self.host.arguments.len(), *span)?,
                     Value::Pointer { handle, .. } => {
@@ -779,11 +799,11 @@ impl Executor<'_, '_> {
                         }
                         let [domain, operation, message, cause] = fields;
                         Value::domain_error(
-                            std::sync::Arc::clone(domain),
+                            domain.clone(),
                             number,
-                            std::sync::Arc::clone(operation),
-                            std::sync::Arc::clone(message),
-                            std::sync::Arc::clone(cause),
+                            operation.clone(),
+                            message.clone(),
+                            cause.clone(),
                         )
                     }
                     _ if is_host_file_type(type_name) => {

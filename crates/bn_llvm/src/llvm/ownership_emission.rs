@@ -46,6 +46,12 @@ fn field_destination(
     base
 }
 
+/// A field whose indexed store writes through a pointer region: a native
+/// pointer or `POINTER TO T OR NULL`.
+fn is_region_place_field(ty: &Type) -> bool {
+    is_native_pointer(ty) || is_region_alternative(ty)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn lower_ownership_emission(
     text: &mut crate::ir::LlvmModule,
@@ -362,7 +368,12 @@ pub(crate) fn lower_ownership_emission(
             ty,
             ..
         } => {
-            let bn_ir::FieldPath { fields, .. } = &**target;
+            let bn_ir::FieldPath { path, fields, .. } = &**target;
+            let field_ty = fields
+                .as_deref()
+                .and_then(|refs| refs.last())
+                .zip(path.last())
+                .and_then(|(field, name)| field_type(module, &field.owner, name));
             let fieldptr = field_destination(
                 text,
                 module,
@@ -372,21 +383,36 @@ pub(crate) fn lower_ownership_emission(
                     .expect("validated indexed field path reference"),
                 state.continuation_count,
             );
-            emit_vector_set_indices(
-                text,
-                module,
-                block_id,
-                fieldptr,
-                indices,
-                *value,
-                analysis.values.get(value).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
-                }),
-                ty,
-                *previous,
-                analysis,
-                state,
-            );
+            let value_ty = analysis.values.get(value).unwrap_or_else(|| {
+                panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
+            });
+            if let (1, Some(field_ty)) = (indices.len(), field_ty.filter(is_region_place_field)) {
+                let index = indices[0];
+                let index_ty = analysis
+                    .values
+                    .get(&index)
+                    .expect("validated indexed field index type");
+                emit_region_place_set_index(
+                    text,
+                    module,
+                    block_id,
+                    &fieldptr,
+                    Some(&field_ty),
+                    index,
+                    index_ty,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    "region",
+                    state,
+                );
+            } else {
+                emit_vector_set_indices(
+                    text, module, block_id, fieldptr, indices, *value, value_ty, ty, *previous,
+                    analysis, state,
+                );
+            }
         }
         Instruction::SetMemberIndex {
             object,
@@ -398,6 +424,7 @@ pub(crate) fn lower_ownership_emission(
             ..
         } => {
             let bn_ir::MemberRef { field, .. } = &**member;
+            let field_ty = field_type(module, &member.owner, &member.name);
             let offset = field_byte_offset(
                 module,
                 field.as_ref().unwrap_or_else(|| {
@@ -422,21 +449,45 @@ pub(crate) fn lower_ownership_emission(
                     vec![(T::I32, O::uint(u64::from(offset)))],
                 ),
             );
-            emit_vector_set_indices(
-                text,
-                module,
-                block_id,
-                O::reg(slot),
-                indices,
-                *value,
-                analysis.values.get(value).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
-                }),
-                ty,
-                *previous,
-                analysis,
-                state,
-            );
+            let value_ty = analysis.values.get(value).unwrap_or_else(|| {
+                panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
+            });
+            if let (1, Some(field_ty)) = (indices.len(), field_ty.filter(is_region_place_field)) {
+                let index = indices[0];
+                let index_ty = analysis
+                    .values
+                    .get(&index)
+                    .expect("validated indexed member index type");
+                emit_region_place_set_index(
+                    text,
+                    module,
+                    block_id,
+                    &O::reg(&slot),
+                    Some(&field_ty),
+                    index,
+                    index_ty,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    "region",
+                    state,
+                );
+            } else {
+                emit_vector_set_indices(
+                    text,
+                    module,
+                    block_id,
+                    O::reg(slot),
+                    indices,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    analysis,
+                    state,
+                );
+            }
         }
         Instruction::SetStaticIndex {
             target,
@@ -447,21 +498,48 @@ pub(crate) fn lower_ownership_emission(
             ..
         } => {
             let bn_ir::StaticRef { class, field } = &**target;
-            emit_vector_set_indices(
-                text,
-                module,
-                block_id,
-                O::global(static_global_name(class, field)),
-                indices,
-                *value,
-                analysis.values.get(value).unwrap_or_else(|| {
-                    panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
-                }),
-                ty,
-                *previous,
-                analysis,
-                state,
-            );
+            let value_ty = analysis.values.get(value).unwrap_or_else(|| {
+                panic!("{}", bn_catalog::text("llvm", "msg.validated_value_type"))
+            });
+            let static_ty = crate::analysis_validate::static_type(module, target)
+                .filter(|static_ty| is_region_place_field(static_ty))
+                .cloned();
+            if let (1, Some(static_ty)) = (indices.len(), static_ty.as_ref()) {
+                let index = indices[0];
+                let index_ty = analysis
+                    .values
+                    .get(&index)
+                    .expect("validated indexed static index type");
+                emit_region_place_set_index(
+                    text,
+                    module,
+                    block_id,
+                    &O::global(static_global_name(class, field)),
+                    Some(static_ty),
+                    index,
+                    index_ty,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    "region",
+                    state,
+                );
+            } else {
+                emit_vector_set_indices(
+                    text,
+                    module,
+                    block_id,
+                    O::global(static_global_name(class, field)),
+                    indices,
+                    *value,
+                    value_ty,
+                    ty,
+                    *previous,
+                    analysis,
+                    state,
+                );
+            }
         }
         _ => return false,
     }

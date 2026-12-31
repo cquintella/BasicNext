@@ -59,13 +59,15 @@ fn vectors_and_pointers_carry_their_element() {
 
 #[test]
 fn imported_and_local_spellings_share_a_code() {
-    let imported_error = Type::ImportedNamed {
+    let imported = |name: &str| Type::ImportedNamed {
         module: crate::ModuleId(3),
-        name: "Error".into(),
+        name: name.into(),
     };
-    assert_eq!(
-        member_code(&imported_error),
-        member_code(&Type::Named("Error".into()))
-    );
+    let local_class = member_code(&Type::Named("Box".into()));
+    assert_eq!(member_code(&imported("Box")), local_class);
+    // A class of a program named `Error` is a class: the type of the language
+    // belongs to no module.
+    assert_eq!(member_code(&imported("Error")), local_class);
+    assert_ne!(member_code(&Type::Named("Error".into())), local_class);
     assert_eq!(member_code(&Type::IntegerLiteral("1".into())), None);
 }

@@ -101,7 +101,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             Type::Pointer {
                 element: actual, ..
             },
-        ) if open_first_dimension(expected_dimensions, &[u64::MAX])
+        ) if open_first_dimension(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
             && compatible(expected, actual) =>
         {
             true
@@ -272,7 +272,7 @@ pub fn display(ty: &Type) -> String {
                 .iter()
                 .fold(String::new(), |mut name, dimension| {
                     use std::fmt::Write;
-                    if *dimension == u64::MAX {
+                    if *dimension == bn_types::RUNTIME_DIMENSION {
                         name.push_str("[]");
                     } else {
                         let _ = write!(name, "[{dimension}]");
@@ -328,5 +328,19 @@ pub(crate) fn typeof_name(ty: &Type) -> String {
                 })
         ),
         other => display(other),
+    }
+}
+
+/// The element of `POINTER TO T OR NULL`, the only alternative that indexes
+/// before `IS` narrows it.
+pub(crate) fn nullable_region_element(members: &[Type]) -> Option<&Type> {
+    match members {
+        [Type::Pointer { element, .. }, Type::Null]
+        | [Type::Null, Type::Pointer { element, .. }]
+            if !is_void(element) =>
+        {
+            Some(element)
+        }
+        _ => None,
     }
 }

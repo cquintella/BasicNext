@@ -195,3 +195,202 @@ END FUNCTION
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
+
+#[test]
+fn b543_struct_alternative_task_static_cleanup() {
+    let label = "b543-struct-alternative-task";
+    let program = r#"STRUCT Entry
+    name AS STRING = ""
+    at AS INTEGER[2]
+END STRUCT
+
+CLASS EntryHolder
+    PUBLIC STATIC shared AS Entry OR NULL = NULL
+
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+ASYNC FUNCTION TaskStaticAlternative() AS INTEGER OR Error
+    LET local AS Entry
+    local.name = "t" + "ask"
+    local.at = [7, 8]
+    EntryHolder.shared = local
+    LET held AS Entry OR NULL = EntryHolder.shared
+    IF held IS Entry THEN
+        RETURN held.at[0] + held.at[1]
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET work AS Task OR Error = ASYNC(TaskStaticAlternative)
+    IF work IS Task THEN
+        LET total AS INTEGER OR Error = AWAIT(work, 5000)
+        IF total IS INTEGER THEN
+            PRINT total
+        END IF
+    END IF
+END FUNCTION
+"#;
+    let expected = "15\n";
+    assert_all_print(label, program, expected);
+    #[cfg(unix)]
+    {
+        use support::matrix::{Cell, sanitizer_failures};
+        let failures = sanitizer_failures(
+            &[Cell {
+                name: label.to_owned(),
+                source: program.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            label,
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}
+
+const B543_STRUCT_ALTERNATIVE_PROGRAM: &str = r#"STRUCT Counter
+    n AS INTEGER = 1
+END STRUCT
+
+STRUCT Entry
+    name AS STRING = ""
+    at AS INTEGER[2]
+END STRUCT
+
+STRUCT BoxedEntry
+    item AS Entry
+END STRUCT
+
+CLASS EntryHolder
+    PUBLIC item AS Entry
+
+    PUBLIC FUNCTION CONSTRUCTOR(initial AS Entry)
+        SELF.item = initial
+    END FUNCTION
+END CLASS
+
+FUNCTION MakeEntry(prefix AS STRING, first AS INTEGER, second AS INTEGER) AS Entry
+    LET made AS Entry
+    made.name = prefix + "-made"
+    made.at = [first, second]
+    RETURN made
+END FUNCTION
+
+FUNCTION StoreFromParameter(param AS Entry) AS STRING
+    LET got AS Entry OR NULL = param
+    IF got IS Entry THEN
+        RETURN got.name + ":" + STR(got.at[0])
+    END IF
+    RETURN "missing"
+END FUNCTION
+
+FUNCTION ReceiveAlternative(alt AS Entry OR NULL, tag AS STRING) AS STRING
+    IF alt IS Entry THEN
+        RETURN tag + ":" + alt.name + ":" + STR(alt.at[1])
+    END IF
+    RETURN tag + ":null"
+END FUNCTION
+
+FUNCTION PassThrough(alt AS Entry OR NULL) AS Entry OR NULL
+    RETURN alt
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET p AS Counter
+    LET gotCounter AS Counter OR NULL = p
+    p.n = 2
+    IF gotCounter IS Counter THEN
+        PRINT gotCounter.n
+    END IF
+
+    LET e AS Entry
+    e.name = "q" + "r"
+    e.at = [10, 20]
+    LET fromLocal AS Entry OR NULL = e
+    LET fromLocalOrError AS Entry OR Error = e
+    e.name = "mutated"
+    e.at[0] = 99
+    PRINT e.at[0]
+    IF fromLocal IS Entry THEN
+        PRINT fromLocal.name, fromLocal.at[0], fromLocal.at[1]
+    END IF
+    IF fromLocalOrError IS Entry THEN
+        PRINT fromLocalOrError.name, fromLocalOrError.at[0]
+    END IF
+
+    LET boxed AS BoxedEntry
+    boxed.item = MakeEntry("sf", 30, 40)
+    LET fromStructField AS Entry OR NULL = boxed.item
+    boxed.item.name = "sf-mutated"
+    boxed.item.at[0] = 88
+    IF fromStructField IS Entry THEN
+        PRINT fromStructField.name, fromStructField.at[0]
+    END IF
+
+    LET holder AS EntryHolder = NEW EntryHolder(MakeEntry("cf", 50, 60))
+    LET fromClassField AS Entry OR NULL = holder.item
+    holder.item.name = "cf-mutated"
+    holder.item.at[0] = 77
+    IF fromClassField IS Entry THEN
+        PRINT fromClassField.name, fromClassField.at[0]
+    END IF
+
+    LET fromCall AS Entry OR NULL = MakeEntry("cr", 70, 80)
+    IF fromCall IS Entry THEN
+        PRINT fromCall.name, fromCall.at[0], fromCall.at[1]
+    END IF
+
+    LET passed AS Entry OR NULL = PassThrough(fromCall)
+    IF passed IS Entry THEN
+        PRINT passed.name, passed.at[0]
+    END IF
+
+    FOR i AS INTEGER = 0 TO 2
+        LET looped AS Entry OR NULL = MakeEntry(STR(i), i, i + 1)
+        IF looped IS Entry THEN
+            PRINT looped.name, looped.at[1]
+        END IF
+    END FOR
+
+    PRINT StoreFromParameter(MakeEntry("pr", 11, 12))
+    PRINT ReceiveAlternative(fromCall, "alt")
+    PRINT ReceiveAlternative(NULL, "nil")
+END FUNCTION
+"#;
+
+#[test]
+fn b543_struct_alternative_copy_and_release() {
+    let label = "b543-struct-alternative";
+    let expected = "\
+1
+99
+qr 10 20
+qr 10
+sf-made 30
+cf-made 50
+cr-made 70 80
+cr-made 70
+0-made 1
+1-made 2
+2-made 3
+pr-made:11
+alt:cr-made:80
+nil:null
+";
+    assert_all_print(label, B543_STRUCT_ALTERNATIVE_PROGRAM, expected);
+    #[cfg(unix)]
+    {
+        use support::matrix::{Cell, leak_failures};
+        let failures = leak_failures(
+            &[Cell {
+                name: label.to_owned(),
+                source: B543_STRUCT_ALTERNATIVE_PROGRAM.to_owned(),
+                expected: expected.to_owned(),
+            }],
+            label,
+        );
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

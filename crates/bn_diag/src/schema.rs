@@ -11,6 +11,18 @@ const fn text(name: &'static str) -> ArgumentSpec {
     ArgumentSpec {
         name,
         kind: ArgumentKind::Text,
+        required: true,
+    }
+}
+
+/// The argument that replaces the help of the catalog.
+pub(super) const HELP: &str = "help";
+
+const fn optional(name: &'static str) -> ArgumentSpec {
+    ArgumentSpec {
+        name,
+        kind: ArgumentKind::Text,
+        required: false,
     }
 }
 
@@ -33,8 +45,12 @@ pub(super) const INDEX_OUT_OF_BOUNDS: &[ArgumentSpec] = &[
     text("cause"),
     text("help"),
 ];
-pub(super) const TYPE_MISMATCH: &[ArgumentSpec] =
-    &[text("expected"), text("actual"), text("context")];
+pub(super) const TYPE_MISMATCH: &[ArgumentSpec] = &[
+    text("expected"),
+    text("actual"),
+    text("context"),
+    optional(HELP),
+];
 pub(super) const MODULE: &[ArgumentSpec] = &[text("module")];
 pub(super) const CONTEXT: &[ArgumentSpec] = &[text("context")];
 pub(super) const TARGET_SUPPORT: &[ArgumentSpec] = &[text("target"), text("detail")];

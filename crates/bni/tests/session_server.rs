@@ -115,6 +115,56 @@ fn session_classify_actions() {
             .any(|c| c.as_str().is_some_and(|s| s.contains("IF")))
     );
 
+    // 2b. Special literals and compound operators match the compiler lexer.
+    let resp = client.request(&json!({
+        "action": "classify",
+        "source": "x = NAN + INF\nx **= 2"
+    }));
+    assert_eq!(resp["ok"], true);
+    let tokens = resp["tokens"].as_array().expect("tokens array");
+    let pairs: Vec<(&str, &str)> = tokens
+        .iter()
+        .filter(|token| !matches!(token["kind"].as_str(), Some("whitespace" | "newline")))
+        .map(|token| {
+            (
+                token["kind"].as_str().unwrap_or(""),
+                token["text"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        vec![
+            ("identifier", "x"),
+            ("operator", "="),
+            ("special", "NAN"),
+            ("operator", "+"),
+            ("special", "INF"),
+            ("identifier", "x"),
+            ("operator", "**="),
+            ("number", "2"),
+        ]
+    );
+
+    // 2c. Incomplete input keeps the same token classification.
+    let resp = client.request(&json!({
+        "action": "classify",
+        "source": "IF x > 0 THEN\nx **= NAN"
+    }));
+    assert_eq!(resp["ok"], true);
+    assert_eq!(resp["status"], "incomplete");
+    let tokens = resp["tokens"].as_array().expect("tokens array");
+    assert!(
+        tokens
+            .iter()
+            .any(|token| token["kind"] == "operator" && token["text"] == "**=")
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|token| token["kind"] == "special" && token["text"] == "NAN")
+    );
+
     // 3. Invalid syntax
     let resp = client.request(&json!({
         "action": "classify",

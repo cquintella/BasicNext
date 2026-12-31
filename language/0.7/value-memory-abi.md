@@ -500,6 +500,7 @@ bn_rt_start_error
 bn_rt_region_length
 bn_rt_print_begin
 bn_rt_print_byte
+bn_rt_print_class
 bn_rt_print_cstr
 bn_rt_print_date
 bn_rt_print_end

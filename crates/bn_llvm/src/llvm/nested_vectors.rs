@@ -7,10 +7,13 @@
 // one block per binding with every row level, the elements and the
 // dimensions, which `bn_rt_vector_nest` links and fills, so a copy takes the
 // elements and never shares a row.
+use bn_ir::ValueId;
 use bn_types::Type;
 
-use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::LoweringAnalysis;
+use crate::ir::{BinaryOp, CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::{handle_result_ty, llvm_type, status_pointer_ty, vector_ty};
+use crate::names::value_reg as v;
 
 /// The field of [`Nest::storage`] that holds the elements.
 pub(crate) const NEST_ELEMENTS_FIELD: i64 = 1;
@@ -31,7 +34,7 @@ pub(crate) fn nest(ty: &Type) -> Option<Nest<'_>> {
     else {
         return None;
     };
-    let fixed = dimensions.len() >= 2 && !dimensions.contains(&u64::MAX);
+    let fixed = dimensions.len() >= 2 && !dimensions.contains(&bn_types::RUNTIME_DIMENSION);
     fixed.then_some(Nest {
         dimensions,
         element: llvm_type(element)?,
@@ -104,13 +107,14 @@ impl Nest<'_> {
         ])
     }
 
-    /// The default value `v{destination}`: a vector of zero elements (`""` for
-    /// `STRING`, as a scalar `STRING` defaults) in a storage block of its own.
+    /// The default value `v{destination}`: a vector of zero elements (the
+    /// scalar default payload for `STRING` and `TIMEZONE`) in a storage block
+    /// of its own.
     pub(crate) fn emit_default(
         &self,
         text: &mut crate::ir::LlvmModule,
         destination: u32,
-        strings: bool,
+        element: &Type,
         state: &mut crate::EmissionState,
     ) {
         let storage = self.storage();
@@ -118,8 +122,11 @@ impl Nest<'_> {
         text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
-        if strings {
-            let (tag, leaves) = (format!("vecdefstring{destination}"), count(self.leaves()));
+        if crate::type_names::is_net_endpoint_type(element) {
+            let (tag, leaves) = (format!("vecdefendpoint{destination}"), count(self.leaves()));
+            let value_name = format!("{tag}_value");
+            crate::layout::emit_endpoint_default(text, &tag, &value_name);
+            let value = O::reg(&value_name);
             crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
                 let at = vec![
                     (T::I32, O::int(0)),
@@ -128,8 +135,20 @@ impl Nest<'_> {
                 ];
                 let leaf = format!("vecdefaultleaf{destination}");
                 text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
-                let empty = crate::layout::string_payload(".bn_empty");
-                text.emit(I::store(T::Ptr, empty, O::reg(leaf)));
+                text.emit(I::store(vector_ty(), value.clone(), O::reg(leaf)));
+            });
+        } else if let Some(global) = crate::layout::default_payload_global(element) {
+            let (tag, leaves) = (format!("vecdefptr{destination}"), count(self.leaves()));
+            crate::counted_loop::emit_counted_loop(text, state, &tag, leaves, |text, _, at| {
+                let at = vec![
+                    (T::I32, O::int(0)),
+                    (T::I32, O::int(NEST_ELEMENTS_FIELD)),
+                    (T::I64, at.clone()),
+                ];
+                let leaf = format!("vecdefaultleaf{destination}");
+                text.assign(&leaf, I::gep(storage.clone(), base.clone(), at));
+                let payload = crate::layout::string_payload(global);
+                text.emit(I::store(T::Ptr, payload, O::reg(leaf)));
             });
         }
         let first = format!("vecdefaultfat{destination}");
@@ -216,4 +235,39 @@ impl Nest<'_> {
         ];
         text.emit(I::call(T::Void, "bn_rt_vector_nest", args));
     }
+}
+
+/// `LEN` of a vector or region, or its rows only (`unit`).
+pub(crate) fn emit_vector_length(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    vector: ValueId,
+    unit: bn_ir::LengthUnit,
+    analysis: &LoweringAnalysis<'_>,
+) {
+    let held = analysis.values.get(&vector);
+    let ty = held
+        .and_then(llvm_type)
+        .unwrap_or(crate::layout::vector_ty());
+    let destination = format!("v{}", destination.0);
+    let rows = I::extract(ty, v(vector), 1);
+    // The first dimension is the one the value carries; the native target has
+    // no vector whose other dimensions are known only at run time. Creating
+    // the vector checked that the product is an `INTEGER`.
+    let row = match (unit, held) {
+        (bn_ir::LengthUnit::Elements, Some(Type::Vector { dimensions, .. })) => {
+            bn_types::dimension_product(&dimensions[1..]).unwrap_or(1)
+        }
+        _ => 1,
+    };
+    if row == 1 {
+        text.assign(destination, rows);
+        return;
+    }
+    let count = format!("{destination}rows");
+    text.assign(&count, rows);
+    text.assign(
+        destination,
+        I::binary(BinaryOp::Mul, T::I32, O::reg(count), O::uint(row)),
+    );
 }

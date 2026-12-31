@@ -21,10 +21,10 @@ fn string_character(
         .and_then(|position| {
             let mut cursors = cache.borrow_mut();
             let (owner, mut cursor) = cursors
-                .take(|owner| std::ptr::eq(owner.as_ptr(), std::sync::Arc::as_ptr(text)))
+                .take(|owner| std::ptr::eq(owner.as_ptr(), text.arc_ptr()))
                 .unwrap_or_else(|| {
                     cursors.retain(|owner| owner.upgrade().is_some());
-                    (std::sync::Arc::downgrade(text), ScalarCursor::default())
+                    (text.downgrade(), ScalarCursor::default())
                 });
             let result = cursor.read(text.as_bytes(), position);
             cursors.remember(owner, cursor);

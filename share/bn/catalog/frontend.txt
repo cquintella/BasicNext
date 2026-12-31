@@ -1,6 +1,8 @@
 # frontend texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
+lexer.encoding.invalid = invalid UTF-8 byte sequence
+lexer.encoding.expected = UTF-8 source text
 lexer.escape.unsupported = unsupported string escape; use \\", \\\\, \\n, \\t, or \\r
 
 # Messages moved out of Rust source (text-literal gate).
@@ -41,7 +43,7 @@ msg.struct_literal = STRUCT literal
 msg.struct_literal_element = STRUCT literal element
 msg.counted_for_bound = counted FOR bound
 msg.counted_for_variable = counted FOR variable
-msg.fixed_length_vector_or_string = fixed-length vector or STRING
+msg.vector_or_string = vector or STRING
 msg.async_call = Async call
 msg.async_worker_argument = Async worker argument
 msg.at_most_8_worker_arguments = at most 8 worker arguments
@@ -100,6 +102,8 @@ msg.operand_of = operand of {operator}
 msg.floating_point_literal = floating-point literal
 msg.float32_value = FLOAT32 value
 msg.parameter_component = component of parameter '{name}' (parameters are constant)
+msg.parameter_help = copy the parameter into a local and change the copy: LET copy AS {type} = {name}
+msg.open_parameter_help = declare a local vector of the length you need, copy the elements of {name} into it and change the local
 
 # Interpreter runtime texts.
 msg.integer_overflow_cause = integer overflow
@@ -185,6 +189,7 @@ msg.weak_requires_named_type = expected a class type name after WEAK
 msg.pointer_requires_to = expected TO after POINTER
 msg.pointer_element_expected = expected a type name after POINTER TO
 msg.pointer_dimension_literal = POINTER length must be an integer literal or empty []
+msg.vector_dimension_overflow = vector dimension does not fit INTEGER
 msg.pointer_single_dimension = POINTER accepts at most one length bracket
 msg.function_type_open_paren = expected '(' after FUNCTION in function type
 msg.function_type_close_paren = expected ')' to close FUNCTION type parameters

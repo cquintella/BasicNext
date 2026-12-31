@@ -8,6 +8,7 @@
 @.bn_false = private unnamed_addr constant { i64, i64, [6 x i8] } { i64 -1, i64 5, [6 x i8] c"FALSE\00" }, align 8
 @.bn_empty = private unnamed_addr constant { i64, i64, [1 x i8] } { i64 -1, i64 0, [1 x i8] c"\00" }, align 8
 @.bn_utc = private unnamed_addr constant { i64, i64, [4 x i8] } { i64 -1, i64 3, [4 x i8] c"UTC\00" }, align 8
+@.bn_any_addr = private unnamed_addr constant { i64, i64, [8 x i8] } { i64 -1, i64 7, [8 x i8] c"0.0.0.0\00" }, align 8
 @.bn_asc_error = private unnamed_addr constant { i64, i64, [32 x i8] } { i64 -1, i64 31, [32 x i8] c"ASC requires a non-empty STRING\00" }, align 8
 @.bn_char_error = private unnamed_addr constant { i64, i64, [34 x i8] } { i64 -1, i64 33, [34 x i8] c"CHAR code is not a Unicode scalar\00" }, align 8
 @.bn_asc_operation = private unnamed_addr constant { i64, i64, [4 x i8] } { i64 -1, i64 3, [4 x i8] c"ASC\00" }, align 8
@@ -21,6 +22,7 @@ declare void @bn_rt_print_str(ptr, i64)
 declare void @bn_rt_print_begin(i32)
 declare i32 @bn_rt_print_end(ptr)
 declare void @bn_rt_print_cstr(ptr)
+declare void @bn_rt_print_class(ptr)
 declare void @bn_rt_print_int(i64)
 declare void @bn_rt_print_uint(i64)
 declare void @bn_rt_print_byte(i32)

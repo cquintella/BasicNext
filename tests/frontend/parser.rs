@@ -447,7 +447,7 @@ fn declaration_preserves_export_and_vector_dimensions() {
         [
             VectorDimension::Literal { value: first, .. },
             VectorDimension::Literal { value: second, .. }
-        ] if first == "2" && second == "3"
+        ] if *first == 2 && *second == 3
     ));
 }
 

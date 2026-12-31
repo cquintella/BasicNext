@@ -267,7 +267,7 @@ pub struct TypeAtom {
 
 #[derive(Clone, Debug)]
 pub enum VectorDimension {
-    Literal { value: String, span: Span },
+    Literal { value: u32, span: Span },
     Expression(Expression),
 }
 

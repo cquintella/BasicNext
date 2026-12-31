@@ -136,8 +136,22 @@ impl Builder<'_> {
     /// A copy of a value stored inside its place, in a local of its own.
     fn copy_inline(&mut self, value: ValueId, ty: Type, span: Span) -> ValueId {
         let counted = self.is_arc(&ty);
-        let local = self.hidden_local();
         let stored = self.owned_value(value, span);
+        // No binding is declared with the length of this vector.
+        if matches!(ty, Type::Vector { .. }) && !fixed_vector(&ty) {
+            let copy = self.value();
+            self.emit(Instruction::Copy {
+                destination: copy,
+                source: stored,
+                ty,
+                span,
+            });
+            if counted {
+                self.owned.push((copy, span));
+            }
+            return copy;
+        }
+        let local = self.hidden_local();
         self.emit(Instruction::Store {
             previous: None,
             symbol: local,
@@ -249,7 +263,7 @@ impl Builder<'_> {
     /// Whether a value of `ty` is stored inside its place, with no count.
     fn is_inline(&self, ty: &Type) -> bool {
         match ty {
-            Type::Vector { .. } => fixed_vector(ty),
+            Type::Vector { .. } => true,
             Type::Alternative(_) => false,
             _ => self
                 .struct_default_name(ty)

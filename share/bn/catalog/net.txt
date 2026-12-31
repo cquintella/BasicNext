@@ -4,6 +4,9 @@
 # Texts written before this file are literals still; they move here with
 # the migration of the remaining literals.
 
+# Default HOST.Net.Endpoint slot: unspecified IPv4 address, port 0.
+endpoint.default.address = 0.0.0.0
+
 # CIDR.Parse (host-net.md, "CIDR text").
 cidr.host_bits = address has bits past the prefix
 cidr.host_bits.cause = the address has bits set past the prefix; write the network address (10.0.0.0/8, not 10.0.0.1/8)

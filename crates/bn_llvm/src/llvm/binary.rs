@@ -173,7 +173,15 @@ pub(crate) fn emit_runtime_binary(
             emit_float_power(text, destination, left, right, left_ty, right_ty, ty);
         }
         ("Plus", LlvmType::Ptr) => {
-            emit_string_concat(text, destination, left, right, consume_left_string);
+            emit_string_concat(
+                text,
+                block_id,
+                destination,
+                left,
+                right,
+                consume_left_string,
+                state,
+            );
         }
         ("AND" | "OR" | "XOR", LlvmType::I8 | LlvmType::I16 | LlvmType::I32 | LlvmType::I64)
             if left_llvm.is_integer() && right_llvm.is_integer() =>

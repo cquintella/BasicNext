@@ -1,0 +1,70 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Each FOR EACH keeps a copy of a vector of a computed length, which its body
+// changes: STRUCTs that own texts, vectors and objects, rows of them, texts.
+// Leaves a loop by its end, CONTINUE and RETURN.
+CLASS Box
+    PUBLIC n AS INTEGER
+
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.n = n
+    END FUNCTION
+END CLASS
+
+STRUCT Pair
+    text AS STRING
+    list AS STRING[2]
+    held AS Box OR NULL = NULL
+END STRUCT
+
+FUNCTION Once(n AS INTEGER) AS INTEGER
+    LET v AS Pair[n]
+    LET rows AS Pair[n][3]
+    LET words AS STRING[n]
+    LET total AS INTEGER = 0
+    FOR i AS INTEGER = 0 TO n - 1
+        v[i].text = "t" + Letter(i)
+        v[i].list[1] = v[i].text + "l"
+        v[i].held = NEW Box(i)
+        rows[i][2] = v[i]
+        words[i] = v[i].text + "w"
+    END FOR
+    FOR EACH p IN v
+        v[n - 1].held = NULL
+        v[n - 1].list[1] = "changed" + p.text
+        FOR EACH q IN rows
+            rows[0][2] = p
+            total = total + LEN(q.list[1])
+        END FOR
+        IF p.text = "tE" THEN
+            CONTINUE FOR
+        END IF
+        FOR EACH w IN words
+            words[0] = w + "x"
+            total = total + LEN(w)
+            IF total > 100000 THEN
+                RETURN total
+            END IF
+        END FOR
+    END FOR
+    RETURN total
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET total AS INTEGER = 0
+    FOR i AS INTEGER = 1 TO 60
+        total = total + Once(i % 9 + 1)
+    END FOR
+    PRINT total, Once(60)
+END FUNCTION
+
+FUNCTION Letter(i AS INTEGER) AS STRING
+    LET c AS STRING OR Error = CHAR(65 + i % 20)
+    IF c IS STRING THEN
+        RETURN c
+    END IF
+    RETURN "?"
+END FUNCTION

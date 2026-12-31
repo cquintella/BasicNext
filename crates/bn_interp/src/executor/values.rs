@@ -223,7 +223,9 @@ impl Executor<'_, '_> {
         // These language values have a scalar runtime representation even
         // though semantic analysis exposes their readable members in a field
         // layout.  Their defaults must not be materialized as records.
-        if matches!(ir_name, "DATE" | "TIME" | "TIMEZONE" | "VOID" | "Error") {
+        if matches!(ir_name, "DATE" | "TIME" | "TIMEZONE" | "VOID" | "Error")
+            || ir_name == bn_catalog::text("modules", "type.host_net_endpoint")
+        {
             return empty_named(ir_name);
         }
         let Some(layout) = self.module.field_layouts.get(ir_name) else {

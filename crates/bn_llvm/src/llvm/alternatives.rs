@@ -320,6 +320,16 @@ pub(crate) fn construct(
             let widened = general_alternative::narrow_layout(text, &name, operand, members);
             Some(widened)
         }
+        AlternativeLayout::Status if matches!(from, Type::Null) => {
+            let name = format!("statusnull{v}_{}", text.fresh_tag());
+            Some(emit_status(
+                text,
+                &name,
+                O::bool(true),
+                O::null(),
+                O::int(0),
+            ))
+        }
         AlternativeLayout::Status => {
             let sentinel = Sentinel::of(members).filter(|sentinel| {
                 matches!(
@@ -373,6 +383,58 @@ pub(crate) fn construct(
                 let with_record = O::reg(format!("{name}_ptr"));
                 text.assign(&name, I::insert(ty, with_record, T::I32, O::int(0), 2));
             }
+            Some(O::reg(&name))
+        }
+        layout @ (AlternativeLayout::StatusEndpoint | AlternativeLayout::StatusPointer)
+            if matches!(from, Type::Null) =>
+        {
+            let name = format!("statusnull{v}_{}", text.fresh_tag());
+            let ty = layout.llvm();
+            let flag = I::insert(ty.clone(), O::undef(), T::I1, O::bool(true), 0);
+            text.assign(format!("{name}_flag"), flag);
+            let flagged = O::reg(format!("{name}_flag"));
+            if layout == AlternativeLayout::StatusPointer {
+                text.assign(&name, I::insert(ty, flagged, T::Ptr, O::null(), 1));
+            } else {
+                text.assign(
+                    format!("{name}_ptr"),
+                    I::insert(ty.clone(), flagged, T::Ptr, O::null(), 1),
+                );
+                let with_null = O::reg(format!("{name}_ptr"));
+                text.assign(&name, I::insert(ty, with_null, T::I32, O::int(0), 2));
+            }
+            Some(O::reg(&name))
+        }
+        AlternativeLayout::StatusEndpoint if is_net_endpoint_type(from) => {
+            let name = format!("epwrap{v}_{}", text.fresh_tag());
+            let ty = AlternativeLayout::StatusEndpoint.llvm();
+            text.assign(
+                format!("{name}_addr"),
+                I::extract(vector_ty(), operand.clone(), 0),
+            );
+            text.assign(format!("{name}_port"), I::extract(vector_ty(), operand, 1));
+            let flag = I::insert(ty.clone(), O::undef(), T::I1, O::bool(false), 0);
+            text.assign(format!("{name}_flag"), flag);
+            text.assign(
+                format!("{name}_ptr"),
+                I::insert(
+                    ty.clone(),
+                    O::reg(format!("{name}_flag")),
+                    T::Ptr,
+                    O::reg(format!("{name}_addr")),
+                    1,
+                ),
+            );
+            text.assign(
+                &name,
+                I::insert(
+                    ty,
+                    O::reg(format!("{name}_ptr")),
+                    T::I32,
+                    O::reg(format!("{name}_port")),
+                    2,
+                ),
+            );
             Some(O::reg(&name))
         }
         AlternativeLayout::Region if matches!(from, Type::Null) => {
