@@ -124,6 +124,17 @@ split-debuginfo = "unpacked"
 [profile.dev.package."*"]
 opt-level = 2
 
+# The runtime and the interpreter run every test program: without this a long
+# text costs minutes. The overflow checks and debug assertions stay on.
+[profile.dev.package.bn_rt]
+opt-level = 2
+
+[profile.dev.package.bn_interp]
+opt-level = 2
+
+[profile.dev.package.bn_value]
+opt-level = 2
+
 # Release builds keep Rust's integer-overflow checks: an
 # arithmetic slip in the toolchain or the runtime stops at once instead of
 # wrapping into a wrong value. Code that wraps on purpose says so

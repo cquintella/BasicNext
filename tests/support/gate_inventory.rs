@@ -104,14 +104,14 @@ const ARCH_EVIDENCE: &[(CaseId, Binding)] = &[
         CaseId::C2,
         Binding::Test {
             file: ARCH_CASES,
-            test: "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            test: "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
         CaseId::C3,
         Binding::Test {
             file: ARCH_CASES,
-            test: "arch_c3_every_rejection_names_the_seeded_component",
+            test: "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
@@ -152,14 +152,14 @@ const POLICY_EVIDENCE: &[(CaseId, Binding)] = &[
         CaseId::C2,
         Binding::Test {
             file: POLICY_CASES,
-            test: "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
+            test: "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
         CaseId::C3,
         Binding::Test {
             file: POLICY_CASES,
-            test: "policy_c3_every_rejection_names_the_seeded_component",
+            test: "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
         },
     ),
     (
@@ -985,8 +985,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "every_architecture_row_has_a_specification",
             "arch_c1_the_tracked_tree_is_clean",
-            "arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
-            "arch_c3_every_rejection_names_the_seeded_component",
+            "arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
             "arch_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
             "arch_c5_a_stale_exception_configuration_or_registration_is_detected",
             "arch_c6_an_unavailable_input_is_a_checker_failure",
@@ -999,8 +998,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[
             "every_rule_row_has_one_specification",
             "policy_c1_the_tracked_tree_is_clean",
-            "policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone",
-            "policy_c3_every_rejection_names_the_seeded_component",
+            "policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component",
             "policy_c4_a_new_member_is_scanned_or_explicitly_out_of_scope",
             "policy_c5_a_stale_exception_configuration_or_registration_is_detected",
             "policy_c6_an_unavailable_input_is_a_checker_failure",

@@ -785,13 +785,10 @@ fn policy_c1_the_tracked_tree_is_clean() {
 }
 
 #[test]
-fn policy_c2_a_seeded_violation_is_rejected_by_its_rule_alone() {
-    gate_bench::c2_a_seeded_violation_is_rejected_by_its_rule_alone(&specs());
-}
-
-#[test]
-fn policy_c3_every_rejection_names_the_seeded_component() {
-    gate_bench::c3_every_rejection_names_the_seeded_component(&specs());
+fn policy_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component() {
+    gate_bench::c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component(
+        &specs(),
+    );
 }
 
 #[test]

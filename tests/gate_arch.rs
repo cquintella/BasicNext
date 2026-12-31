@@ -73,13 +73,8 @@ fn arch_c1_the_tracked_tree_is_clean() {
 }
 
 #[test]
-fn arch_c2_a_seeded_violation_is_rejected_by_its_rule_alone() {
-    gate_bench::c2_a_seeded_violation_is_rejected_by_its_rule_alone(ARCH);
-}
-
-#[test]
-fn arch_c3_every_rejection_names_the_seeded_component() {
-    gate_bench::c3_every_rejection_names_the_seeded_component(ARCH);
+fn arch_c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component() {
+    gate_bench::c2_c3_a_seeded_violation_is_rejected_by_its_rule_alone_naming_the_component(ARCH);
 }
 
 #[test]
