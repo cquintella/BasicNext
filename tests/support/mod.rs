@@ -68,18 +68,43 @@ impl ProcessOutput {
 
 /// Checks the exact output in the interpreter and both compiled execution modes.
 pub fn assert_all_print(label: &str, program: &str, expected: &str) {
+    in_every_mode(label, program, |how, output| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{how}: {stderr}");
+        assert_eq!(stdout_text(output), expected, "{how}");
+    });
+}
+
+/// Checks that the program prints `expected` and then stops with `code` in the
+/// interpreter and both compiled execution modes.
+#[allow(dead_code)] // not every test target has a program that stops
+pub fn assert_all_stop(label: &str, program: &str, expected: &str, code: &str) {
+    in_every_mode(label, program, |how, output| {
+        output.accept_expected_status();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{how}: {stderr}");
+        assert!(
+            stderr.contains(&format!("error[{code}]")),
+            "{how}: {stderr}"
+        );
+        assert_eq!(stdout_text(output), expected, "{how}");
+    });
+}
+
+fn stdout_text(output: &ProcessOutput) -> String {
+    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+}
+
+/// Runs the program with `bni`, `bnc` and `bnc --dynamic-libraries`.
+fn in_every_mode(label: &str, program: &str, check: impl Fn(&str, &mut ProcessOutput)) {
     let time_limit = Duration::from_secs(60);
     let directory = TestDir::new(label).expect("a directory");
     let source = directory.join("main.bn");
     fs::write(&source, program).expect("the program");
-    let same = |how: &str, command: &mut Command| {
-        let output = run(command, None, time_limit).expect("run");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{how}: {stderr}");
-        let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-        assert_eq!(stdout, expected, "{how}");
+    let checked = |how: &str, command: &mut Command| {
+        check(how, &mut run(command, None, time_limit).expect("run"));
     };
-    same("bni", bni().arg("run").arg(&source));
+    checked("bni", bni().arg("run").arg(&source));
     for options in [&[][..], &["--dynamic-libraries"]] {
         let program = directory.join(format!("main{}", std::env::consts::EXE_SUFFIX));
         let mut build = bnc();
@@ -87,7 +112,7 @@ pub fn assert_all_print(label: &str, program: &str, expected: &str) {
         let output = run(&mut build, None, time_limit).expect("bnc");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "bnc {options:?}: {stderr}");
-        same(&format!("bnc {options:?}"), &mut Command::new(&program));
+        checked(&format!("bnc {options:?}"), &mut Command::new(&program));
     }
 }
 

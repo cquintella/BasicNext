@@ -84,8 +84,10 @@ pub(crate) fn lower_dynamic_default(
         )],
     );
 
-    // Check if dimension > i32::MAX -> trap NUMERIC_OVERFLOW
-    let is_too_large = I::icmp(ICmpCond::Sgt, T::I128, wide_op, O::int(i64::from(i32::MAX)));
+    // The element count, `LEN`, is an `INTEGER`: a dimension, or its product
+    // with the row's, above the largest one traps before any allocation.
+    let largest = largest_outer_dimension(ty);
+    let is_too_large = I::icmp(ICmpCond::Sgt, T::I128, wide_op, O::int(largest));
     text.assign(format!("dynvecbig{dest}"), is_too_large);
     let fits_label = format!("dynvecfits{dest}");
     let big_op = O::reg(format!("dynvecbig{dest}"));
@@ -184,17 +186,13 @@ pub(crate) fn lower_dynamic_default(
             &stride,
             I::binary(BinaryOp::Add, T::I64, row_size, entry_size),
         );
-        let total = format!("dynvectotal{dest}");
-        text.assign(
-            &total,
-            I::binary(BinaryOp::Mul, T::I64, len_i64.clone(), O::reg(&stride)),
-        );
+        // `calloc` refuses a product that does not fit; a `mul` here would wrap.
         text.assign(
             format!("dynvecbuf{dest}"),
             I::call(
                 T::Ptr,
                 "calloc",
-                vec![(T::I64, O::int(1)), (T::I64, O::reg(&total))],
+                vec![(T::I64, len_i64.clone()), (T::I64, O::reg(&stride))],
             ),
         );
     } else {
@@ -306,4 +304,20 @@ pub(crate) fn lower_dynamic_default(
             1,
         ),
     );
+}
+
+/// The largest outer dimension whose vector still has an `INTEGER` element
+/// count. A row with no elements leaves the outer dimension its own limit.
+fn largest_outer_dimension(ty: &Type) -> i64 {
+    let largest = i64::from(i32::MAX);
+    let Type::Vector { dimensions, .. } = ty else {
+        return largest;
+    };
+    dimensions[1..]
+        .iter()
+        .filter(|dimension| **dimension != bn_types::RUNTIME_DIMENSION)
+        .try_fold(1_i64, |row, dimension| {
+            row.checked_mul(i64::try_from(*dimension).ok()?)
+        })
+        .map_or(0, |row| if row == 0 { largest } else { largest / row })
 }

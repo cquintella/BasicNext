@@ -776,3 +776,23 @@ fn dynamic_multidimensional_struct_vector_matches_all_backends() {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
+
+#[test]
+fn dynamic_multidimensional_struct_vector_above_integer_stops_before_allocating() {
+    // The row length times the element size wraps to a small allocation for
+    // the first one; the product of the dimensions is above INTEGER in all.
+    for (label, rows, row) in [
+        ("wrapped-size", "644245286", "2147483009"),
+        ("product", "715827883", "3"),
+        ("row-product", "1", "70000][70000"),
+    ] {
+        let source = format!(
+            "STRUCT Pair\n    a AS INTEGER = 1\n    b AS INTEGER = 2\nEND STRUCT\n\n\
+             FUNCTION Rows(n AS INTEGER) AS INTEGER\n    LET g AS Pair[n][{row}]\n    \
+             PRINT \"allocated\"\n    RETURN LEN(g)\nEND FUNCTION\n\n\
+             FUNCTION Start() AS VOID\n    PRINT \"start\"\n    PRINT Rows({rows})\nEND FUNCTION\n"
+        );
+        let label = format!("dynamic-multidimensional-{label}");
+        support::assert_all_stop(&label, &source, "start\n", "NUMERIC_OVERFLOW");
+    }
+}
