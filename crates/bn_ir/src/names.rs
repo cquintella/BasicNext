@@ -14,6 +14,16 @@
 /// Core guard for the live state of a source-managed value.
 pub const REQUIRE_LIVE: &str = "RequireLive";
 
+/// The types that the language itself declares by name. They are visible in
+/// every module, so a program cannot declare a type with one of these names.
+pub const CORE_TYPES: &[&str] = &["Error", "Task"];
+
+/// Whether `name` is one of [`CORE_TYPES`].
+#[must_use]
+pub fn is_core_type(name: &str) -> bool {
+    CORE_TYPES.contains(&name)
+}
+
 /// Type of the direct lifetime guard.
 #[must_use]
 pub fn require_live_signature() -> bn_types::Type {

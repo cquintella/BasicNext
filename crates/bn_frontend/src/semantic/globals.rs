@@ -119,6 +119,9 @@ impl Analyzer {
                     statements,
                     ..
                 } => {
+                    if signature.is_none() && bn_ir::names::is_core_type(name) {
+                        return Err(duplicate_name(name.as_str(), *span));
+                    }
                     if *asynchronous && let Some(signature) = signature {
                         if signature.parameters.len() > 8 {
                             return Err(type_mismatch(

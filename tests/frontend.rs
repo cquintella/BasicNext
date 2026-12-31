@@ -31,6 +31,8 @@ mod await_disambiguation;
 mod compound_assignment;
 #[path = "frontend/constructor_return_type_rejected.rs"]
 mod constructor_return_type_rejected;
+#[path = "frontend/core_type_names.rs"]
+mod core_type_names;
 #[path = "frontend/diagnostic_codes.rs"]
 mod diagnostic_codes;
 #[path = "frontend/grammar_conformance.rs"]
