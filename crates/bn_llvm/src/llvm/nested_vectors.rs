@@ -7,10 +7,13 @@
 // one block per binding with every row level, the elements and the
 // dimensions, which `bn_rt_vector_nest` links and fills, so a copy takes the
 // elements and never shares a row.
+use bn_ir::ValueId;
 use bn_types::Type;
 
-use crate::ir::{CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::LoweringAnalysis;
+use crate::ir::{BinaryOp, CastOp, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::{handle_result_ty, llvm_type, status_pointer_ty, vector_ty};
+use crate::names::value_reg as v;
 
 /// The field of [`Nest::storage`] that holds the elements.
 pub(crate) const NEST_ELEMENTS_FIELD: i64 = 1;
@@ -232,4 +235,39 @@ impl Nest<'_> {
         ];
         text.emit(I::call(T::Void, "bn_rt_vector_nest", args));
     }
+}
+
+/// `LEN` of a vector or region, or its rows only (`unit`).
+pub(crate) fn emit_vector_length(
+    text: &mut crate::ir::LlvmModule,
+    destination: ValueId,
+    vector: ValueId,
+    unit: bn_ir::LengthUnit,
+    analysis: &LoweringAnalysis<'_>,
+) {
+    let held = analysis.values.get(&vector);
+    let ty = held
+        .and_then(llvm_type)
+        .unwrap_or(crate::layout::vector_ty());
+    let destination = format!("v{}", destination.0);
+    let rows = I::extract(ty, v(vector), 1);
+    // The first dimension is the one the value carries; the native target has
+    // no vector whose other dimensions are known only at run time. Creating
+    // the vector checked that the product is an `INTEGER`.
+    let row = match (unit, held) {
+        (bn_ir::LengthUnit::Elements, Some(Type::Vector { dimensions, .. })) => {
+            bn_types::dimension_product(&dimensions[1..]).unwrap_or(1)
+        }
+        _ => 1,
+    };
+    if row == 1 {
+        text.assign(destination, rows);
+        return;
+    }
+    let count = format!("{destination}rows");
+    text.assign(&count, rows);
+    text.assign(
+        destination,
+        I::binary(BinaryOp::Mul, T::I32, O::reg(count), O::uint(row)),
+    );
 }

@@ -685,10 +685,13 @@ impl Executor<'_, '_> {
             Instruction::Length {
                 destination,
                 vector,
+                unit,
                 span,
             } => {
                 let length = match value(values, *vector, *span)? {
-                    Value::Vector(elements) => integer_from_count(elements.len(), *span)?,
+                    Value::Vector(elements) => {
+                        integer_from_count(super::overflow::counted(elements, *unit), *span)?
+                    }
                     Value::String(text) => integer_from_count(text.chars().count(), *span)?,
                     Value::HostArgs => integer_from_count(self.host.arguments.len(), *span)?,
                     Value::Pointer { handle, .. } => {

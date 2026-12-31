@@ -258,6 +258,7 @@ impl Builder<'_> {
                     Instruction::Length {
                         destination,
                         vector: value,
+                        unit: bn_ir::LengthUnit::Elements,
                         span: expression.span,
                     }
                 }

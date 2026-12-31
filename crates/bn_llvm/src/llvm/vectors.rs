@@ -18,7 +18,7 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, nest};
+pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, emit_vector_length, nest};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -112,20 +112,6 @@ pub(crate) fn emit_vector(
         pointer,
         O::uint(u64::from(len)),
     );
-}
-
-pub(crate) fn emit_vector_length(
-    text: &mut crate::ir::LlvmModule,
-    destination: ValueId,
-    vector: ValueId,
-    analysis: &LoweringAnalysis<'_>,
-) {
-    let ty = analysis
-        .values
-        .get(&vector)
-        .and_then(llvm_type)
-        .unwrap_or(crate::layout::vector_ty());
-    text.assign(format!("v{}", destination.0), I::extract(ty, v(vector), 1));
 }
 
 pub(crate) fn emit_allocate(

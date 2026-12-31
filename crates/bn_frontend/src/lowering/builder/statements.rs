@@ -653,6 +653,7 @@ impl Builder<'_> {
         self.emit(Instruction::Length {
             destination: length,
             vector,
+            unit: bn_ir::LengthUnit::Rows,
             span: each.span,
         });
         // Before `preheader` is read: a release may end the current block.

@@ -140,3 +140,5 @@ mod temporal_failures;
 mod use_version;
 #[path = "programs/vector_dimension_literals.rs"]
 mod vector_dimension_literals;
+#[path = "programs/vector_lengths.rs"]
+mod vector_lengths;

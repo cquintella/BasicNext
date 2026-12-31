@@ -229,6 +229,7 @@ impl Builder<'_> {
         self.emit(Instruction::Length {
             destination: length,
             vector: source,
+            unit: bn_ir::LengthUnit::Rows,
             span,
         });
         let expected = self.value();

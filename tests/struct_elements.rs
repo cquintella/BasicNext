@@ -750,11 +750,11 @@ END FUNCTION
 fn dynamic_multidimensional_struct_vector_matches_all_backends() {
     let label = "dynamic-multidimensional-struct-vector";
     let expected = "\
-2 1 2
+4 1 2
 [[Pair, Pair], [Pair, Pair]]
 9 1
 7 7
-3 2 1
+6 2 1
 8 1
 ";
     support::assert_all_print(
