@@ -1,0 +1,552 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// SNAKE — Basic Next 0.7 HOST.Keyboard + HOST.Console interactive game demo.
+// Box-drawing arena, square 2-column cells (so wide emoji food fits cleanly
+// without clipping walls), WASD + Arrow controls, pause, restart, and levels.
+//
+// Run in an interactive terminal (80x24 or larger):
+//   bni run examples/snake.bn
+//
+// Compile to native binary:
+//   bnc examples/snake.bn -o snake && ./snake
+
+IMPORT HOST.Console AS Console
+IMPORT HOST.Keyboard AS KB
+IMPORT HOST.Clock AS Clock
+IMPORT HOST.Random AS Random
+
+// Color palette
+CONST BG_BOARD AS UINT32 = 0x000000
+CONST FG_RED AS UINT32 = 0xFF2222
+CONST FG_MAGENTA AS UINT32 = 0xFF22FF
+CONST FG_GREEN AS UINT32 = 0x00EE00
+CONST FG_CYAN AS UINT32 = 0x00EEEE
+CONST FG_YELLOW AS UINT32 = 0xFFFF00
+CONST FG_WHITE AS UINT32 = 0xFFFFFF
+CONST FG_DIM AS UINT32 = 0x888888
+
+// Board geometry: 24x16 square logical cells (2 terminal columns per cell = 48x16)
+CONST BOARD_W AS INTEGER = 24
+CONST BOARD_H AS INTEGER = 16
+CONST MAX_CELLS AS INTEGER = 384
+CONST CELL_COLS AS INTEGER = 2
+CONST ORIGIN_COL AS INTEGER = 3
+CONST ORIGIN_ROW AS INTEGER = 4
+
+// Glyphs (2 visual columns per logical cell)
+CONST GLYPH_EMPTY AS STRING = "  "
+CONST GLYPH_HEAD AS STRING = "██"
+CONST GLYPH_BODY AS STRING = "▓▓"
+CONST GLYPH_CRASH AS STRING = "╳╳"
+CONST GLYPH_FOOD AS STRING = "🍎"
+CONST GLYPH_BONUS_A AS STRING = "💎"
+CONST GLYPH_BONUS_B AS STRING = "🌟"
+
+// Directions
+CONST DIR_NONE AS INTEGER = -1
+CONST DIR_UP AS INTEGER = 0
+CONST DIR_DOWN AS INTEGER = 1
+CONST DIR_LEFT AS INTEGER = 2
+CONST DIR_RIGHT AS INTEGER = 3
+
+// Game states
+CONST STATE_READY AS INTEGER = 0
+CONST STATE_PLAYING AS INTEGER = 1
+CONST STATE_PAUSED AS INTEGER = 2
+CONST STATE_GAME_OVER AS INTEGER = 3
+CONST STATE_VICTORY AS INTEGER = 4
+
+// ASCII key codes (uppercase and lowercase)
+CONST KEY_A_UP AS INTEGER = 65
+CONST KEY_A_LO AS INTEGER = 97
+CONST KEY_D_UP AS INTEGER = 68
+CONST KEY_D_LO AS INTEGER = 100
+CONST KEY_Q_UP AS INTEGER = 81
+CONST KEY_Q_LO AS INTEGER = 113
+CONST KEY_R_UP AS INTEGER = 82
+CONST KEY_R_LO AS INTEGER = 114
+CONST KEY_S_UP AS INTEGER = 83
+CONST KEY_S_LO AS INTEGER = 115
+CONST KEY_W_UP AS INTEGER = 87
+CONST KEY_W_LO AS INTEGER = 119
+
+FUNCTION ErrorKind(code AS INTEGER) AS STRING
+    IF code = KB.NOT_A_TTY THEN RETURN "NOT_A_TTY"
+    IF code = KB.UNSUPPORTED THEN RETURN "UNSUPPORTED"
+    IF code = KB.IO_ERROR THEN RETURN "IO_ERROR"
+    IF code = KB.POLICY_DENIED THEN RETURN "POLICY_DENIED"
+    RETURN "ERROR(" + STR(code) + ")"
+END FUNCTION
+
+FUNCTION ZeroPad(value AS INTEGER, digits AS INTEGER) AS STRING
+    LET text AS STRING = STR(value)
+    WHILE LEN(text) < digits
+        text = "0" + text
+    END WHILE
+    RETURN text
+END FUNCTION
+
+FUNCTION FitWidth(text AS STRING, width AS INTEGER) AS STRING
+    LET out AS STRING = ""
+    LET n AS INTEGER = LEN(text)
+    LET limit AS INTEGER = n
+    IF limit > width THEN
+        limit = width
+    END IF
+    FOR i AS INTEGER = 0 TO limit - 1
+        out = out + text[i]
+    END FOR
+    FOR i AS INTEGER = limit TO width - 1
+        out = out + " "
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION RepeatChar(ch AS STRING, count AS INTEGER) AS STRING
+    LET out AS STRING = ""
+    FOR i AS INTEGER = 0 TO count - 1
+        out = out + ch
+    END FOR
+    RETURN out
+END FUNCTION
+
+FUNCTION IsOpposite(a AS INTEGER, b AS INTEGER) AS BOOLEAN
+    IF a = DIR_UP AND b = DIR_DOWN THEN RETURN TRUE
+    IF a = DIR_DOWN AND b = DIR_UP THEN RETURN TRUE
+    IF a = DIR_LEFT AND b = DIR_RIGHT THEN RETURN TRUE
+    IF a = DIR_RIGHT AND b = DIR_LEFT THEN RETURN TRUE
+    RETURN FALSE
+END FUNCTION
+
+FUNCTION KeyToDir(key AS INTEGER) AS INTEGER
+    IF key = KB.KEY_UP OR key = KEY_W_UP OR key = KEY_W_LO THEN RETURN DIR_UP
+    IF key = KB.KEY_DOWN OR key = KEY_S_UP OR key = KEY_S_LO THEN RETURN DIR_DOWN
+    IF key = KB.KEY_LEFT OR key = KEY_A_UP OR key = KEY_A_LO THEN RETURN DIR_LEFT
+    IF key = KB.KEY_RIGHT OR key = KEY_D_UP OR key = KEY_D_LO THEN RETURN DIR_RIGHT
+    RETURN DIR_NONE
+END FUNCTION
+
+FUNCTION CellIndex(x AS INTEGER, y AS INTEGER) AS INTEGER
+    RETURN y * BOARD_W + x
+END FUNCTION
+
+FUNCTION TickIntervalNs(level AS INTEGER) AS INT64
+    // Starts gentle at 240 ms on level 1, speeds up smoothly to 96 ms on level 9
+    LET ms AS INT64 = 258 - ((level AS INT64) * 18)
+    IF ms < 90 THEN
+        ms = 90
+    END IF
+    RETURN ms * 1000000
+END FUNCTION
+
+FUNCTION SpawnFreeCell(occ AS POINTER TO INTEGER[], avoidX AS INTEGER, avoidY AS INTEGER) AS INTEGER
+    LET start AS INTEGER = (Random.Random() * (MAX_CELLS AS FLOAT)) AS INTEGER
+    IF start < 0 THEN start = 0
+    IF start >= MAX_CELLS THEN start = MAX_CELLS - 1
+
+    FOR step AS INTEGER = 0 TO MAX_CELLS - 1
+        LET idx AS INTEGER = (start + step) % MAX_CELLS
+        IF occ[idx] = 0 THEN
+            LET cx AS INTEGER = idx % BOARD_W
+            LET cy AS INTEGER = idx DIV BOARD_W
+            IF NOT (cx = avoidX AND cy = avoidY) THEN
+                RETURN idx
+            END IF
+        END IF
+    END FOR
+    RETURN -1
+END FUNCTION
+
+FUNCTION DrawCell(x AS INTEGER, y AS INTEGER, glyph AS STRING, color AS UINT32) AS VOID
+    Console.PrintAt(ORIGIN_COL + (x * CELL_COLS), ORIGIN_ROW + y, glyph, color)
+END FUNCTION
+
+FUNCTION DrawBanner() AS VOID
+    Console.PrintAt(2, 1, "╔═ ", FG_CYAN)
+    Console.PrintAt(5, 1, "SNAKE", FG_YELLOW)
+    Console.PrintAt(10, 1, " ═╗  ", FG_CYAN)
+    Console.PrintAt(15, 1, "BASIC NEXT", FG_WHITE)
+END FUNCTION
+
+FUNCTION DrawBorder() AS VOID
+    LET innerCols AS INTEGER = BOARD_W * CELL_COLS
+    LET horiz AS STRING = RepeatChar("═", innerCols)
+    Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW - 1, "╔" + horiz + "╗", FG_CYAN)
+    FOR y AS INTEGER = 0 TO BOARD_H - 1
+        Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW + y, "║", FG_CYAN)
+        Console.PrintAt(ORIGIN_COL + innerCols, ORIGIN_ROW + y, "║", FG_CYAN)
+    END FOR
+    Console.PrintAt(ORIGIN_COL - 1, ORIGIN_ROW + BOARD_H, "╚" + horiz + "╝", FG_CYAN)
+END FUNCTION
+
+FUNCTION ClearInterior() AS VOID
+    LET blank AS STRING = RepeatChar(" ", BOARD_W * CELL_COLS)
+    FOR y AS INTEGER = 0 TO BOARD_H - 1
+        Console.PrintAt(ORIGIN_COL, ORIGIN_ROW + y, blank, FG_WHITE)
+    END FOR
+END FUNCTION
+
+FUNCTION DrawHud(score AS INTEGER, hiScore AS INTEGER, snakeLen AS INTEGER, level AS INTEGER) AS VOID
+    Console.PrintAt(2, 2, "SCORE:", FG_CYAN)
+    Console.PrintAt(8, 2, ZeroPad(score, 5), FG_YELLOW)
+    Console.PrintAt(16, 2, "HI:", FG_CYAN)
+    Console.PrintAt(19, 2, ZeroPad(hiScore, 5), FG_MAGENTA)
+    Console.PrintAt(27, 2, "LEN:", FG_CYAN)
+    Console.PrintAt(31, 2, ZeroPad(snakeLen, 3), FG_GREEN)
+    Console.PrintAt(37, 2, "LVL:", FG_CYAN)
+    Console.PrintAt(41, 2, STR(level), FG_WHITE)
+END FUNCTION
+
+FUNCTION DrawStatus(msg AS STRING, color AS UINT32) AS VOID
+    Console.PrintAt(2, ORIGIN_ROW + BOARD_H + 2, FitWidth(msg, 66), color)
+END FUNCTION
+
+FUNCTION DrawControls() AS VOID
+    Console.PrintAt(2, ORIGIN_ROW + BOARD_H + 1, "ARROWS or WASD: Move | SPACE: Pause | R: Restart | ESC/Q: Quit", FG_DIM)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    // Verify HOST.Keyboard before touching terminal display state
+    LET probe AS BOOLEAN OR Error = KB.KeyAvailable()
+    IF probe IS Error THEN
+        PRINT "HOST.Keyboard unavailable [" + ErrorKind(probe.Code) + "]:", probe.Message
+        RETURN
+    END IF
+
+    LET cols AS INTEGER = Console.NumCols()
+    LET rows AS INTEGER = Console.NumRows()
+    IF cols < 70 OR rows < 23 THEN
+        PRINT "Terminal too small (" + STR(cols) + "x" + STR(rows) + "). Resize to at least 70x23."
+        RETURN
+    END IF
+
+    // Seed PRNG with monotonic nanosecond clock
+    Random.Seed((Clock.Timer() % 2147483647) AS INTEGER)
+
+    // Fixed O(1) ring buffer + occupancy map
+    LET segX AS POINTER TO INTEGER[] = NEW INTEGER[MAX_CELLS]
+    LET segY AS POINTER TO INTEGER[] = NEW INTEGER[MAX_CELLS]
+    LET occ AS POINTER TO INTEGER[] = NEW INTEGER[MAX_CELLS]
+
+    Console.HideCursor()
+    Console.Cls(BG_BOARD)
+    Console.SetForeground(FG_WHITE)
+    DrawBanner()
+    DrawBorder()
+    DrawControls()
+
+    LET hiScore AS INTEGER = 0
+    LET score AS INTEGER = 0
+    LET applesEaten AS INTEGER = 0
+    LET level AS INTEGER = 1
+    LET state AS INTEGER = STATE_READY
+
+    LET headIdx AS INTEGER = 0
+    LET tailIdx AS INTEGER = 0
+    LET snakeLen AS INTEGER = 4
+    LET dir AS INTEGER = DIR_RIGHT
+    LET queuedDir1 AS INTEGER = DIR_NONE
+    LET queuedDir2 AS INTEGER = DIR_NONE
+
+    LET foodX AS INTEGER = 0
+    LET foodY AS INTEGER = 0
+    LET bonusActive AS BOOLEAN = FALSE
+    LET bonusX AS INTEGER = -1
+    LET bonusY AS INTEGER = -1
+    LET bonusTicks AS INTEGER = 0
+    LET flashPhase AS BOOLEAN = FALSE
+
+    LET needReset AS BOOLEAN = TRUE
+    LET running AS BOOLEAN = TRUE
+    LET lastTick AS INT64 = Clock.Timer()
+    LET exitReason AS STRING = "quit"
+
+    WHILE running
+        // Initialize or reset a round
+        IF needReset THEN
+            needReset = FALSE
+            FOR i AS INTEGER = 0 TO MAX_CELLS - 1
+                occ[i] = 0
+            END FOR
+            ClearInterior()
+
+            score = 0
+            applesEaten = 0
+            level = 1
+            dir = DIR_RIGHT
+            queuedDir1 = DIR_NONE
+            queuedDir2 = DIR_NONE
+            bonusActive = FALSE
+            bonusX = -1
+            bonusY = -1
+            bonusTicks = 0
+
+            LET startY AS INTEGER = BOARD_H DIV 2
+            LET startX AS INTEGER = (BOARD_W DIV 2) - 4
+            snakeLen = 4
+            tailIdx = 0
+            headIdx = snakeLen - 1
+
+            FOR i AS INTEGER = 0 TO snakeLen - 1
+                LET sx AS INTEGER = startX + i
+                segX[i] = sx
+                segY[i] = startY
+                occ[CellIndex(sx, startY)] = 1
+                IF i = headIdx THEN
+                    DrawCell(sx, startY, GLYPH_HEAD, FG_YELLOW)
+                ELSE
+                    DrawCell(sx, startY, GLYPH_BODY, FG_GREEN)
+                END IF
+            END FOR
+
+            LET foodIdx AS INTEGER = SpawnFreeCell(occ, -1, -1)
+            foodX = foodIdx % BOARD_W
+            foodY = foodIdx DIV BOARD_W
+            DrawCell(foodX, foodY, GLYPH_FOOD, FG_RED)
+
+            DrawHud(score, hiScore, snakeLen, level)
+            IF state = STATE_READY THEN
+                DrawStatus("PRESS SPACE, ENTER, OR ANY DIRECTION TO START!", FG_YELLOW)
+            ELSE
+                DrawStatus("GO! EAT APPLES (+10) AND BONUS ITEMS (+50)", FG_GREEN)
+            END IF
+
+            LET flushed AS VOID OR Error = KB.Flush()
+            IF flushed IS Error THEN
+                exitReason = ErrorKind(flushed.Code) + ": " + flushed.Message
+                running = FALSE
+            END IF
+            Console.Flush()
+            lastTick = Clock.Timer()
+        END IF
+
+        // Drain all queued keyboard events without blocking
+        LET drain AS BOOLEAN = running
+        WHILE drain
+            LET avail AS BOOLEAN OR Error = KB.KeyAvailable()
+            IF avail IS Error THEN
+                exitReason = ErrorKind(avail.Code) + ": " + avail.Message
+                running = FALSE
+                drain = FALSE
+            ELSE IF avail IS BOOLEAN AND avail THEN
+                LET key AS INTEGER OR Error = KB.PollKey()
+                IF key IS Error THEN
+                    exitReason = ErrorKind(key.Code) + ": " + key.Message
+                    running = FALSE
+                    drain = FALSE
+                ELSE IF key = KB.KEY_NONE THEN
+                    drain = FALSE
+                ELSE IF key = KB.KEY_ESC OR key = KB.KEY_QUIT OR key = KEY_Q_UP OR key = KEY_Q_LO THEN
+                    running = FALSE
+                    drain = FALSE
+                ELSE IF key = KEY_R_UP OR key = KEY_R_LO THEN
+                    state = STATE_PLAYING
+                    needReset = TRUE
+                    drain = FALSE
+                ELSE IF state = STATE_READY THEN
+                    LET inputDir AS INTEGER = KeyToDir(key)
+                    IF inputDir <> DIR_NONE THEN
+                        IF NOT IsOpposite(dir, inputDir) THEN
+                            queuedDir1 = inputDir
+                        END IF
+                        state = STATE_PLAYING
+                        DrawStatus("GO! EAT APPLES (+10) AND BONUS ITEMS (+50)", FG_GREEN)
+                        Console.Flush()
+                        lastTick = Clock.Timer()
+                    ELSE IF key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        state = STATE_PLAYING
+                        DrawStatus("GO! EAT APPLES (+10) AND BONUS ITEMS (+50)", FG_GREEN)
+                        Console.Flush()
+                        lastTick = Clock.Timer()
+                    END IF
+                ELSE IF state = STATE_PAUSED THEN
+                    IF key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        state = STATE_PLAYING
+                        DrawStatus("RESUMED — GOOD LUCK!", FG_GREEN)
+                        Console.Flush()
+                        lastTick = Clock.Timer()
+                    END IF
+                ELSE IF state = STATE_GAME_OVER OR state = STATE_VICTORY THEN
+                    IF key = KB.KEY_SPACE OR key = KB.KEY_ENTER THEN
+                        state = STATE_PLAYING
+                        needReset = TRUE
+                        drain = FALSE
+                    END IF
+                ELSE IF state = STATE_PLAYING THEN
+                    IF key = KB.KEY_SPACE THEN
+                        state = STATE_PAUSED
+                        DrawStatus("*** PAUSED ***  PRESS SPACE TO CONTINUE", FG_YELLOW)
+                        Console.Flush()
+                    ELSE
+                        LET newDir AS INTEGER = KeyToDir(key)
+                        IF newDir <> DIR_NONE THEN
+                            // Buffer up to 2 turns without allowing 180-degree reversal
+                            IF queuedDir1 = DIR_NONE THEN
+                                IF newDir <> dir AND NOT IsOpposite(dir, newDir) THEN
+                                    queuedDir1 = newDir
+                                END IF
+                            ELSE IF queuedDir2 = DIR_NONE THEN
+                                IF newDir <> queuedDir1 AND NOT IsOpposite(queuedDir1, newDir) THEN
+                                    queuedDir2 = newDir
+                                END IF
+                            END IF
+                        END IF
+                    END IF
+                END IF
+            ELSE
+                drain = FALSE
+            END IF
+        END WHILE
+
+        // Fixed-timestep game update
+        IF running AND NOT needReset AND state = STATE_PLAYING THEN
+            LET now AS INT64 = Clock.Timer()
+            IF now - lastTick >= TickIntervalNs(level) THEN
+                lastTick = now
+                flashPhase = NOT flashPhase
+
+                IF queuedDir1 <> DIR_NONE THEN
+                    dir = queuedDir1
+                    queuedDir1 = queuedDir2
+                    queuedDir2 = DIR_NONE
+                END IF
+
+                LET curX AS INTEGER = segX[headIdx]
+                LET curY AS INTEGER = segY[headIdx]
+                LET nextX AS INTEGER = curX
+                LET nextY AS INTEGER = curY
+
+                IF dir = DIR_UP THEN
+                    nextY -= 1
+                ELSE IF dir = DIR_DOWN THEN
+                    nextY += 1
+                ELSE IF dir = DIR_LEFT THEN
+                    nextX -= 1
+                ELSE IF dir = DIR_RIGHT THEN
+                    nextX += 1
+                END IF
+
+                // Check wall collision
+                LET crashed AS BOOLEAN = FALSE
+                IF nextX < 0 OR nextX >= BOARD_W OR nextY < 0 OR nextY >= BOARD_H THEN
+                    crashed = TRUE
+                END IF
+
+                LET ateFood AS BOOLEAN = (NOT crashed) AND (nextX = foodX AND nextY = foodY)
+                LET ateBonus AS BOOLEAN = (NOT crashed) AND bonusActive AND (nextX = bonusX AND nextY = bonusY)
+                LET grow AS BOOLEAN = ateFood OR ateBonus
+
+                // Check self-collision (moving into the departing tail is legal if not growing)
+                IF NOT crashed THEN
+                    LET nextCell AS INTEGER = CellIndex(nextX, nextY)
+                    LET tailX AS INTEGER = segX[tailIdx]
+                    LET tailY AS INTEGER = segY[tailIdx]
+                    LET isDepartingTail AS BOOLEAN = (NOT grow) AND (nextX = tailX AND nextY = tailY)
+                    IF occ[nextCell] = 1 AND NOT isDepartingTail THEN
+                        crashed = TRUE
+                    END IF
+                END IF
+
+                IF crashed THEN
+                    DrawCell(curX, curY, GLYPH_CRASH, FG_RED)
+                    Console.Beep()
+                    state = STATE_GAME_OVER
+                    DrawStatus("GAME OVER!  SPACE/ENTER: PLAY AGAIN  |  ESC/Q: QUIT", FG_RED)
+                    Console.Flush()
+                ELSE
+                    // Erase old tail unless growing
+                    IF NOT grow THEN
+                        LET oldTailX AS INTEGER = segX[tailIdx]
+                        LET oldTailY AS INTEGER = segY[tailIdx]
+                        occ[CellIndex(oldTailX, oldTailY)] = 0
+                        DrawCell(oldTailX, oldTailY, GLYPH_EMPTY, FG_WHITE)
+                        tailIdx = (tailIdx + 1) % MAX_CELLS
+                    ELSE
+                        snakeLen += 1
+                    END IF
+
+                    // Demote previous head to body segment
+                    DrawCell(curX, curY, GLYPH_BODY, FG_GREEN)
+
+                    // Advance head
+                    headIdx = (headIdx + 1) % MAX_CELLS
+                    segX[headIdx] = nextX
+                    segY[headIdx] = nextY
+                    occ[CellIndex(nextX, nextY)] = 1
+                    DrawCell(nextX, nextY, GLYPH_HEAD, FG_YELLOW)
+
+                    // Handle bonus expiration and sparkle animation
+                    IF ateBonus THEN
+                        bonusActive = FALSE
+                        bonusX = -1
+                        bonusY = -1
+                        bonusTicks = 0
+                        score += 50
+                        IF score > hiScore THEN hiScore = score
+                        Console.Beep()
+                        DrawStatus("BONUS +50!", FG_MAGENTA)
+                    ELSE IF bonusActive THEN
+                        bonusTicks -= 1
+                        IF bonusTicks <= 0 THEN
+                            DrawCell(bonusX, bonusY, GLYPH_EMPTY, FG_WHITE)
+                            bonusActive = FALSE
+                            bonusX = -1
+                            bonusY = -1
+                            DrawStatus("BONUS EXPIRED!", FG_DIM)
+                        ELSE
+                            IF flashPhase THEN
+                                DrawCell(bonusX, bonusY, GLYPH_BONUS_A, FG_MAGENTA)
+                            ELSE
+                                DrawCell(bonusX, bonusY, GLYPH_BONUS_B, FG_CYAN)
+                            END IF
+                        END IF
+                    END IF
+
+                    // Handle apple eaten + level up + spawn next apple / bonus
+                    IF ateFood THEN
+                        applesEaten += 1
+                        score += 10
+                        IF score > hiScore THEN hiScore = score
+                        level = 1 + (applesEaten DIV 5)
+                        IF level > 9 THEN level = 9
+                        Console.Beep()
+
+                        LET nextFoodIdx AS INTEGER = SpawnFreeCell(occ, bonusX, bonusY)
+                        IF nextFoodIdx < 0 THEN
+                            state = STATE_VICTORY
+                            DrawStatus("YOU FILLED THE BOARD! SPACE/ENTER: PLAY AGAIN | ESC/Q: QUIT", FG_YELLOW)
+                        ELSE
+                            foodX = nextFoodIdx % BOARD_W
+                            foodY = nextFoodIdx DIV BOARD_W
+                            DrawCell(foodX, foodY, GLYPH_FOOD, FG_RED)
+
+                            // Spawn a timed bonus every 5 apples
+                            IF (applesEaten % 5 = 0) AND NOT bonusActive THEN
+                                LET bonusIdx AS INTEGER = SpawnFreeCell(occ, foodX, foodY)
+                                IF bonusIdx >= 0 THEN
+                                    bonusX = bonusIdx % BOARD_W
+                                    bonusY = bonusIdx DIV BOARD_W
+                                    bonusActive = TRUE
+                                    bonusTicks = 45
+                                    DrawCell(bonusX, bonusY, GLYPH_BONUS_A, FG_MAGENTA)
+                                    DrawStatus("BONUS APPEARED! (+50 PTS)", FG_MAGENTA)
+                                END IF
+                            END IF
+                        END IF
+                    END IF
+
+                    DrawHud(score, hiScore, snakeLen, level)
+                    Console.Flush()
+                END IF
+            END IF
+        END IF
+    END WHILE
+
+    Console.Cls()
+    Console.ShowCursor()
+    Console.Flush()
+    PRINT "SNAKE ended (" + exitReason + ") — SCORE:", score, "| HI-SCORE:", hiScore
+END FUNCTION
