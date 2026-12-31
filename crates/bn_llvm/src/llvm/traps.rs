@@ -686,13 +686,14 @@ fn emit_branch_to_site(text: &mut crate::ir::LlvmModule, condition: &O, site: &s
 }
 
 /// Stops with `STACK_OVERFLOW` naming `callee` when this call would exhaust
-/// the stack (0.7.md, "Recursion depth"): `bn_rt` compares
-/// the frame with the bounds of the running thread's stack, as `bni` does
-/// before each BN call.
+/// the stack (0.7.md, "Recursion depth"): `bn_rt` compares the frame, less the
+/// largest one of `entered` (the functions the call may run), with the bounds
+/// of the running thread's stack, as `bni` does before each BN call.
 pub(crate) fn emit_stack_check(
     text: &mut crate::ir::LlvmModule,
     block_id: BlockId,
     callee: &str,
+    entered: Vec<String>,
     state: &mut EmissionState,
 ) {
     let n = state.continuation_count;
@@ -706,10 +707,7 @@ pub(crate) fn emit_stack_check(
         ),
     );
     let check = format!("stkover{n}");
-    text.assign(
-        &check,
-        I::call(T::I32, "bn_rt_stack_check", vec![(T::Ptr, O::reg(&frame))]),
-    );
+    text.stack_check(&check, O::reg(&frame), entered);
     let exhausted = format!("stkbad{n}");
     text.assign(
         &exhausted,

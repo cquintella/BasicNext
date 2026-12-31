@@ -862,7 +862,8 @@ const LEGACY_POLICIES: [(&str, &str); 6] = [
 ///
 /// A nonempty legacy input, or a selected file that is not bounded, regular
 /// UTF-8 TOML with valid settings.
-fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, LibraryDirectories), ConfigError> {
+pub(crate) fn load_startup()
+-> Result<(HostConfig, Option<PathBuf>, bool, LibraryDirectories), ConfigError> {
     let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
     let path = explicit
         .as_deref()

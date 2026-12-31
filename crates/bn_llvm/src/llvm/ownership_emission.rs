@@ -142,7 +142,7 @@ pub(crate) fn lower_ownership_emission(
             );
             text.emit(I::store(T::I8, O::int(CLASS_RUNNING), O::global(&flag)));
             if let Some(init) = module.function_of_kind(FunctionKind::Init, class) {
-                let init = llvm_function_symbol(&init.name);
+                let init = crate::frame_guard::symbol(&init.name);
                 text.emit(I::call(T::Void, &init, vec![]));
                 super::run_exits::emit_check(text, block_id, state);
             }

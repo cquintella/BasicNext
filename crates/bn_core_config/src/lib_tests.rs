@@ -22,6 +22,11 @@ fn each_setting_rejects_a_wrong_type_or_value_by_name() {
         ("[host.libraries]\nffi_paths = [1]", FFI_PATHS),
         ("[host.libraries]\nffi_paths = ['']", FFI_PATHS),
         ("host = 1", "host"),
+        ("program = 1", "program"),
+        ("[program]\nstack_bytes = '2'", PROGRAM_STACK),
+        ("[program]\nstack_bytes = 1048575", PROGRAM_STACK),
+        ("[program]\nstack_bytes = 1073741825", PROGRAM_STACK),
+        ("[program]\nstack_bytes = -1", PROGRAM_STACK),
         ("registry = true", "registry"),
         ("[registry]\nnumber = 1", "registry"),
         ("[registry]\n'' = 'empty key'", "registry"),
@@ -34,6 +39,16 @@ fn each_setting_rejects_a_wrong_type_or_value_by_name() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn the_program_stack_has_a_default_and_two_bounds() {
+    let stack = |text: &str| settings(text).expect("a valid stack").program_stack_bytes;
+    assert_eq!(stack(""), DEFAULT_PROGRAM_STACK_BYTES);
+    assert_eq!(stack("[host]"), DEFAULT_PROGRAM_STACK_BYTES);
+    assert_eq!(stack("[program]"), DEFAULT_PROGRAM_STACK_BYTES);
+    assert_eq!(stack("[program]\nstack_bytes = 1048576"), 1 << 20);
+    assert_eq!(stack("[program]\nstack_bytes = 1073741824"), 1 << 30);
 }
 
 #[test]

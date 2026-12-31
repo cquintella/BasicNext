@@ -145,6 +145,8 @@ struct EmissionState {
     leaves_run: bool,
     /// The vectors of `STRUCT`s in this function's frame, ended at its exits.
     element_storages: Vec<struct_elements::FrameStorage>,
+    /// The defaults built in the storage of the binding they are stored in.
+    direct_defaults: HashMap<ValueId, usize>,
 }
 
 impl EmissionState {
@@ -169,6 +171,7 @@ impl EmissionState {
             contains_runs: false,
             leaves_run: false,
             element_storages: Vec::new(),
+            direct_defaults: HashMap::new(),
         }
     }
 
@@ -347,10 +350,20 @@ pub fn lower_validated_module_with_link_metadata(
             function,
             analysis,
             frame.as_ref(),
-            policy,
             debug.is_some(),
         )?;
+        if frame_guard::is_guarded(function, &runs) {
+            frame_guard::emit(
+                &mut text,
+                module,
+                function,
+                analysis,
+                policy,
+                !runs.is_empty(),
+            );
+        }
     }
+    text.resolve_frames();
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
@@ -516,6 +529,10 @@ mod arc;
 mod arc_ops;
 #[path = "llvm/arc_runtime.rs"]
 mod arc_runtime;
+#[path = "llvm/direct_defaults.rs"]
+mod direct_defaults;
+#[path = "llvm/frame_guard.rs"]
+mod frame_guard;
 #[path = "llvm/layout.rs"]
 mod layout;
 #[path = "llvm/region_runtime.rs"]
@@ -650,7 +667,7 @@ mod struct_elements;
 use indexed_store::{emit_pointer_set_index, emit_region_place_set_index, emit_vector_set_indices};
 #[path = "llvm/calls.rs"]
 mod calls;
-use calls::{emit_user_signature, lower_user_call, store_parameters};
+use calls::{lower_user_call, store_parameters, user_signature};
 #[path = "llvm/functions.rs"]
 mod functions;
 use functions::{analyze_reachable, dispatch_trampoline_symbol, emit_function};

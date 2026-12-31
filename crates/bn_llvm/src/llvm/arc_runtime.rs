@@ -379,7 +379,7 @@ fn drop_function(
         });
         call_destructor(
             &mut function,
-            &llvm_function_symbol(&destructor.name),
+            &super::frame_guard::symbol(&destructor.name),
             library_member.as_ref(),
             exits,
         );

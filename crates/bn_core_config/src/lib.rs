@@ -24,6 +24,10 @@ pub const NET_MODE: &str = "host.net.mode";
 pub const KEYBOARD_MODE: &str = "host.keyboard.mode";
 pub const NATIVE_ROOTS: &str = "host.libraries.native_roots";
 pub const FFI_PATHS: &str = "host.libraries.ffi_paths";
+/// The stack of `Start` and of each task, in bytes (0.7.md, "Program stack").
+pub const PROGRAM_STACK: &str = "program.stack_bytes";
+pub const DEFAULT_PROGRAM_STACK_BYTES: usize = 64 * 1024 * 1024;
+const PROGRAM_STACK_BYTES: std::ops::RangeInclusive<usize> = 1024 * 1024..=1024 * 1024 * 1024;
 const LIBRARIES: &str = "libraries";
 const LIBRARIES_KEY: &str = "host.libraries";
 const REGISTRY: &str = "registry";
@@ -67,8 +71,9 @@ impl CapabilityMode {
 }
 
 /// Validated startup settings; an omitted setting keeps the runtime baseline.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HostConfig {
+    pub program_stack_bytes: usize,
     pub filesystem: FilesystemMode,
     pub exec: CapabilityMode,
     pub env: CapabilityMode,
@@ -79,6 +84,24 @@ pub struct HostConfig {
     pub registry_write: RegistryWrite,
     pub native_roots: Vec<String>,
     pub ffi_paths: Vec<String>,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            program_stack_bytes: DEFAULT_PROGRAM_STACK_BYTES,
+            filesystem: FilesystemMode::default(),
+            exec: CapabilityMode::default(),
+            env: CapabilityMode::default(),
+            net: CapabilityMode::default(),
+            keyboard: CapabilityMode::default(),
+            exec_capture_bytes: None,
+            exec_timeout_ms: None,
+            registry_write: RegistryWrite::default(),
+            native_roots: Vec::new(),
+            ffi_paths: Vec::new(),
+        }
+    }
 }
 
 /// Why a configuration document was refused.
@@ -181,8 +204,12 @@ impl ConfigDocument {
     pub fn settings(&self) -> Result<HostConfig, ConfigErrorKind> {
         let root = self.document.as_table();
         registry(root)?;
+        let program_stack_bytes = program_stack(table(root, "program", "program")?)?;
         let Some(host) = table(root, "host", "host")? else {
-            return Ok(HostConfig::default());
+            return Ok(HostConfig {
+                program_stack_bytes,
+                ..HostConfig::default()
+            });
         };
         let filesystem = table(host, "filesystem", "host.filesystem")?;
         let filesystem = match mode(filesystem, FILESYSTEM_MODE)? {
@@ -198,6 +225,7 @@ impl ConfigDocument {
             .transpose()?;
         let libraries = table(host, LIBRARIES, LIBRARIES_KEY)?;
         Ok(HostConfig {
+            program_stack_bytes,
             filesystem,
             exec: CapabilityMode::from_denied(denied(exec, EXEC_MODE)?),
             env: CapabilityMode::from_denied(denied(table(host, "env", "host.env")?, ENV_MODE)?),
@@ -326,6 +354,16 @@ fn nonnegative(
                 .ok_or(ConfigErrorKind::Field(key))
         })
         .transpose()
+}
+
+fn program_stack(program: Option<&dyn TableLike>) -> Result<usize, ConfigErrorKind> {
+    let Some(bytes) = nonnegative(program, "stack_bytes", PROGRAM_STACK)? else {
+        return Ok(DEFAULT_PROGRAM_STACK_BYTES);
+    };
+    usize::try_from(bytes)
+        .ok()
+        .filter(|bytes| PROGRAM_STACK_BYTES.contains(bytes))
+        .ok_or(ConfigErrorKind::Field(PROGRAM_STACK))
 }
 
 /// The nonempty strings of the array under `name`; `key` names it in an error.

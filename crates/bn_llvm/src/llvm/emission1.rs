@@ -144,7 +144,7 @@ pub(crate) fn lower_scalar_instruction(
             if let Type::Vector { element, .. } = ty
                 && let Some(nest) = vectors::nest(ty)
             {
-                nest.emit_default(text, destination.0, element, state);
+                nest.emit_default(text, module, *destination, (ty, element), state);
             }
         }
         Instruction::Default {
@@ -183,12 +183,12 @@ pub(crate) fn lower_scalar_instruction(
             let len = dimensions[0];
             let dest = destination.0;
             let array = T::Array(len, Box::new(element_ty.clone()));
-            let base = O::reg(format!("vecdefault{dest}"));
+            let base =
+                super::direct_defaults::storage(text, module, *destination, ty, &array, state);
             let at = |index: usize| {
                 let index = O::int(i64::try_from(index).expect("vector length fits i64"));
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
-            text.entry_alloca(format!("vecdefault{dest}"), array.clone());
             if crate::type_names::is_net_endpoint_type(element) {
                 let (array_ty, base_ptr) = (array.clone(), base.clone());
                 let tag = format!("vecdefendpoint{dest}");
@@ -475,7 +475,10 @@ pub(crate) fn lower_scalar_instruction(
                 O::reg(format!("v{}", value.0))
             };
             let slot = symbols[symbol];
-            if previous.is_some() && arc_ops::holds_references(module, slot_ty) {
+            if previous.is_some()
+                && arc_ops::holds_references(module, slot_ty)
+                && !state.direct_defaults.contains_key(value)
+            {
                 let (storage, kept, binding) = (
                     O::reg(format!("vstore{slot}")),
                     O::reg(format!("vprev{slot}")),
@@ -516,6 +519,8 @@ pub(crate) fn lower_scalar_instruction(
             }
             let operand = if function.weak_symbols.contains(symbol) {
                 arc_ops::weak_store_operand(text, &operand, state)
+            } else if state.direct_defaults.contains_key(value) {
+                operand
             } else {
                 vectors::emit_binding_copy(
                     text,

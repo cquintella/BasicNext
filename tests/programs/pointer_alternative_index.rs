@@ -256,15 +256,22 @@ fn a_narrowed_alternative_indexes_the_region_it_holds() {
     support::assert_all_print(label, NARROWED_PROGRAM, NARROWED_OUTPUT);
     #[cfg(unix)]
     {
-        use crate::support::matrix::{Cell, leak_failures};
-        let failures = leak_failures(
-            &[Cell {
-                name: label.to_owned(),
-                source: NARROWED_PROGRAM.to_owned(),
-                expected: NARROWED_OUTPUT.to_owned(),
-            }],
-            "narrowed-pointer-alternative-asan",
-        );
+        use crate::support::matrix::{Cell, leak_failures, sanitizer_failures};
+        let cell = |source: &str, expected: &str| Cell {
+            name: label.to_owned(),
+            source: source.to_owned(),
+            expected: expected.to_owned(),
+        };
+        let whole = cell(NARROWED_PROGRAM, NARROWED_OUTPUT);
+        let mut failures = sanitizer_failures(&[whole], "narrowed-pointer-alternative-asan");
+        // What a `STATIC` holds is not released: the search for leaks runs
+        // on the same program with the field in an object.
+        let source = NARROWED_PROGRAM
+            .replace("PUBLIC STATIC shared", "PUBLIC shared")
+            .replace("Box.shared", "box.shared");
+        assert_ne!(source, NARROWED_PROGRAM);
+        let owned = cell(&source, NARROWED_OUTPUT);
+        failures.extend(leak_failures(&[owned], "narrowed-pointer-alternative-lsan"));
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

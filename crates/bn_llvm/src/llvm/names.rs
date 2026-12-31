@@ -28,13 +28,9 @@ pub(crate) fn live_flag(symbol: SymbolId) -> crate::ir::LlvmOperand {
     LlvmOperand::reg(live_flag_name(symbol))
 }
 
-/// LLVM symbol for a BN function name. The entry name is fixed by the
-/// language (`FUNCTION Start`), so mapping it to `main` is spec, not a
-/// lowering convention.
+/// LLVM symbol for a BN function name. `Start` is no exception: `main` runs it
+/// on the stack of the program (`functions::emit_main`).
 pub(crate) fn llvm_function_symbol(name: &str) -> String {
-    if name == bn_ir::names::ENTRY {
-        return "main".into();
-    }
     let mut symbol = String::from("bn_");
     for byte in name.bytes() {
         if byte.is_ascii_alphanumeric() || byte == b'_' {

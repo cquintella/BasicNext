@@ -21,11 +21,11 @@ type Argument = (LlvmType, LlvmOperand);
 /// The LLVM function attribute that keeps every call a call.
 const DISABLE_TAIL_CALLS: &str = "\"disable-tail-calls\"=\"true\"";
 
-pub(crate) fn emit_user_signature(
-    text: &mut crate::ir::LlvmModule,
+pub(crate) fn user_signature(
+    symbol: String,
     function: &Function,
     analysis: &LoweringAnalysis<'_>,
-) {
+) -> LlvmFunction {
     let ret = function_return_llvm(&function.return_type).expect("validated return type");
     let storage = super::return_storage::storage_of(analysis.module, function).map(|_| {
         (
@@ -40,13 +40,11 @@ pub(crate) fn emit_user_signature(
                 .map(|(index, parameter)| (parameter_type(parameter), format!("p{index}"))),
         )
         .collect();
-    let mut signature =
-        LlvmFunction::new_definition(llvm_function_symbol(&function.name), ret, params);
+    let mut signature = LlvmFunction::new_definition(symbol, ret, params);
     // Every BN call takes stack, as under `bni`: no call becomes a jump, so
     // endless recursion stops with `STACK_OVERFLOW` (0.7.md, "Recursion depth").
     signature.add_attribute(DISABLE_TAIL_CALLS);
-    text.blank();
-    text.begin_function(signature);
+    signature
 }
 
 pub(crate) fn store_parameters(

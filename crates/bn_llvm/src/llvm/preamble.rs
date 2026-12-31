@@ -294,7 +294,7 @@ pub(crate) fn emit_preamble(
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(task);
+        let symbol = super::frame_guard::symbol(task);
         let wrapper = dispatch_trampoline_symbol(task);
         emit_trampoline(
             text,
@@ -315,7 +315,7 @@ pub(crate) fn emit_preamble(
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(callback);
+        let symbol = super::frame_guard::symbol(callback);
         let wrapper = super::functions::callback_trampoline_symbol(callback);
         emit_trampoline(
             text,

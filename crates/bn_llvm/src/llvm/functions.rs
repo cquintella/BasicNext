@@ -159,13 +159,108 @@ fn validate_user_function(function: &Function) -> Result<(), LoweringError> {
     Ok(())
 }
 
+pub(crate) fn main_parameters() -> Vec<(T, String)> {
+    vec![(T::I32, "argc".into()), (T::Ptr, "argv".into())]
+}
+
+/// The C entry point: `bn_rt` runs `start` on a thread that has the stack of the
+/// program (0.7.md, "Program stack").
+fn emit_main(text: &mut crate::ir::LlvmModule, start: &str) {
+    crate::ir::write_declarations(text, &[&crate::runtime_abi::PROGRAM_RUN]);
+    let mut main = crate::ir::LlvmFunction::new_definition("main", T::I32, main_parameters());
+    let entry = main.add_block("entry");
+    let run = crate::runtime_abi::PROGRAM_RUN.call([
+        O::global(super::frame_guard::symbol(start)),
+        O::reg("argc"),
+        O::reg("argv"),
+    ]);
+    entry.push_assign("status", run);
+    entry.terminate(I::Ret {
+        val: Some((T::I32, O::reg("status"))),
+    });
+    text.blank();
+    text.function(main);
+}
+
+/// What the program does on its own thread before `Start`: its state, its
+/// arguments and the policy of its environment.
+pub(crate) fn emit_program_setup(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    policy: &crate::CompiledPolicy,
+) {
+    // The globals start zeroed; the reset links vector rows and
+    // `STRUCT` blocks of this thread (`statics.rs`).
+    if !super::statics::StaticState::collect(module).is_empty() {
+        text.emit(super::statics::reset_call());
+    }
+    text.emit(I::store(
+        T::I32,
+        O::reg("argc"),
+        O::global(super::preamble::HOST_ARGC_GLOBAL),
+    ));
+    text.emit(I::store(
+        T::Ptr,
+        O::reg("argv"),
+        O::global(super::preamble::HOST_ARGV_GLOBAL),
+    ));
+    crate::platform_stdio::emit_windows_binary_stdio(text, true);
+    // Every native program applies the environment policy, so a
+    // malformed input stops it (CONFIG_INVALID, exit 2) as it
+    // stops `bni`, imports or not (0.7.md).
+    let ceiling = bn_ir::capability_ceiling(module).bits();
+    let args = vec![
+        (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
+        (T::I64, O::uint(ceiling)),
+    ];
+    let init = I::call(T::I32, "bn_rt_policy_init", args);
+    text.assign("bn_policy_status", init);
+    let status = vec![(T::I32, O::reg("bn_policy_status"))];
+    text.emit(I::call(T::Void, "bn_rt_policy_check", status));
+    if policy.sandboxed {
+        let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
+        text.assign("bn_sandbox_status", sandbox);
+        text.emit(I::call(
+            T::Void,
+            "bn_rt_policy_check",
+            vec![(T::I32, O::reg("bn_sandbox_status"))],
+        ));
+        // Read roots (mode 0) come first, then write roots (mode 1).
+        let modes = policy
+            .read_roots
+            .iter()
+            .map(|_| 0)
+            .chain(policy.write_roots.iter().map(|_| 1));
+        for (index, mode) in modes.enumerate() {
+            let root = O::global(format!(".bn_policy_root{index}"));
+            let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
+            let root_status = format!("bn_root_status{index}");
+            text.assign(
+                &root_status,
+                I::call(T::I32, crate::POLICY_FILESYSTEM_ROOT_SYMBOL, args),
+            );
+            text.emit(I::call(
+                T::Void,
+                "bn_rt_policy_check",
+                vec![(T::I32, O::reg(root_status))],
+            ));
+        }
+    }
+    if policy.dynamic_libraries {
+        text.emit(I::call(
+            T::Void,
+            super::dynamic_providers::DYN_INIT_FN,
+            Vec::new(),
+        ));
+    }
+}
+
 pub(crate) fn emit_function(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     function: &Function,
     analysis: &LoweringAnalysis<'_>,
     frame: Option<&super::run_exits::FrameOwnership<'_>>,
-    policy: &crate::CompiledPolicy,
     debug: bool,
 ) -> Result<(), String> {
     let is_start = function.kind == FunctionKind::Entry;
@@ -182,12 +277,15 @@ pub(crate) fn emit_function(
         mark_function(text, function.span, &function.name);
     }
     if is_start {
-        let params = vec![(T::I32, "argc".to_string()), (T::Ptr, "argv".to_string())];
-        let main = crate::ir::LlvmFunction::new_definition("main", T::I32, params);
+        emit_main(text, &function.name);
+        let symbol = llvm_function_symbol(&function.name);
+        let main = crate::ir::LlvmFunction::new_definition(symbol, T::I32, Vec::new());
         text.blank();
         text.begin_function(main);
     } else {
-        emit_user_signature(text, function, analysis);
+        text.blank();
+        let symbol = llvm_function_symbol(&function.name);
+        text.begin_function(user_signature(symbol, function, analysis));
     }
     let mut state = EmissionState {
         print_count: 0,
@@ -213,6 +311,7 @@ pub(crate) fn emit_function(
         contains_runs: frame.is_some(),
         leaves_run: false,
         element_storages: Vec::new(),
+        direct_defaults: HashMap::new(),
     };
     // `Start` never runs in a task: its exits end the program.
     let frame = frame.filter(|_| !is_start);
@@ -223,72 +322,6 @@ pub(crate) fn emit_function(
         }
         state.control_flow.label(text, format!("b{}", block.id.0));
         if block.id == function.entry {
-            if is_start {
-                // The globals start zeroed; the reset links vector rows and
-                // `STRUCT` blocks of this thread (`statics.rs`).
-                if !super::statics::StaticState::collect(module).is_empty() {
-                    text.emit(super::statics::reset_call());
-                }
-                text.emit(I::store(
-                    T::I32,
-                    O::reg("argc"),
-                    O::global(super::preamble::HOST_ARGC_GLOBAL),
-                ));
-                text.emit(I::store(
-                    T::Ptr,
-                    O::reg("argv"),
-                    O::global(super::preamble::HOST_ARGV_GLOBAL),
-                ));
-                crate::platform_stdio::emit_windows_binary_stdio(text, true);
-                // Every native program applies the environment policy, so a
-                // malformed input stops it (CONFIG_INVALID, exit 2) as it
-                // stops `bni`, imports or not (0.7.md).
-                let ceiling = bn_ir::capability_ceiling(module).bits();
-                let args = vec![
-                    (T::I32, O::uint(u64::from(bn_capability::POLICY_VERSION))),
-                    (T::I64, O::uint(ceiling)),
-                ];
-                let init = I::call(T::I32, "bn_rt_policy_init", args);
-                text.assign("bn_policy_status", init);
-                let status = vec![(T::I32, O::reg("bn_policy_status"))];
-                text.emit(I::call(T::Void, "bn_rt_policy_check", status));
-                if policy.sandboxed {
-                    let sandbox = I::call(T::I32, "bn_rt_policy_filesystem_sandboxed", vec![]);
-                    text.assign("bn_sandbox_status", sandbox);
-                    text.emit(I::call(
-                        T::Void,
-                        "bn_rt_policy_check",
-                        vec![(T::I32, O::reg("bn_sandbox_status"))],
-                    ));
-                    // Read roots (mode 0) come first, then write roots (mode 1).
-                    let modes = policy
-                        .read_roots
-                        .iter()
-                        .map(|_| 0)
-                        .chain(policy.write_roots.iter().map(|_| 1));
-                    for (index, mode) in modes.enumerate() {
-                        let root = O::global(format!(".bn_policy_root{index}"));
-                        let args = vec![(T::I32, O::int(mode)), (T::Ptr, root)];
-                        let root_status = format!("bn_root_status{index}");
-                        text.assign(
-                            &root_status,
-                            I::call(T::I32, crate::POLICY_FILESYSTEM_ROOT_SYMBOL, args),
-                        );
-                        text.emit(I::call(
-                            T::Void,
-                            "bn_rt_policy_check",
-                            vec![(T::I32, O::reg(root_status))],
-                        ));
-                    }
-                }
-                if policy.dynamic_libraries {
-                    text.emit(I::call(
-                        T::Void,
-                        super::dynamic_providers::DYN_INIT_FN,
-                        Vec::new(),
-                    ));
-                }
-            }
             // Each call site receives a vector result into storage of its own.
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
                 if let Instruction::Call {
@@ -438,6 +471,7 @@ pub(crate) fn emit_function(
             constants: HashMap::new(),
             bindings: HashMap::new(),
         };
+        state.direct_defaults = super::direct_defaults::of(module, block, &symbol_names, analysis);
         for instruction in &block.instructions {
             state.span = instruction.span();
             if debug {

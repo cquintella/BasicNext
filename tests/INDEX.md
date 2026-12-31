@@ -473,6 +473,7 @@ Type: integration. When: bucket close. Status: wired.
 | `ownership_matrix` | `values/ownership_matrix.rs` | Ownership. |
 | `arc_differential` | `values/arc_differential.rs` | ARC counts. |
 | `string_region` | `values/string_region.rs` | Regions of `STRING`: defaults, writes, aliases, owners, stops and refusals. |
+| `vector_large_fixed` | `values/vector_large_fixed.rs` | Large fixed vectors: the program stack, its configuration, and `STACK_OVERFLOW` wherever a frame does not fit. |
 | `vector_field_return` | `values/vector_field_return.rs` | Returned and passed values that hold a vector of an object that ends or changes. |
 | `vector_matrix` | `values/vector_matrix.rs` | Vector operations, elements, places and dimensions. |
 | `vector_differential` | `values/vector_differential.rs` | Seeded vector programs against a model. |

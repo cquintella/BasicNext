@@ -410,6 +410,11 @@ pub(crate) fn lower_call_instruction(
                 text,
                 block_id,
                 name.strip_prefix("@super:").unwrap_or(name),
+                crate::frame_guard::entered_by(
+                    module,
+                    name.strip_prefix("@super:").unwrap_or(name),
+                    crate::calls::is_dispatched(module, name, arguments, analysis),
+                ),
                 state,
             );
             // A call from program code into a library member written in BN

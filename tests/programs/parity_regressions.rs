@@ -1440,9 +1440,12 @@ fn async_tasks_run_on_a_fresh_copy_of_the_static_fields() {
     }
     let trampolines = llvm
         .split("\ndefine ")
-        .filter(|function| function.contains("@bn_async_trampoline_"))
+        .filter(|function| {
+            let header = function.lines().next().unwrap_or_default();
+            header.contains("@bn_async_trampoline_") || header.contains("@bn_Start.guarded(")
+        })
         .collect::<Vec<_>>();
-    assert!(!trampolines.is_empty(), "no dispatch trampoline emitted");
+    assert!(trampolines.len() > 1, "no dispatch trampoline emitted");
     for trampoline in trampolines {
         assert!(
             trampoline.contains("call void @bn_statics_reset()"),

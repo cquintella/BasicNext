@@ -19,7 +19,7 @@ use crate::ir::{
     LlvmOperand as O, LlvmType as T,
 };
 use crate::layout::{self, vector_ty};
-use crate::{counted_loop, llvm_function_symbol, sanitize_symbol, vectors};
+use crate::{counted_loop, sanitize_symbol, vectors};
 
 use super::arc_runtime::{
     FAILING_GLOBAL, STOPPING_GLOBAL, struct_copy_storage_witness_name,
@@ -416,7 +416,7 @@ fn emit_default_elements(
 ) {
     let default = module
         .function_of_kind(FunctionKind::Default, owner)
-        .map(|function| llvm_function_symbol(&function.name))
+        .map(|function| crate::frame_guard::symbol(&function.name))
         .expect("a STRUCT has a default");
     let mut flags = vec![STOPPING_GLOBAL];
     if state.contains_runs {

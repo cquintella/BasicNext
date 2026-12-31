@@ -14,29 +14,9 @@ use bn_source::Span;
 /// the frames of one more call and the error report.
 pub(crate) const DEFAULT_STACK_BUDGET: usize = 1024 * 1024;
 
-thread_local! {
-    static STACK_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(DEFAULT_STACK_BUDGET) };
-}
-
-/// Sets the stack BN calls may use on this thread: a driver that runs the
-/// program on a thread of known size gives its size less a margin.
-fn set_stack_budget(bytes: usize) {
-    STACK_BUDGET.with(|budget| budget.set(bytes));
-}
-
-/// Stack of a thread that runs BN code. The tree-walking interpreter
-/// recurses once per BN call; a platform's default thread stack (1 MiB on
-/// Windows, 2 MiB for a spawned Rust thread) would make the reachable
-/// recursion depth depend on the host and on who started the thread.
-const PROGRAM_STACK: usize = 64 * 1024 * 1024;
-
-/// The part of [`PROGRAM_STACK`] BN calls do not use: the frames of one more
-/// call and the `STACK_OVERFLOW` report.
-const PROGRAM_STACK_MARGIN: usize = 8 * 1024 * 1024;
-
-/// Spawns the thread `name` with [`PROGRAM_STACK`] and the matching budget,
-/// then runs `run` on it: every host of the interpreter (`bni`, `bnr`,
-/// `bni dap`) reaches the same recursion depth.
+/// Spawns the thread `name`, where BN calls may use `program.stack_bytes`
+/// (0.7.md, "Program stack"), then runs `run` on it: every host of the
+/// interpreter (`bni`, `bnr`, `bni dap`) reaches the same recursion depth.
 ///
 /// # Errors
 ///
@@ -46,17 +26,11 @@ where
     F: FnOnce() -> T + Send + 'static,
     T: Send + 'static,
 {
-    std::thread::Builder::new()
-        .name(name.to_owned())
-        .stack_size(PROGRAM_STACK)
-        .spawn(move || {
-            set_stack_budget(PROGRAM_STACK - PROGRAM_STACK_MARGIN);
-            run()
-        })
+    bn_rt::spawn_program_thread(name.to_owned(), run)
 }
 
 pub(crate) fn stack_budget() -> usize {
-    STACK_BUDGET.with(std::cell::Cell::get)
+    bn_rt::program_stack().unwrap_or(DEFAULT_STACK_BUDGET)
 }
 
 /// An address on the current stack: how deep the thread's stack is, by the

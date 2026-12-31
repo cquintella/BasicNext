@@ -37,5 +37,7 @@ mod value_matrix;
 mod vector_differential;
 #[path = "values/vector_field_return.rs"]
 mod vector_field_return;
+#[path = "values/vector_large_fixed.rs"]
+mod vector_large_fixed;
 #[path = "values/vector_matrix.rs"]
 mod vector_matrix;

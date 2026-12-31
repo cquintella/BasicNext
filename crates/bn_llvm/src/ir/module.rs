@@ -40,9 +40,32 @@ pub(crate) trait DebugScopes {
     fn location(&mut self, line: u32, column: u32, scope: MdRef) -> MdRef;
 }
 
+/// `%dest = call i32 @bn_rt_stack_check(%frame, bytes)`: `bytes`, the largest frame
+/// of `callees`, is known only when each of them is emitted
+/// ([`LlvmModule::resolve_frames`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct StackCheck {
+    dest: String,
+    frame: LlvmOperand,
+    pub(super) callees: Vec<String>,
+    pub(super) bytes: usize,
+}
+
+impl StackCheck {
+    fn entry(&self) -> InstructionEntry {
+        let bytes = LlvmOperand::uint(u64::try_from(self.bytes).unwrap_or(u64::MAX));
+        let arguments = vec![(LlvmType::Ptr, self.frame.clone()), (LlvmType::I64, bytes)];
+        let call = LlvmInst::call(LlvmType::I32, STACK_CHECK, arguments);
+        InstructionEntry::assign(self.dest.clone(), call)
+    }
+}
+
+/// The runtime function a [`StackCheck`] calls.
+const STACK_CHECK: &str = "bn_rt_stack_check";
+
 /// One piece of a module, in emission order.
 #[derive(Clone, Debug, PartialEq)]
-enum Piece {
+pub(super) enum Piece {
     /// A typed instruction, rendered on its own line.
     Instruction(InstructionEntry),
     /// The label that starts a basic block.
@@ -75,6 +98,8 @@ enum Piece {
     /// The allocas of a function, at the top of its entry block; it fills as
     /// the body is lowered, without moving the pieces after it.
     EntryAllocas(Vec<InstructionEntry>),
+    /// The stack check of a call.
+    StackCheck(StackCheck),
 }
 
 impl fmt::Display for Piece {
@@ -88,6 +113,7 @@ impl fmt::Display for Piece {
             Self::Function(function) => write!(f, "{function}"),
             Self::FunctionStart(function) => writeln!(f, "{}", function.header()),
             Self::FunctionEnd => writeln!(f, "}}"),
+            Self::StackCheck(check) => writeln!(f, "{}", check.entry()),
             Self::Blank => writeln!(f),
             Self::Comment(text) => writeln!(f, "; {text}"),
             Self::DebugFunction { .. } | Self::DebugLocation { .. } => Ok(()),
@@ -101,7 +127,7 @@ impl fmt::Display for Piece {
 /// An LLVM module under construction. Its rendering is the `.ll` text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct LlvmModule {
-    pieces: Vec<Piece>,
+    pub(super) pieces: Vec<Piece>,
     /// The last number `fresh_tag` returned.
     tags: usize,
     /// The index of the open function's `EntryAllocas` piece.
@@ -133,7 +159,7 @@ impl LlvmModule {
                     self.open_entry();
                     return;
                 }
-                Piece::Instruction(_) => self.open_entry(),
+                Piece::Instruction(_) | Piece::StackCheck(_) => self.open_entry(),
                 _ => {}
             }
         }
@@ -166,6 +192,17 @@ impl LlvmModule {
             Some(Piece::EntryAllocas(entries)) => entries.push(entry),
             _ => self.append(Piece::Instruction(entry)),
         }
+    }
+
+    /// `%dest`: not zero when the stack left below `frame` cannot hold the frame
+    /// of any function of `callees`.
+    pub(crate) fn stack_check(&mut self, dest: &str, frame: LlvmOperand, callees: Vec<String>) {
+        self.append(Piece::StackCheck(StackCheck {
+            dest: dest.to_owned(),
+            frame,
+            callees,
+            bytes: 0,
+        }));
     }
 
     /// Declares a function if not already declared.
@@ -301,6 +338,7 @@ impl LlvmModule {
         for piece in &self.pieces {
             match piece {
                 Piece::Instruction(entry) => record_globals(&entry.inst, &mut names),
+                Piece::StackCheck(check) => record_globals(&check.entry().inst, &mut names),
                 Piece::Function(function) => {
                     for block in &function.blocks {
                         for entry in &block.instructions {
@@ -358,6 +396,14 @@ impl LlvmModule {
                 Piece::Instruction(entry) => match scope {
                     Some((_, location)) => {
                         let _ = writeln!(out, "{}", entry.clone().with_dbg(location.0));
+                    }
+                    None => {
+                        let _ = write!(out, "{piece}");
+                    }
+                },
+                Piece::StackCheck(check) => match scope {
+                    Some((_, location)) => {
+                        let _ = writeln!(out, "{}", check.entry().with_dbg(location.0));
                     }
                     None => {
                         let _ = write!(out, "{piece}");

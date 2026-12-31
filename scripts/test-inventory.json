@@ -688,6 +688,8 @@
     "bn_core_config::rlib/bn_core_config::tests::documents_past_the_bound_or_outside_utf8_toml_are_refused",
     "bn_core_config::rlib/bn_core_config::tests::registry_reads_literal_keys_and_updates_keep_comments",
     "bn_core_config::rlib/bn_core_config::tests::registry_updates_past_the_bound_are_refused",
+    "bn_llvm::lib/bn_llvm::ir::frames::tests::a_check_counts_the_largest_frame_it_may_enter_even_one_emitted_later",
+    "bn_core_config::rlib/bn_core_config::tests::the_program_stack_has_a_default_and_two_bounds",
     "bn_core_memory::lib/bn_core_memory::tests::a_count_up_to_the_largest_integer_is_made",
     "bn_core_memory::lib/bn_core_memory::tests::a_zero_element_size_is_made",
     "bn_core_memory::lib/bn_core_memory::tests::a_negative_count_is_invalid",
@@ -1739,6 +1741,13 @@
     "bn::test/values::string_region::a_static_holds_a_region_of_string",
     "bn::test/values::string_region::a_region_of_string_stops_as_a_numeric_one",
     "bn::test/values::string_region::a_wrong_region_of_string_is_refused",
+    "bn::test/values::vector_large_fixed::the_configuration_sizes_the_stack_of_start_and_of_tasks",
+    "bn::test/values::vector_large_fixed::a_frame_too_large_for_a_task_never_reaches_another_task",
+    "bn::test/values::vector_large_fixed::a_recursion_in_a_task_stops_that_task_in_every_mode",
+    "bn::test/values::vector_large_fixed::a_recursion_with_a_vector_in_its_frame_stops_in_every_mode",
+    "bn::test/values::vector_large_fixed::a_frame_that_does_not_fit_stops_wherever_it_is_entered_from",
+    "bn::test/values::vector_large_fixed::a_large_fixed_vector_runs_in_a_task",
+    "bn::test/values::vector_large_fixed::a_large_fixed_vector_runs_on_the_stack_of_the_program",
     "bn::test/values::vector_differential::a_planted_use_after_release_is_found"
   ],
   "matrices": [

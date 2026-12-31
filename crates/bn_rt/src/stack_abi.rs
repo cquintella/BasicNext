@@ -9,31 +9,106 @@
 //! `STACK_OVERFLOW` instead of a crash. The bounds come from the operating
 //! system, once per thread (`ASYNC` workers have stacks of their own).
 
-use std::cell::Cell;
+use std::{cell::Cell, ffi::c_void, sync::atomic::AtomicPtr};
 
 /// Stack left below the frame when the check trips: room for the
 /// `STACK_OVERFLOW` report.
 const STACK_MARGIN: usize = 256 * 1024;
 
+/// The same on a program thread, which has it beyond `program.stack_bytes`; `bni`
+/// needs more than a compiled program for one more call and the report.
+const PROGRAM_STACK_MARGIN: usize = 8 * 1024 * 1024;
+
+/// Exit status of a program whose thread did not start.
+const PROGRAM_NOT_RUN: i32 = 2;
+
 thread_local! {
+    /// The stack BN calls may use on this program thread.
+    static PROGRAM_STACK: Cell<Option<usize>> = const { Cell::new(None) };
     /// The lowest frame address a BN call may start from on this thread;
     /// `0` until computed.
     static LIMIT: Cell<usize> = const { Cell::new(0) };
 }
 
-/// `1` when a BN call from `frame` would exhaust the stack, else `0`. The
-/// stack grows down on every native target `bnc` emits for.
+/// `1` when a BN call from `frame` to a function whose own frame has `bytes`
+/// bytes would exhaust the stack, else `0`. The stack grows down on every native
+/// target `bnc` emits for.
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
-pub extern "C" fn bn_rt_stack_check(frame: *const u8) -> i32 {
+pub extern "C" fn bn_rt_stack_check(frame: *const u8, bytes: usize) -> i32 {
     let limit = LIMIT.with(|limit| {
         if limit.get() == 0 {
+            let margin = program_stack().map_or(STACK_MARGIN, |_| PROGRAM_STACK_MARGIN);
             // `1` when the bounds are unknown: no frame is below it.
-            limit.set(stack_low().map_or(1, |low| low.saturating_add(STACK_MARGIN)));
+            limit.set(stack_low().map_or(1, |low| low.saturating_add(margin)));
         }
         limit.get()
     });
-    i32::from((frame as usize) < limit)
+    i32::from((frame as usize).saturating_sub(bytes) < limit)
+}
+
+/// The stack of `Start` and of each task. An invalid configuration gives the
+/// default: the policy check of the program reports it before `Start`.
+fn program_stack_bytes() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        crate::policy::load_startup().map_or(
+            bn_core_config::DEFAULT_PROGRAM_STACK_BYTES,
+            |(config, ..)| config.program_stack_bytes,
+        )
+    })
+}
+
+/// The stack BN calls may use on the running thread, when it is a program
+/// thread ([`spawn_program_thread`]).
+#[must_use]
+pub fn program_stack() -> Option<usize> {
+    PROGRAM_STACK.with(Cell::get)
+}
+
+/// Runs `run` on a new thread whose BN calls may use `program.stack_bytes`
+/// (0.7.md, "Program stack"): that of `Start` and those of the tasks, under `bni`
+/// and in a compiled program.
+///
+/// # Errors
+///
+/// The system's error when the thread cannot be created.
+pub fn spawn_program_thread<T: Send + 'static>(
+    name: String,
+    run: impl FnOnce() -> T + Send + 'static,
+) -> std::io::Result<std::thread::JoinHandle<T>> {
+    let bytes = program_stack_bytes();
+    std::thread::Builder::new()
+        .name(name)
+        .stack_size(bytes.saturating_add(PROGRAM_STACK_MARGIN))
+        .spawn(move || {
+            PROGRAM_STACK.with(|stack| stack.set(Some(bytes)));
+            run()
+        })
+}
+
+/// Runs `start`, the whole compiled program, on a program thread and gives its
+/// exit status. The stack of the first thread is the choice of the system.
+#[allow(unsafe_code)] // C ABI export.
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_program_run(
+    start: extern "C" fn(i32, *mut c_void) -> i32,
+    count: i32,
+    arguments: *mut c_void,
+) -> i32 {
+    crate::ffi_boundary_abi::guarded(PROGRAM_NOT_RUN, || {
+        let arguments = AtomicPtr::new(arguments);
+        let run = move || start(count, arguments.into_inner());
+        match spawn_program_thread("bn-start".into(), run) {
+            Ok(program) => program.join().unwrap_or(PROGRAM_NOT_RUN),
+            Err(error) => {
+                let values: [(&str, &dyn std::fmt::Display); 1] = [("error", &error)];
+                let text = bn_catalog::fill("memory", "program.thread_refused", &values);
+                crate::trap_abi::write_report(&text);
+                PROGRAM_NOT_RUN
+            }
+        }
+    })
 }
 
 /// The lowest address of the running thread's stack.

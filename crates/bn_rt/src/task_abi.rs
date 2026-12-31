@@ -330,27 +330,25 @@ impl CoreTaskPool {
         let mut workers = 0;
         for index in 0..count {
             let worker_queue = Arc::clone(&queue);
-            let started = std::thread::Builder::new()
-                .name(format!("bn-core-task-{index}"))
-                .spawn(move || {
-                    for _ in 0..usize::MAX {
-                        let job = {
-                            let (lock, condvar) = &*worker_queue;
-                            let mut guard = lock
-                                .lock()
+            let started = crate::spawn_program_thread(format!("bn-core-task-{index}"), move || {
+                for _ in 0..usize::MAX {
+                    let job = {
+                        let (lock, condvar) = &*worker_queue;
+                        let mut guard = lock
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        while guard.is_empty() {
+                            guard = condvar
+                                .wait(guard)
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            while guard.is_empty() {
-                                guard = condvar
-                                    .wait(guard)
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            }
-                            guard.pop_front()
-                        };
-                        if let Some(job) = job {
-                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
                         }
+                        guard.pop_front()
+                    };
+                    if let Some(job) = job {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
                     }
-                });
+                }
+            });
             if started.is_ok() {
                 workers += 1;
             }

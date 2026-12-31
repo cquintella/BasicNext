@@ -108,18 +108,19 @@ impl Nest<'_> {
     }
 
     /// The default value `v{destination}`: a vector of zero elements (the
-    /// scalar default payload for `STRING` and `TIMEZONE`) in a storage block
-    /// of its own.
+    /// scalar default payload for `STRING` and `TIMEZONE`) in the storage of its
+    /// binding, or a block of its own.
     pub(crate) fn emit_default(
         &self,
         text: &mut crate::ir::LlvmModule,
-        destination: u32,
-        element: &Type,
+        module: &bn_ir::Module,
+        destination: bn_ir::ValueId,
+        (ty, element): (&Type, &Type),
         state: &mut crate::EmissionState,
     ) {
         let storage = self.storage();
-        let base = O::reg(format!("vecdefault{destination}"));
-        text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
+        let base = crate::direct_defaults::storage(text, module, destination, ty, &storage, state);
+        let destination = destination.0;
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
         if crate::type_names::is_net_endpoint_type(element) {
