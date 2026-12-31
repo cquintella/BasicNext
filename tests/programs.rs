@@ -104,6 +104,8 @@ mod narrowing;
 mod native_handle_interface;
 #[path = "programs/nesting_limits.rs"]
 mod nesting_limits;
+#[path = "programs/opaque_widening.rs"]
+mod opaque_widening;
 #[path = "programs/parity.rs"]
 mod parity;
 #[path = "programs/parity_regressions.rs"]

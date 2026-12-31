@@ -127,25 +127,60 @@ fn opaque_code(text: &mut crate::ir::LlvmModule, name: &str, payload: &LlvmOpera
 }
 
 /// The member of `to` that holds `from`: the same member, the numeric member
-/// a literal takes, or the opaque pointer a typed pointer widens to.
+/// a literal takes, the pointer member with the same code, or the opaque
+/// pointer a typed pointer widens to.
 fn target_member(from: &Type, to: &[Type]) -> Type {
     let stored = stored_member(from, to);
-    if to.contains(stored) {
+    if to.contains(stored) || !matches!(from, Type::Pointer { .. }) {
         return stored.clone();
     }
-    if matches!(from, Type::Pointer { .. })
-        && let Some(opaque) = to
-            .iter()
-            .find(|member| crate::layout::opaque_pointer_member(member))
-    {
-        return opaque.clone();
-    }
-    stored.clone()
+    to.iter()
+        .find(|member| member_code(member) == member_code(from))
+        .or_else(|| {
+            to.iter()
+                .find(|member| crate::layout::opaque_pointer_member(member))
+        })
+        .unwrap_or(stored)
+        .clone()
+}
+
+/// The code of the element a typed pointer region holds.
+fn region_element_code(pointer: &Type) -> LlvmOperand {
+    let code = match pointer {
+        Type::Pointer { element, .. } => member_code(element),
+        _ => None,
+    };
+    LlvmOperand::int(i64::from(code.unwrap_or(0)))
+}
+
+/// The general value `{ tag, pointer, payload }`, in `%{name}`.
+fn assemble(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    tag: LlvmOperand,
+    pointer: LlvmOperand,
+    payload: LlvmOperand,
+) -> LlvmOperand {
+    let with_tag = format!("{name}_withtag");
+    let with_pointer = format!("{name}_withptr");
+    text.assign(
+        &with_tag,
+        LlvmInst::insert(layout(), LlvmOperand::undef(), I32, tag, 0),
+    );
+    text.assign(
+        &with_pointer,
+        LlvmInst::insert(layout(), LlvmOperand::reg(&with_tag), Ptr, pointer, 1),
+    );
+    text.assign(
+        name,
+        LlvmInst::insert(layout(), LlvmOperand::reg(&with_pointer), I64, payload, 2),
+    );
+    LlvmOperand::reg(name)
 }
 
 /// One general alternative widens into another unchanged when every member
-/// code is kept. A typed pointer region that becomes `POINTER TO VOID` instead
-/// rewrites its tag and packs the element code with the length.
+/// code is kept. Each typed pointer member that `to` holds only as `POINTER TO
+/// VOID` takes the opaque tag, and its element code joins the length.
 fn widen_general_general(
     text: &mut crate::ir::LlvmModule,
     name: &str,
@@ -153,86 +188,56 @@ fn widen_general_general(
     from: &[Type],
     to: &[Type],
 ) -> LlvmOperand {
+    let Some(opaque) = to
+        .iter()
+        .find(|member| crate::layout::opaque_pointer_member(member))
+    else {
+        return operand;
+    };
     let reg = |suffix: &str| format!("{name}_{suffix}");
-    let (Some(source_pointer), Some(opaque_target)) = (
-        from.iter()
-            .find(|member| matches!(member, Type::Pointer { .. })),
-        to.iter()
-            .find(|member| crate::layout::opaque_pointer_member(member)),
-    ) else {
-        return operand;
-    };
-    if crate::layout::opaque_pointer_member(source_pointer) {
-        return operand;
-    }
-    let source_code = match source_pointer {
-        Type::Pointer { element, .. } => member_code(element).unwrap_or(0),
-        _ => 0,
-    };
     text.assign(reg("tag"), LlvmInst::extract(layout(), operand.clone(), 0));
     text.assign(reg("ptr"), LlvmInst::extract(layout(), operand.clone(), 1));
     text.assign(reg("payload"), LlvmInst::extract(layout(), operand, 2));
-    text.assign(
-        reg("source"),
-        LlvmInst::icmp(
-            ICmpCond::Eq,
-            I32,
-            LlvmOperand::reg(reg("tag")),
-            tag(source_pointer),
-        ),
-    );
-    let source_payload = LlvmOperand::reg(reg("payload"));
-    let source_length = opaque_length(text, &reg("region"), &source_payload);
-    let packed = pack_region_payload(
+    let held = LlvmOperand::reg(reg("tag"));
+    let mut new_tag = held.clone();
+    let mut new_payload = LlvmOperand::reg(reg("payload"));
+    for (index, source) in from
+        .iter()
+        .filter(|member| matches!(member, Type::Pointer { .. }))
+        .filter(|member| {
+            !to.iter()
+                .any(|kept| member_code(kept) == member_code(member))
+        })
+        .enumerate()
+    {
+        let step = |suffix: &str| reg(&format!("{suffix}{index}"));
+        text.assign(
+            step("source"),
+            LlvmInst::icmp(ICmpCond::Eq, I32, held.clone(), tag(source)),
+        );
+        let is_source = LlvmOperand::reg(step("source"));
+        let payload = LlvmOperand::reg(reg("payload"));
+        let length = opaque_length(text, &step("region"), &payload);
+        let packed =
+            pack_region_payload(text, &step("region"), length, region_element_code(source));
+        text.assign(
+            step("newtag"),
+            LlvmInst::select(is_source.clone(), I32, tag(opaque), new_tag),
+        );
+        text.assign(
+            step("newpayload"),
+            LlvmInst::select(is_source, I64, packed, new_payload),
+        );
+        new_tag = LlvmOperand::reg(step("newtag"));
+        new_payload = LlvmOperand::reg(step("newpayload"));
+    }
+    assemble(
         text,
-        &reg("region"),
-        source_length,
-        LlvmOperand::int(i64::from(source_code)),
-    );
-    text.assign(
-        reg("newtag"),
-        LlvmInst::select(
-            LlvmOperand::reg(reg("source")),
-            I32,
-            tag(opaque_target),
-            LlvmOperand::reg(reg("tag")),
-        ),
-    );
-    text.assign(
-        reg("newpayload"),
-        LlvmInst::select(LlvmOperand::reg(reg("source")), I64, packed, source_payload),
-    );
-    text.assign(
-        reg("withtag"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::undef(),
-            I32,
-            LlvmOperand::reg(reg("newtag")),
-            0,
-        ),
-    );
-    text.assign(
-        reg("withptr"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("withtag")),
-            Ptr,
-            LlvmOperand::reg(reg("ptr")),
-            1,
-        ),
-    );
-    text.assign(
         name,
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("withptr")),
-            I64,
-            LlvmOperand::reg(reg("newpayload")),
-            2,
-        ),
-    );
-    LlvmOperand::reg(name)
+        new_tag,
+        LlvmOperand::reg(reg("ptr")),
+        new_payload,
+    )
 }
 
 /// Converts `operand`, of type `from`, into the general alternative `to`.
@@ -256,7 +261,7 @@ pub(crate) fn wrap(
         return widen_general_general(text, name, operand, from_members, to);
     }
     if let Type::Alternative(members) = from {
-        return widen_dedicated(text, name, operand, from, members);
+        return widen_dedicated(text, name, operand, from, members, to);
     }
     let member = target_member(from, to);
     let member = &member;
@@ -412,19 +417,7 @@ pub(crate) fn wrap(
         );
         tag_value = LlvmOperand::reg(reg("eoftag"));
     }
-    text.assign(
-        reg("tag"),
-        LlvmInst::insert(layout(), LlvmOperand::undef(), I32, tag_value, 0),
-    );
-    text.assign(
-        reg("ptr"),
-        LlvmInst::insert(layout(), LlvmOperand::reg(reg("tag")), Ptr, pointer, 1),
-    );
-    text.assign(
-        name,
-        LlvmInst::insert(layout(), LlvmOperand::reg(reg("ptr")), I64, payload, 2),
-    );
-    LlvmOperand::reg(name)
+    assemble(text, name, tag_value, pointer, payload)
 }
 
 /// `%v{destination}` = the default of a general alternative: the default of
@@ -478,6 +471,7 @@ fn widen_dedicated(
     operand: LlvmOperand,
     from: &Type,
     members: &[Type],
+    to: &[Type],
 ) -> LlvmOperand {
     let reg = |suffix: &str| format!("{name}_{suffix}");
     let source = llvm_type(from).expect("validated dedicated layout");
@@ -527,83 +521,7 @@ fn widen_dedicated(
         return LlvmOperand::reg(name);
     }
     if source == crate::layout::vector_ty() {
-        // `POINTER TO T[] OR NULL` (`{ ptr, i32 }`): a null pointer means
-        // `NULL`; otherwise the region member holds the pointer and its length.
-        let pointer_member = members
-            .iter()
-            .find(|member| region_member(member))
-            .expect("a general alternative widened from a region has its pointer member");
-        let unit = members
-            .iter()
-            .find(|member| **member == Type::Null)
-            .expect("a nullable region widens to an alternative with NULL");
-        text.assign(
-            reg("pointer"),
-            LlvmInst::extract(source.clone(), operand.clone(), 0),
-        );
-        text.assign(reg("length"), LlvmInst::extract(source, operand, 1));
-        text.assign(
-            reg("null"),
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                Ptr,
-                LlvmOperand::reg(reg("pointer")),
-                LlvmOperand::null(),
-            ),
-        );
-        text.assign(
-            reg("tag"),
-            LlvmInst::select(
-                LlvmOperand::reg(reg("null")),
-                I32,
-                tag(unit),
-                tag(pointer_member),
-            ),
-        );
-        text.assign(
-            reg("length64"),
-            LlvmInst::cast(CastOp::ZExt, I32, LlvmOperand::reg(reg("length")), I64),
-        );
-        text.assign(
-            reg("payload"),
-            LlvmInst::select(
-                LlvmOperand::reg(reg("null")),
-                I64,
-                LlvmOperand::int(0),
-                LlvmOperand::reg(reg("length64")),
-            ),
-        );
-        text.assign(
-            reg("withtag"),
-            LlvmInst::insert(
-                layout(),
-                LlvmOperand::undef(),
-                I32,
-                LlvmOperand::reg(reg("tag")),
-                0,
-            ),
-        );
-        text.assign(
-            reg("withptr"),
-            LlvmInst::insert(
-                layout(),
-                LlvmOperand::reg(reg("withtag")),
-                Ptr,
-                LlvmOperand::reg(reg("pointer")),
-                1,
-            ),
-        );
-        text.assign(
-            name,
-            LlvmInst::insert(
-                layout(),
-                LlvmOperand::reg(reg("withptr")),
-                I64,
-                LlvmOperand::reg(reg("payload")),
-                2,
-            ),
-        );
-        return LlvmOperand::reg(name);
+        return widen_nullable_region(text, name, operand, members, to);
     }
     if source == crate::layout::status_pointer_ty() || source == crate::layout::status_endpoint_ty()
     {
@@ -733,37 +651,72 @@ fn widen_dedicated(
         reg("tag"),
         LlvmInst::select(LlvmOperand::reg(reg("error")), I32, tag(error), value_tag),
     );
+    assemble(
+        text,
+        name,
+        LlvmOperand::reg(reg("tag")),
+        LlvmOperand::reg(reg("pointer")),
+        LlvmOperand::reg(reg("payload")),
+    )
+}
+
+/// Widens `POINTER TO T[] OR NULL` (`{ ptr, i32 }`): a null pointer means `NULL`; otherwise the
+/// pointer member of `to` holds the pointer and its length, with the element
+/// code when that member is opaque.
+fn widen_nullable_region(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    operand: LlvmOperand,
+    members: &[Type],
+    to: &[Type],
+) -> LlvmOperand {
+    let source = crate::layout::vector_ty();
+    let reg = |suffix: &str| format!("{name}_{suffix}");
+    let pointer = members
+        .iter()
+        .find(|member| matches!(member, Type::Pointer { .. }))
+        .expect("a general alternative widened from a region has its pointer member");
+    let target = target_member(pointer, to);
     text.assign(
-        reg("withtag"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::undef(),
-            I32,
-            LlvmOperand::reg(reg("tag")),
-            0,
-        ),
+        reg("pointer"),
+        LlvmInst::extract(source.clone(), operand.clone(), 0),
     );
+    text.assign(reg("length"), LlvmInst::extract(source, operand, 1));
     text.assign(
-        reg("withptr"),
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("withtag")),
+        reg("null"),
+        LlvmInst::icmp(
+            ICmpCond::Eq,
             Ptr,
             LlvmOperand::reg(reg("pointer")),
-            1,
+            LlvmOperand::null(),
         ),
+    );
+    let is_null = LlvmOperand::reg(reg("null"));
+    let length = LlvmOperand::reg(reg("length"));
+    let held = if crate::layout::opaque_pointer_member(&target) {
+        pack_region_payload(text, &reg("region"), length, region_element_code(pointer))
+    } else {
+        text.assign(
+            reg("length64"),
+            LlvmInst::cast(CastOp::ZExt, I32, length, I64),
+        );
+        LlvmOperand::reg(reg("length64"))
+    };
+    text.assign(
+        reg("tag"),
+        LlvmInst::select(is_null.clone(), I32, tag(&Type::Null), tag(&target)),
     );
     text.assign(
-        name,
-        LlvmInst::insert(
-            layout(),
-            LlvmOperand::reg(reg("withptr")),
-            I64,
-            LlvmOperand::reg(reg("payload")),
-            2,
-        ),
+        reg("payload"),
+        LlvmInst::select(is_null, I64, LlvmOperand::int(0), held),
     );
-    LlvmOperand::reg(name)
+    assemble(
+        text,
+        name,
+        LlvmOperand::reg(reg("tag")),
+        LlvmOperand::reg(reg("pointer")),
+        LlvmOperand::reg(reg("payload")),
+    )
 }
 
 /// Widening from a general alternative into one with the dedicated

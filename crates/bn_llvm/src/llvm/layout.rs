@@ -400,6 +400,7 @@ pub(crate) enum AlternativeLayout {
     /// `{ i32 tag, ptr, i64 }`: every other form (`general_alternative.rs`).
     General,
     /// `{ ptr, i32 }`: `POINTER TO T OR NULL`, the region, null for `NULL`.
+    /// `POINTER TO VOID OR NULL` is `General`.
     Region,
 }
 
@@ -427,11 +428,13 @@ impl AlternativeLayout {
             || integer_eof_or_error(members)
             || imported_or_error(members)
             || opaque_or_error(members);
+        // `POINTER TO VOID OR NULL` takes the general layout, which keeps the
+        // element code of the allocation.
         let region = members.len() == 2
             && members.contains(&Type::Null)
-            && members
-                .iter()
-                .any(|member| matches!(member, Type::Pointer { .. }));
+            && members.iter().any(|member| {
+                matches!(member, Type::Pointer { .. }) && !opaque_pointer_member(member)
+            });
         Some(if sentinel {
             Self::Sentinel
         } else if status {
