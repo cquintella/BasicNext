@@ -187,6 +187,7 @@ msg.weak_requires_named_type = expected a class type name after WEAK
 msg.pointer_requires_to = expected TO after POINTER
 msg.pointer_element_expected = expected a type name after POINTER TO
 msg.pointer_dimension_literal = POINTER length must be an integer literal or empty []
+msg.vector_dimension_overflow = vector dimension does not fit INTEGER
 msg.pointer_single_dimension = POINTER accepts at most one length bracket
 msg.function_type_open_paren = expected '(' after FUNCTION in function type
 msg.function_type_close_paren = expected ')' to close FUNCTION type parameters

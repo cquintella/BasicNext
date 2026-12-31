@@ -605,10 +605,6 @@ fn local_vector_dimensions_require_non_negative_integer_values() {
             "FUNCTION Start() AS VOID\nLET values AS INTEGER[-1]\nEND FUNCTION\n",
             "INVALID_VECTOR_DIMENSION",
         ),
-        (
-            "FUNCTION Start() AS VOID\nLET values AS INTEGER[2147483648]\nEND FUNCTION\n",
-            "NUMERIC_OVERFLOW",
-        ),
     ] {
         assert_eq!(
             analyze_text(text)

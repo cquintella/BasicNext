@@ -161,8 +161,8 @@ fn assemble(
     pointer: LlvmOperand,
     payload: LlvmOperand,
 ) -> LlvmOperand {
-    let with_tag = format!("{name}_withtag");
-    let with_pointer = format!("{name}_withptr");
+    let with_tag = format!("{name}_general_tag");
+    let with_pointer = format!("{name}_general_ptr");
     text.assign(
         &with_tag,
         LlvmInst::insert(layout(), LlvmOperand::undef(), I32, tag, 0),

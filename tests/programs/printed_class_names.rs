@@ -29,6 +29,11 @@ EXPORT CLASS PrivateKey EXTENDS Thing
     PUBLIC FUNCTION CONSTRUCTOR()
     END FUNCTION
 END CLASS
+
+EXPORT CLASS Address
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
 ";
 
 const PROGRAM: &str = r"IMPORT Shapes AS Shapes
@@ -90,17 +95,21 @@ Point
 
 #[test]
 fn printed_class_names_are_the_same_in_every_mode() {
-    let directory = support::TestDir::new("printed-class-names").expect("create directory");
+    assert_prints("printed-class-names", PROGRAM, OUTPUT);
+}
+
+fn assert_prints(label: &str, program: &str, expected: &str) {
+    let directory = support::TestDir::new(label).expect("create directory");
     fs::write(directory.join("Shapes.bn"), SHAPES).expect("write the module");
     let source = directory.join("main.bn");
-    fs::write(&source, PROGRAM).expect("write the program");
+    fs::write(&source, program).expect("write the program");
     let artifact = directory.join(format!("main{EXE_SUFFIX}"));
     let prints = |mode: &str, command: &mut Command| {
         let output = support::run(command, None, TIME_LIMIT).expect("run");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{mode}: {stderr}");
         let stdout = String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n");
-        assert_eq!(stdout, OUTPUT, "{mode}");
+        assert_eq!(stdout, expected, "{mode}");
     };
     prints("bni", support::bni().arg("run").arg(&source));
     for options in [&[][..], &["--dynamic-libraries"]] {
@@ -111,4 +120,65 @@ fn printed_class_names_are_the_same_in_every_mode() {
         assert!(output.status.success(), "bnc {options:?}: {stderr}");
         prints(&format!("bnc {options:?}"), &mut Command::new(&artifact));
     }
+}
+
+/// Values that native code holds as a pointer without a class header, and an
+/// imported class with the name of a `HOST.Net` type, which has one.
+const HEADERLESS: &str = r#"IMPORT HOST.Exec AS Exec
+IMPORT Shapes AS Shapes
+
+INTERFACE Named
+    FUNCTION Name() AS STRING
+END INTERFACE
+
+CLASS Dog IMPLEMENTS Named
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Name() AS STRING
+        RETURN "dog"
+    END FUNCTION
+END CLASS
+
+FUNCTION Maybe(result AS Exec.Result) AS Exec.Result OR NULL
+    RETURN result
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET zone AS TIMEZONE
+    LET maybeZone AS TIMEZONE OR NULL = zone
+    PRINT zone, maybeZone
+    maybeZone = NULL
+    PRINT maybeZone
+    LET result AS Exec.Result OR Error = Exec.Run("{program}", ["--version"])
+    PRINT result
+    IF result IS Exec.Result THEN
+        PRINT result, Maybe(result)
+    END IF
+    LET animal AS Named = NEW Dog()
+    LET maybeAnimal AS Named OR NULL = animal
+    PRINT animal, maybeAnimal
+    LET address AS Shapes.Address = NEW Shapes.Address()
+    LET maybeAddress AS Shapes.Address OR NULL = address
+    PRINT address, maybeAddress
+END FUNCTION
+"#;
+
+const HEADERLESS_OUTPUT: &str = "\
+UTC UTC
+NULL
+HOST.Exec.Result
+HOST.Exec.Result HOST.Exec.Result
+Dog Dog
+Address Address
+";
+
+#[test]
+fn printed_values_without_a_class_header_are_not_read_as_objects() {
+    let program = support::executable_path("bni");
+    let program = program.to_string_lossy().replace('\\', "\\\\");
+    assert_prints(
+        "printed-headerless",
+        &HEADERLESS.replace("{program}", &program),
+        HEADERLESS_OUTPUT,
+    );
 }

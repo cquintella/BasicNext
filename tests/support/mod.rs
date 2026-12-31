@@ -77,7 +77,7 @@ pub fn assert_all_print(label: &str, program: &str, expected: &str) {
 
 /// Checks that the program prints `expected` and then stops with `code` in the
 /// interpreter and both compiled execution modes.
-#[allow(dead_code)] // not every test target has a program that stops
+#[allow(dead_code, reason = "not every test target has a program that stops")]
 pub fn assert_all_stop(label: &str, program: &str, expected: &str, code: &str) {
     in_every_mode(label, program, |how, output| {
         output.accept_expected_status();

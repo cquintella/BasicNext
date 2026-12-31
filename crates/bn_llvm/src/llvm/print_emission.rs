@@ -385,41 +385,103 @@ pub(crate) fn type_name_global(name: &str) -> String {
     format!("@.bn_typename_{hex}")
 }
 
-/// The C string of an object's runtime class: the pointer in the object
-/// header (`@.bn_cls_*`) points at the descriptor's class name.
-fn object_class_pointer(
-    text: &mut crate::ir::LlvmModule,
-    object: LlvmOperand,
-    count: usize,
-) -> LlvmOperand {
-    let name = format!("objclass{count}");
-    text.assign(&name, LlvmInst::load(LlvmType::Ptr, object));
-    LlvmOperand::reg(name)
+/// What `PRINT` writes for a value of a declared or host type.
+enum PrintedName {
+    /// The class in the object's header (`@.bn_cls_*`), read when it runs.
+    ObjectClass,
+    /// The name of the type: the value holds no class name.
+    Fixed(String),
 }
 
-/// Prints the runtime class of `object`, or `static_label` when the value has
-/// no runtime class (a `STRUCT`).
-fn print_object_class(
+/// How `PRINT` names a value of type `ty`, or `None` for a type printed by its
+/// value. Only a class, an interface and a library handle have a header; any
+/// other pointer (a `HOST.Exec.Result`) must not be read as one.
+fn printed_name(module: &Module, ty: &Type) -> Option<PrintedName> {
+    let (Type::Named(name) | Type::ImportedNamed { name, .. }) = ty else {
+        return None;
+    };
+    if is_struct_type(module, ty) {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        return Some(PrintedName::Fixed(short.into()));
+    }
+    if crate::arc::is_class_type(module, ty)
+        || crate::type_names::is_interface_type(module, ty)
+        || crate::type_names::boxed_library_handle_class(module, ty).is_some()
+    {
+        return Some(PrintedName::ObjectClass);
+    }
+    let by_value = matches!(ty, Type::Named(name) if matches!(
+        name.as_str(),
+        "DATE" | "TIME" | "TIMEZONE" | "Error" | "VOID"
+    ));
+    (!by_value && llvm_type(ty) == Some(LlvmType::Ptr)).then(|| PrintedName::Fixed(name.clone()))
+}
+
+fn print_name(
     text: &mut crate::ir::LlvmModule,
     object: LlvmOperand,
-    count: usize,
-    static_label: Option<&str>,
-    dest: String,
+    name: PrintedName,
+    state: &mut EmissionState,
 ) {
-    let args = if let Some(label) = static_label {
-        let name_sym = print_emission::type_name_global(label);
-        vec![
-            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_str")),
-            (LlvmType::Ptr, LlvmOperand::global(&name_sym)),
-        ]
-    } else {
-        let target = object_class_pointer(text, object, count);
-        vec![
-            (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_class")),
-            (LlvmType::Ptr, target),
-        ]
+    let count = state.print_count;
+    let (format, argument) = match name {
+        PrintedName::Fixed(name) => (".bn_fmt_str", LlvmOperand::global(type_name_global(&name))),
+        PrintedName::ObjectClass => {
+            let class = format!("objclass{count}");
+            text.assign(&class, LlvmInst::load(LlvmType::Ptr, object));
+            (".bn_fmt_class", LlvmOperand::reg(class))
+        }
     };
-    print_text_call(text, dest, args);
+    let args = vec![
+        (LlvmType::Ptr, LlvmOperand::global(format)),
+        (LlvmType::Ptr, argument),
+    ];
+    print_text_call(text, format!("print{count}"), args);
+    state.print_count += 1;
+}
+
+/// `PRINT` of `member OR NULL` held as one pointer: `NULL`, or what `PRINT`
+/// writes for a value of type `member`.
+fn lower_print_nullable(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    value: ValueId,
+    member: &Type,
+    state: &mut EmissionState,
+) {
+    let own = LlvmOperand::reg(format!("v{}", value.0));
+    let count = state.print_count;
+    state.print_count += 1;
+    let is_null = format!("printnullcond{count}");
+    let null_label = format!("printnull{count}");
+    let value_label = format!("printobject{count}");
+    let join_label = format!("printjoin{count}");
+    let null = LlvmOperand::null();
+    text.assign(
+        &is_null,
+        LlvmInst::icmp(ICmpCond::Eq, LlvmType::Ptr, own.clone(), null),
+    );
+    cond_br(
+        text,
+        LlvmOperand::reg(is_null),
+        null_label.clone(),
+        value_label.clone(),
+    );
+    state.control_flow.label(text, null_label.clone());
+    let args = vec![
+        (LlvmType::Ptr, LlvmOperand::global(".bn_fmt_str")),
+        (LlvmType::Ptr, LlvmOperand::global(".bn_null")),
+    ];
+    print_text_call(text, null_label, args);
+    br(text, join_label.clone());
+    state.control_flow.label(text, value_label);
+    if let Some(name) = printed_name(module, member) {
+        print_name(text, own, name, state);
+    } else {
+        lower_print_value(text, module, value, member, state);
+    }
+    br(text, join_label.clone());
+    state.control_flow.label(text, join_label);
 }
 
 /// Defines every `@.bn_typename_<hex>` the module references.
@@ -615,104 +677,14 @@ pub(crate) fn lower_print_value(
         return;
     }
     if let Type::Alternative(alternatives) = ty
-        && alternatives.len() == 2
-        && alternatives.contains(&Type::Null)
-        && let Some(name) = alternatives.iter().find_map(|item| match item {
-            Type::Named(name) => Some(name.as_str()),
-            Type::ImportedNamed { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
+        && let [member, Type::Null] | [Type::Null, member] = alternatives.as_slice()
+        && matches!(member, Type::Named(_) | Type::ImportedNamed { .. })
     {
-        let short_name = name.rsplit('.').next().unwrap_or(name);
-        let static_label = alternatives
-            .iter()
-            .any(|item| is_struct_type(module, item))
-            .then_some(short_name);
-        let count = state.print_count;
-        let is_null = format!("printnullcond{count}");
-        text.assign(
-            &is_null,
-            LlvmInst::icmp(
-                crate::ir::ICmpCond::Eq,
-                LlvmType::Ptr,
-                own.clone(),
-                LlvmOperand::null(),
-            ),
-        );
-        let null_label = format!("printnull{count}");
-        let object_label = format!("printobject{count}");
-        let join_label = format!("printjoin{count}");
-        text.emit(LlvmInst::CondBr {
-            cond: LlvmOperand::reg(&is_null),
-            true_dest: null_label.clone(),
-            false_dest: object_label.clone(),
-        });
-        state.control_flow.label(text, null_label.clone());
-        let args = vec![
-            (LlvmType::Ptr, global(".bn_fmt_str")),
-            (LlvmType::Ptr, global(".bn_null")),
-        ];
-        print_text_call(text, null_label, args);
-        text.emit(LlvmInst::Br {
-            dest: join_label.clone(),
-        });
-        state.control_flow.label(text, object_label.clone());
-        print_object_class(text, own.clone(), count, static_label, object_label);
-        text.emit(LlvmInst::Br {
-            dest: join_label.clone(),
-        });
-        state.control_flow.label(text, join_label);
-        state.print_count += 1;
+        lower_print_nullable(text, module, value, member, state);
         return;
     }
-    if let Type::Named(name) = ty
-        && !matches!(
-            name.as_str(),
-            "DATE" | "TIME" | "TIMEZONE" | "Error" | "VOID"
-        )
-        && !name.starts_with(bn_catalog::text("llvm", "msg.host_net"))
-        && !name.starts_with("FS.")
-        && llvm_type(ty) == Some(LlvmType::Ptr)
-    {
-        let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
-        let count = state.print_count;
-        let static_label = is_struct_type(module, ty).then_some(short_name);
-        print_object_class(
-            text,
-            own.clone(),
-            count,
-            static_label,
-            format!("print{count}"),
-        );
-        state.print_count += 1;
-        return;
-    }
-    if let Type::ImportedNamed { name, .. } = ty
-        && !matches!(
-            name.as_str(),
-            "Address"
-                | "PingReply"
-                | "Error"
-                | "Addresses"
-                | "Endpoint"
-                | "TCPStream"
-                | "TCPListener"
-                | "UDPSocket"
-                | "UDPPacket"
-        )
-        && llvm_type(ty) == Some(LlvmType::Ptr)
-    {
-        let short_name = name.rsplit('.').next().unwrap_or(name.as_str());
-        let count = state.print_count;
-        let static_label = is_struct_type(module, ty).then_some(short_name);
-        print_object_class(
-            text,
-            own.clone(),
-            count,
-            static_label,
-            format!("print{count}"),
-        );
-        state.print_count += 1;
+    if let Some(name) = printed_name(module, ty) {
+        print_name(text, own, name, state);
         return;
     }
     if matches!(ty, Type::Pointer { .. }) {

@@ -82,7 +82,10 @@ impl Analyzer {
                                 if value > i128::from(i32::MAX) {
                                     return Err(error(
                                         DiagId::NUMERIC_OVERFLOW,
-                                        "vector dimension does not fit INTEGER",
+                                        bn_catalog::text(
+                                            "frontend",
+                                            "msg.vector_dimension_overflow",
+                                        ),
                                         span,
                                     ));
                                 }

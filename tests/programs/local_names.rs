@@ -7,6 +7,7 @@
 //! import of the module that has the same name: the function reads its own.
 
 use crate::support;
+use std::fmt::Write as _;
 
 const PROGRAM: &str = r#"IMPORT HOST.Console AS Console
 
@@ -78,4 +79,38 @@ const OUTPUT: &str = "n1 11 5 2\n6 6\n0\n1\n3\n2\n1\n7 8 7\n";
 #[test]
 fn local_names_hide_the_names_of_the_module() {
     support::assert_all_print("local-names", PROGRAM, OUTPUT);
+}
+
+/// The short names of the `HOST.Net` types, which are only types of the host
+/// when written with their module.
+const HOST_NAMES: [&str; 9] = [
+    "Address",
+    "Addresses",
+    "CIDR",
+    "Endpoint",
+    "PingReply",
+    "TCPListener",
+    "TCPStream",
+    "UDPPacket",
+    "UDPSocket",
+];
+
+#[test]
+fn local_classes_may_have_the_name_of_a_host_type() {
+    let mut program = String::new();
+    let mut body = String::new();
+    let mut expected = String::new();
+    for (index, name) in HOST_NAMES.iter().enumerate() {
+        write!(program,
+            "CLASS {name}\n    PUBLIC n AS INTEGER = {index}\n    PUBLIC FUNCTION CONSTRUCTOR()\n    \
+             END FUNCTION\nEND CLASS\n\n\
+             FUNCTION Keep{index}(v AS {name}) AS {name} OR NULL\n    RETURN v\nEND FUNCTION\n\n"
+        ).expect("text");
+        write!(body,
+            "    LET v{index} AS {name} = NEW {name}()\n    PRINT v{index}, Keep{index}(v{index}), v{index}.n\n"
+        ).expect("text");
+        writeln!(expected, "{name} {name} {index}").expect("text");
+    }
+    writeln!(program, "FUNCTION Start() AS VOID\n{body}END FUNCTION").expect("text");
+    support::assert_all_print("host-names", &program, &expected);
 }

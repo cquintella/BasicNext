@@ -57,28 +57,23 @@ pub(crate) fn integer_eof_or_error(alternatives: &[Type]) -> bool {
 }
 
 pub(crate) fn is_net_address_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Address" || name == "Address")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Address")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Address")
 }
 
 pub(crate) fn is_net_ping_reply_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply" || name == "PingReply")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "PingReply")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.PingReply")
 }
 
 pub(crate) fn is_net_addresses_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses" || name == "Addresses")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Addresses")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Addresses")
 }
 
 pub(crate) fn is_net_endpoint_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint" || name == "Endpoint")
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == "Endpoint")
+    matches!(ty, Type::Named(name) if name == "HOST.Net.Endpoint")
 }
 
 pub(crate) fn is_net_handle_type(ty: &Type) -> bool {
     matches!(ty, Type::Named(name) if matches!(name.as_str(), "HOST.Net.TCPStream" | "HOST.Net.TCPListener" | "HOST.Net.UDPSocket" | "HOST.Net.UDPPacket"))
-        || matches!(ty, Type::ImportedNamed { name, .. } if matches!(name.as_str(), "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"))
 }
 
 pub(crate) fn is_net_value_type(ty: &Type) -> bool {
@@ -164,12 +159,8 @@ pub(crate) fn dispatch_handle_name(name: &str) -> bool {
     )
 }
 
-/// True for `HOST.Net.CIDR`, under its full or its imported name.
 pub(crate) fn is_net_cidr_type(ty: &Type) -> bool {
-    let full = bn_catalog::text("net", "type.cidr");
-    let short = full.rsplit('.').next().unwrap_or(full);
-    matches!(ty, Type::Named(name) if name == full || name == short)
-        || matches!(ty, Type::ImportedNamed { name, .. } if name == short)
+    matches!(ty, Type::Named(name) if name == bn_catalog::text("net", "type.cidr"))
 }
 
 /// Whether `ty` is `VOID`.

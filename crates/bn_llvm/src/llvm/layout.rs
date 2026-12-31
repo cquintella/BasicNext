@@ -514,21 +514,7 @@ pub(crate) fn llvm_type(ty: &Type) -> Option<LlvmType> {
         {
             Some(handle_result_ty())
         }
-        Type::ImportedNamed { name, .. }
-            if name == "Address" || name == "PingReply" || name == "Error" =>
-        {
-            Some(handle_result_ty())
-        }
-        Type::ImportedNamed { name, .. } if name == "Addresses" => Some(status_pointer_ty()),
-        Type::ImportedNamed { name, .. } if name == "Endpoint" => Some(vector_ty()),
-        Type::ImportedNamed { name, .. }
-            if matches!(
-                name.as_str(),
-                "TCPStream" | "TCPListener" | "UDPSocket" | "UDPPacket"
-            ) =>
-        {
-            Some(handle_result_ty())
-        }
+        Type::ImportedNamed { name, .. } if name == "Error" => Some(handle_result_ty()),
         Type::ImportedNamed { name, .. } if dispatch_handle_name(name) => Some(handle_result_ty()),
         Type::ImportedTypeName { name, .. } if dispatch_handle_name(name) => {
             Some(handle_result_ty())

@@ -592,7 +592,7 @@ pub(super) fn written_length(length: &Token, span: Span) -> Result<u32, Diagnost
         .ok_or_else(|| {
             Diagnostic::single_text(
                 crate::diagnostic::DiagId::NUMERIC_OVERFLOW,
-                "vector dimension does not fit INTEGER",
+                bn_catalog::text("frontend", "msg.vector_dimension_overflow"),
                 span,
             )
         })

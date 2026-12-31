@@ -815,7 +815,6 @@ crates/bn_frontend/src/semantic/statements.rs	prose	non-INTEGER value
 crates/bn_frontend/src/semantic/statements.rs	prose	non-zero INTEGER
 crates/bn_frontend/src/semantic/statements.rs	prose	statement is unreachable after control flow leaves this path
 crates/bn_frontend/src/semantic/statements.rs	prose	the CLS or BEEP statement
-crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension does not fit INTEGER
 crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension must be a non-negative integer
 crates/bn_frontend/src/semantic/statements.rs	prose	vector dimension must be a non-negative integer
 crates/bn_frontend/src/semantic/statements.rs	prose	{kind} {target} requires an enclosing {target} loop
