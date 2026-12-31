@@ -17,6 +17,12 @@ pub(crate) fn allocation_length(arguments: &[Expression]) -> PointerLength {
     })
 }
 
+/// Whether `NEW` of `ty` makes a region, not an object (0.7.ebnf,
+/// `region-element-type`).
+pub(crate) fn makes_region(ty: &Type) -> bool {
+    matches!(ty, Type::Integer(_) | Type::Float(_) | Type::String)
+}
+
 #[must_use]
 pub(crate) fn static_len(ty: &Type) -> Option<u64> {
     if is_numeric(ty) {

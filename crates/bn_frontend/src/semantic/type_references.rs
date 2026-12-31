@@ -339,7 +339,7 @@ pub(crate) fn validate_type_reference(reference: &TypeReference) -> Result<(), D
         if alternative.name == "POINTER" && !valid_pointer_parts(&alternative.parts) {
             return Err(error(
                 DiagId::INVALID_POINTER_TYPE,
-                "POINTER must name a numeric or declared element type, optionally followed by [literal] or []",
+                bn_catalog::text("frontend", "msg.pointer_element_type"),
                 alternative.span,
             ));
         }

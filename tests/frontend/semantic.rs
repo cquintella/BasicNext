@@ -570,7 +570,7 @@ fn pointer_shapes_allocation_sizes_and_delete_targets_are_checked() {
 
     for (text, code) in [
         (
-            "FUNCTION Start() AS VOID\nLET bad AS POINTER TO STRING = NEW INTEGER\nEND FUNCTION\n",
+            "FUNCTION Start() AS VOID\nLET bad AS POINTER TO BOOLEAN = NEW INTEGER\nEND FUNCTION\n",
             "INVALID_POINTER_TYPE",
         ),
         (

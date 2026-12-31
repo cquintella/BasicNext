@@ -518,6 +518,8 @@ mod arc_ops;
 mod arc_runtime;
 #[path = "llvm/layout.rs"]
 mod layout;
+#[path = "llvm/region_runtime.rs"]
+mod region_runtime;
 #[path = "llvm/run_exits.rs"]
 mod run_exits;
 #[path = "llvm/vtables.rs"]

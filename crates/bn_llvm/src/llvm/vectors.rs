@@ -194,14 +194,22 @@ pub(crate) fn emit_allocate(
         text.assign(format!("alloclen{dest}"), wide);
         let bytes = I::binary(BinaryOp::Mul, T::I64, r("alloclen"), O::uint(elem_bytes));
         text.assign(format!("allocbytes{dest}"), bytes);
-        // Region header (core id at +8) precedes the elements so the region
+        // Region header (`REGION_HEADER_BYTES`) precedes the elements so the region
         // is counted by the ARC core as an object is.
         let header = O::uint(REGION_HEADER_BYTES);
-        let all = I::binary(BinaryOp::Add, T::I64, r("allocbytes"), header.clone());
+        let texts = region_runtime::holds_texts(element);
+        let before = if texts {
+            region_runtime::COUNT_BYTES
+        } else {
+            0
+        };
+        let extra = O::uint(REGION_HEADER_BYTES + before);
+        let all = I::binary(BinaryOp::Add, T::I64, r("allocbytes"), extra);
         text.assign(format!("allocall{dest}"), all);
         let args = vec![(T::I64, O::int(1)), (T::I64, r("allocall"))];
-        text.assign(format!("allocbase{dest}"), I::call(T::Ptr, "calloc", args));
-        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r("allocbase"), O::null());
+        let raw = if texts { "allocraw" } else { "allocbase" };
+        text.assign(format!("{raw}{dest}"), I::call(T::Ptr, "calloc", args));
+        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r(raw), O::null());
         text.assign(format!("allocnull{dest}"), failed);
         traps::emit_trap(
             text,
@@ -212,6 +220,15 @@ pub(crate) fn emit_allocate(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
             vec![("detail", memory_fact("allocation.not_reserved"))],
         );
+        if texts {
+            region_runtime::emit_new(
+                text,
+                site.state,
+                &format!("alloc{dest}"),
+                (&r(raw), &format!("allocbase{dest}")),
+                &r("alloclen"),
+            );
+        }
         let elements = I::gep(T::I8, r("allocbase"), vec![(T::I64, header)]);
         text.assign(format!("allocptr{dest}"), elements);
         emit_fat(

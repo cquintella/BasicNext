@@ -267,8 +267,8 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                     dimensions,
                 }
             ) if dimensions.len() == 1
-                && is_numeric_type(actual_element)
-                && is_numeric_type(expected_element)
+                && ((is_numeric_type(actual_element) && is_numeric_type(expected_element))
+                    || (**actual_element == Type::String && **expected_element == Type::String))
         )
 }
 

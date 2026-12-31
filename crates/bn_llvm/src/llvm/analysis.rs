@@ -733,7 +733,9 @@ fn type_contains_string(module: &Module, ty: &Type) -> bool {
         Type::String => true,
         // Two of them compare by their message.
         _ if is_error_type(ty) => true,
-        Type::Vector { element, .. } => type_contains_string(module, element),
+        Type::Vector { element, .. } | Type::Pointer { element, .. } => {
+            type_contains_string(module, element)
+        }
         Type::Alternative(members) => members.iter().any(|m| type_contains_string(module, m)),
         _ => {
             if let Some(owner) = struct_owner(module, ty) {

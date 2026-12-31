@@ -435,7 +435,7 @@ pub(crate) fn class_ir_name(ty: &Type, type_name: &str, prefix: &str) -> String 
             format!("#{}.{name}", module.0)
         }
         _ => {
-            if is_numeric_type_name(type_name) || !is_user_class_name(type_name) {
+            if matches!(ty, Type::Pointer { .. }) || !is_user_class_name(type_name) {
                 type_name.into()
             } else {
                 format!("{prefix}{type_name}")

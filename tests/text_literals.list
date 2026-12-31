@@ -593,8 +593,6 @@ crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
-crates/bn_frontend/src/parser/expressions.rs	prose	NEW requires a numeric type or CLASS name
-crates/bn_frontend/src/parser/expressions.rs	prose	POINTER type test requires a numeric, named, or VOID element type
 crates/bn_frontend/src/parser/expressions.rs	prose	expected TO in POINTER type test
 crates/bn_frontend/src/parser/expressions.rs	prose	expected ] in pointer type test
 crates/bn_frontend/src/parser/expressions.rs	prose	expected expression
@@ -603,7 +601,6 @@ crates/bn_frontend/src/parser/expressions.rs	prose	expected identifier
 crates/bn_frontend/src/parser/expressions.rs	prose	expected numeric type, BOOLEAN, or STRING after AS
 crates/bn_frontend/src/parser/expressions.rs	prose	expected punctuation
 crates/bn_frontend/src/parser/expressions.rs	prose	expected type after NEW
-crates/bn_frontend/src/parser/expressions.rs	prose	numeric NEW does not use parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	parser error
 crates/bn_frontend/src/parser/expressions.rs	prose	pointer shape requires an integer literal
 crates/bn_frontend/src/parser/signatures.rs	prose	OVERRIDE immediately before FUNCTION (PUBLIC OVERRIDE FUNCTION Name)
@@ -697,7 +694,6 @@ crates/bn_frontend/src/semantic/expressions.rs	prose	indexable alternative
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexable value
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexed expression has no resolved type
 crates/bn_frontend/src/semantic/expressions.rs	prose	number or BOOLEAN
-crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length must be integral
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric assignment target
 crates/bn_frontend/src/semantic/expressions.rs	prose	operand accepted by operator
 crates/bn_frontend/src/semantic/expressions.rs	prose	pointer indexing
@@ -824,7 +820,6 @@ crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[{length}]
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
-crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
 crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
 crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported
 crates/bn_frontend/src/semantic/type_references.rs	prose	unique alternative type

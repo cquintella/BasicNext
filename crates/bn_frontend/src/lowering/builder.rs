@@ -530,7 +530,7 @@ impl<'a> Builder<'a> {
         let arguments = self.operands(arguments, true)?;
         let destination = self.value();
         let class = class_ir_name(&ty, type_name, &self.prefix);
-        if type_name != "Error" && !is_numeric_type_name(type_name) {
+        if type_name != "Error" && !matches!(ty, Type::Pointer { .. }) {
             self.ensure_class(&class, span);
         }
         self.emit(Instruction::Allocate {

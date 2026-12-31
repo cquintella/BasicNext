@@ -194,7 +194,8 @@ local-vector-type    = vector-element-type "[" expression "]"
 vector-element-type  = scalar-type | named-type ;
 pointer-type         = "POINTER" "TO" pointer-element-type
                        [ "[" [ integer-literal ] "]" ] ;
-pointer-element-type = numeric-type | named-type | "VOID" ;
+pointer-element-type = region-element-type | named-type | "VOID" ;
+region-element-type  = numeric-type | "STRING" ;
 function-type        = "FUNCTION" "(" [ parameter-type-list ] ")" "AS" return-type ;
 parameter-type-list  = function-type-param { "," function-type-param } ;
 function-type-param  = [ identifier "AS" ] parameter-type ;
@@ -338,9 +339,9 @@ host-capability-expression = "HOST" "." identifier ;
 input-expression     = "INPUT" "(" ")" ;
 len-expression       = "LEN" "(" expression ")" ;
 sizeof-expression    = "SIZEOF" "(" expression ")" ;
-new-expression       = "NEW" numeric-type "[" expression "]"
+new-expression       = "NEW" region-element-type "[" expression "]"
                        | "NEW" named-type "(" [ expression-list ] ")" ;
-bare-new-expression  = "NEW" numeric-type ;
+bare-new-expression  = "NEW" region-element-type ;
 vector-literal       = "[" [ expression-list ] "]" ;
 expression-list      = expression { "," expression } ;
 literal              = integer-literal | floating-literal | string-literal

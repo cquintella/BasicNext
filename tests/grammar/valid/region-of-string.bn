@@ -1,0 +1,20 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+FUNCTION Start() AS VOID
+    LET n AS INTEGER = 2
+    LET names AS POINTER TO STRING[] = NEW STRING[n]
+    names[0] = "Ada"
+    names[1] = names[0] + " L."
+    LET shared AS POINTER TO STRING[] = names
+    RELEASE names
+    PRINT LEN(shared), shared[1]
+
+    LET one AS POINTER TO STRING = NEW STRING
+    one[0] = "x"
+    PRINT one[0]
+
+    LET raw AS POINTER TO VOID = shared
+    PRINT raw IS POINTER TO STRING[2]
+END FUNCTION

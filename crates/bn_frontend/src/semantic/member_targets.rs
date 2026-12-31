@@ -142,7 +142,7 @@ pub(crate) fn valid_pointer_parts(parts: &[String]) -> bool {
         .position(|part| part == "LeftBracket")
         .unwrap_or(parts.len());
     let element = pointer_element_type(&parts[..shape]);
-    if !matches!(element, Type::Integer(_) | Type::Float(_) | Type::Named(_)) {
+    if !super::vector_shapes::makes_region(&element) && !matches!(element, Type::Named(_)) {
         return false;
     }
     match &parts[shape..] {

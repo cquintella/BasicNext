@@ -136,7 +136,7 @@ impl Executor<'_, '_> {
                     .release(id_of(handle), site(span))
                     .map_err(|error| arc_error(error, span))?
                 {
-                    // A region has no destructor: it is freed at once.
+                    // A region has no destructor: it is freed at once, with its texts.
                     self.memory.remove(handle);
                     self.arc
                         .finish_destroy(id_of(handle))

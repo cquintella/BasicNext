@@ -25,6 +25,8 @@
     "bn::test/gates::grammar_unambiguous::every_valid_fixture_derives_uniquely_under_the_normative_grammar",
     "fixture::tests/grammar/valid/function-types-everywhere.bn",
     "fixture::tests/grammar/valid/open-vector-places.bn",
+    "fixture::tests/grammar/invalid/new-boolean-region.bn",
+    "fixture::tests/grammar/valid/region-of-string.bn",
     "fixture::tests/grammar/valid/operators-and-suffixes.bn",
     "bn::test/gates::language_autonomy::a_citation_of_another_version_is_found_and_other_numbers_are_not",
     "bn::test/gates::language_autonomy::no_version_of_the_language_cites_the_files_of_another",
@@ -1731,6 +1733,12 @@
     "bn::test/values::vector_field_return::a_returned_vector_outlives_every_kind_of_owner",
     "bn::test/values::vector_field_return::a_returned_static_is_what_it_held_before_a_destructor",
     "bn::test/values::vector_field_return::an_argument_that_holds_a_vector_is_what_was_read",
+    "bn::test/values::string_region::a_task_makes_and_ends_a_region_of_string",
+    "bn::test/values::string_region::a_region_of_string_holds_and_ends_its_texts",
+    "bn::test/values::string_region::a_region_of_string_crosses_functions_and_fields",
+    "bn::test/values::string_region::a_static_holds_a_region_of_string",
+    "bn::test/values::string_region::a_region_of_string_stops_as_a_numeric_one",
+    "bn::test/values::string_region::a_wrong_region_of_string_is_refused",
     "bn::test/values::vector_differential::a_planted_use_after_release_is_found"
   ],
   "matrices": [

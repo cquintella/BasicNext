@@ -79,6 +79,7 @@ module-constant-expression.bn	E0001
 module-constant-negative-unsigned.bn	TYPE_MISMATCH
 module-constant-out-of-range.bn	TYPE_MISMATCH
 nested-comment.bn	E0001
+new-boolean-region.bn	E0101
 new-void.bn	E0101
 nonvoid-bare-return.bn	TYPE_MISMATCH
 not-is.bn	E0101
