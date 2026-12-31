@@ -116,6 +116,8 @@ mod pointer_alternative_index;
 mod pointer_vector_or_error;
 #[path = "programs/print_vectors.rs"]
 mod print_vectors;
+#[path = "programs/printed_class_names.rs"]
+mod printed_class_names;
 #[path = "programs/runtime_locks.rs"]
 mod runtime_locks;
 #[path = "programs/signed_zero.rs"]
@@ -134,3 +136,5 @@ mod task_parity;
 mod temporal_failures;
 #[path = "programs/use_version.rs"]
 mod use_version;
+#[path = "programs/vector_dimension_literals.rs"]
+mod vector_dimension_literals;
