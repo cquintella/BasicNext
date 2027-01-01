@@ -107,6 +107,8 @@ msg.parameter_component = component of parameter '{name}' (parameters are consta
 msg.parameter_help = copy the parameter into a local and change the copy: LET copy AS {type} = {name}
 msg.open_parameter_help = declare a local vector of the length you need, copy the elements of {name} into it and change the local
 
+# INVALID_SHIFT_COUNT detail, shared by bni and bnc.
+msg.shift_count_range = shift count must be in 0..{width}
 # Interpreter runtime texts.
 msg.integer_overflow_cause = integer overflow
 msg.mutable_binding = mutable binding

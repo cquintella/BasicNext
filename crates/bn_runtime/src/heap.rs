@@ -138,7 +138,7 @@ impl<T: Clone> Heap<T> {
 fn stale(span: Span) -> Diagnostic {
     heap_error(
         bn_diag::DiagId::USE_AFTER_RELEASE,
-        "allocation handle refers to released memory",
+        bn_catalog::text("memory", "allocation.released"),
         span,
     )
 }

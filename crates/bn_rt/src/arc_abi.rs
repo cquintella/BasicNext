@@ -984,7 +984,7 @@ pub fn abort_use_after_release() -> ! {
         code: "USE_AFTER_RELEASE",
         facts: vec![(
             "detail",
-            "allocation handle refers to released memory".to_string(),
+            bn_catalog::text("memory", "allocation.released").to_owned(),
         )],
     });
     crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());

@@ -254,3 +254,36 @@ fn an_extern_c_entry_outside_the_boundary_is_found() {
         ]
     );
 }
+
+#[test]
+fn an_entry_after_a_test_item_is_read_and_the_test_item_is_not() {
+    let text = r#"
+pub extern "C" fn first() {}
+
+#[cfg(test)]
+#[allow(unsafe_code, reason = "a \"}\" in a text")]
+extern "C" fn in_a_test() { if true { body(); } }
+
+#[cfg(test)]
+use std::cell::Cell;
+
+pub extern "C" fn second() { let brace = '}'; }
+
+#[cfg(test)]
+pub(crate) struct Guard {
+    field: [u8; 2],
+}
+
+pub extern "C" fn third() {}
+
+#[cfg(test)]
+#[path = "x_tests.rs"]
+mod tests;
+"#;
+    let source = Source::new("bn_rt", "x.rs", text);
+    assert_eq!(
+        unguarded_extern_c(&source, "guarded"),
+        ["x.rs: first", "x.rs: second", "x.rs: third"]
+    );
+    assert_eq!(source.text.lines().count(), text.lines().count());
+}

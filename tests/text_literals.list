@@ -1037,7 +1037,6 @@ crates/bn_interp/src/executor.rs	prose	number or BOOLEAN
 crates/bn_interp/src/executor.rs	prose	numeric operator
 crates/bn_interp/src/executor.rs	prose	numeric or BOOLEAN operand
 crates/bn_interp/src/executor.rs	prose	runtime value
-crates/bn_interp/src/executor.rs	prose	shift count must be in 0..{width}
 crates/bn_interp/src/executor.rs	prose	supported conversion target
 crates/bn_interp/src/executor.rs	prose	text conversion
 crates/bn_interp/src/executor.rs	prose	value conversion
@@ -1408,7 +1407,6 @@ crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPPacket
 crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/llvm/load_emission.rs	prose	binding was released
 crates/bn_llvm/src/llvm/power_shift.rs	prose	integer LLVM type
-crates/bn_llvm/src/llvm/power_shift.rs	prose	shift count must be in 0..{width}
 crates/bn_llvm/src/llvm/power_shift.rs	prose	validated float power type
 crates/bn_llvm/src/llvm/preamble.rs	prose	validated ASYNC return type
 crates/bn_llvm/src/llvm/preamble.rs	prose	validated dispatch parameter type
@@ -1585,7 +1583,6 @@ crates/bn_rt/src/arc.rs	prose	arc {event} {class}{id} strong={strong} at {at}
 crates/bn_rt/src/arc_abi.rs	identifier	BN_ARC_TRACE
 crates/bn_rt/src/arc_abi.rs	identifier	INVALID_IR
 crates/bn_rt/src/arc_abi.rs	identifier	USE_AFTER_RELEASE
-crates/bn_rt/src/arc_abi.rs	prose	allocation handle refers to released memory
 crates/bn_rt/src/arc_abi.rs	prose	arc: {id} is not alive
 crates/bn_rt/src/arc_abi.rs	prose	arc: {} live object(s)
 crates/bn_rt/src/console.rs	identifier	INDEX_OUT_OF_BOUNDS
@@ -1697,7 +1694,6 @@ crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path has no file componen
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path traverses a non-directory
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem path traverses a symlink
 crates/bn_rt/src/secure_fs_windows.rs	prose	filesystem target is not a regular file
-crates/bn_runtime/src/heap.rs	prose	allocation handle refers to released memory
 crates/bn_runtime/src/heap.rs	prose	the ARC core issued a handle whose slot is still in use
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Self (ms)
 crates/bn_runtime_instrumentation/src/profiler.rs	prose	Total (ms)

@@ -9,6 +9,8 @@ allocation.negative = numeric NEW length cannot be negative
 allocation.host_limit = allocation exceeds the host limit
 allocation.not_reserved = allocation payload cannot be reserved
 allocation.length_not_integer = the region length does not fit INTEGER, the type of its LEN
+# USE_AFTER_RELEASE detail.
+allocation.released = allocation handle refers to released memory
 
 # Registry codes of the region size rule (bn_rt::region_length).
 allocation.invalid_code = ALLOCATION_SIZE_INVALID

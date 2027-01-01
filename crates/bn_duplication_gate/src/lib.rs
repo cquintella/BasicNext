@@ -21,7 +21,7 @@
 //! - `literal`: one string literal of 24 characters or more in two crates.
 //!
 //! Comments and test code (`tests.rs`, `*_tests.rs`, `tests/` folders and
-//! the `#[cfg(test)]` tail of a file) are not compared. A gate lists the
+//! the `#[cfg(test)]` items of a file) are not compared. A gate lists the
 //! findings it accepts, each with its reason ([`check_allow_list`]); the
 //! list only shrinks.
 
@@ -29,6 +29,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+mod production;
+pub use production::production;
 
 /// Lines in a compared window.
 const WINDOW: usize = 8;
@@ -111,13 +114,13 @@ pub struct Source {
 }
 
 impl Source {
-    /// `text` up to its `#[cfg(test)]` tail, as the file `path` of `krate`.
+    /// `text` without its `#[cfg(test)]` items, as the file `path` of `krate`.
     #[must_use]
     pub fn new(krate: &str, path: &str, text: &str) -> Self {
         Self {
             krate: krate.to_owned(),
             path: path.to_owned(),
-            text: production(text).to_owned(),
+            text: production(text),
         }
     }
 }
@@ -133,13 +136,6 @@ pub struct Finding {
     pub key: String,
     /// The places, for the report.
     pub detail: String,
-}
-
-/// The part of a file before its `#[cfg(test)]` tail.
-fn production(text: &str) -> &str {
-    text.find("\n#[cfg(test)]")
-        .and_then(|end| text.get(..end))
-        .unwrap_or(text)
 }
 
 /// Every source of the crates under `roots` of `repository` (`crates`,
@@ -195,7 +191,7 @@ pub fn production_files(repository: &Path, entries: &[&str]) -> io::Result<Vec<(
         .into_iter()
         .map(|file| {
             let text = fs::read_to_string(&file)?;
-            Ok((relative(repository, &file), production(&text).to_owned()))
+            Ok((relative(repository, &file), production(&text)))
         })
         .collect()
 }

@@ -286,7 +286,7 @@ fn shift(value: i128, count: i128, ty: &Type, left: bool, span: Span) -> Result<
     else {
         return Err(runtime_error(
             bn_diag::DiagId::INVALID_SHIFT_COUNT,
-            format!("shift count must be in 0..{width}"),
+            bn_catalog::fill("frontend", "msg.shift_count_range", &[("width", &width)]),
             span,
         ));
     };
