@@ -221,7 +221,9 @@ pub(crate) fn validate_instruction(
                 && matches!(
                     ty,
                     Type::Vector { dimensions, .. }
-                        if dimensions.first().is_some_and(|length| u32::try_from(*length).is_ok())
+                        if dimensions.first().is_some_and(|length| {
+                            length.fixed().is_some_and(|length| u32::try_from(length).is_ok())
+                        })
                 )
                 && elements
                     .iter()
@@ -285,6 +287,11 @@ pub(crate) fn validate_instruction(
                 .get(symbol)
                 .is_some_and(|container| match container {
                     Type::Vector { .. } => vector_store_supported(container, indices.len(), ty),
+                    _ if !crate::layout::general_vector_members(container, indices.len(), ty)
+                        .is_empty() =>
+                    {
+                        true
+                    }
                     _ => {
                         indices.len() == 1
                             && (is_native_pointer(container)
@@ -368,7 +375,7 @@ pub(crate) fn validate_instruction(
                     .iter()
                     .all(|dimension| values.get(dimension).and_then(llvm_type).is_some())
         }
-        Instruction::EnsureClass { .. } => true,
+        Instruction::EnsureClass { .. } | Instruction::HoldMember { .. } => true,
         Instruction::Member {
             object, member, ty, ..
         } => {
@@ -620,6 +627,13 @@ pub(crate) fn binary_supported(
                 && (crate::alternative_equality::compares_identity(module, left, right)
                     || crate::alternative_equality::has_member_equality(left, right))
         }
+        "Assign" | "NotEqual" if crate::binary::compared_vector(left, right).is_some() => {
+            result_llvm == LlvmType::I1
+                && [left, right].into_iter().all(|ty| {
+                    matches!(ty, Type::Vector { .. })
+                        || crate::general_alternative::general_alternative(ty).is_some()
+                })
+        }
         "Equal" | "Assign" | "NotEqual"
             if matches!(left_llvm, LlvmType::Struct(_))
                 && ![
@@ -708,7 +722,7 @@ fn dynamic_copy_supported(module: &Module, ty: &Type) -> bool {
 
 /// Whether a store of `stored` through `count` indices into the vector
 /// `container` has a native form: an element, or a part of fewer dimensions.
-fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
+pub(crate) fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
     let Type::Vector {
         element,
         dimensions,

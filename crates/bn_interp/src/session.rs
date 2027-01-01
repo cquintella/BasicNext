@@ -28,6 +28,17 @@ pub struct ExecutionResult {
     pub exit_code: u8,
     pub returned_value: Option<Value>,
     pub updated_variables: BTreeMap<String, Value>,
+    /// For each variable the turn declared with a computed dimension, the
+    /// dimensions of each such vector of its type, evaluated.
+    pub declared_dimensions: BTreeMap<String, Vec<Vec<usize>>>,
+}
+
+/// What a turn leaves in the locals of the session entry.
+#[derive(Debug, Default)]
+pub(crate) struct Captured {
+    pub(crate) symbols: HashMap<SymbolId, Value>,
+    /// The dimensions each local declares its vectors with, evaluated.
+    pub(crate) dimensions: HashMap<SymbolId, Vec<Vec<usize>>>,
 }
 
 /// Snapshot of live ARC references and allocations for the `:arc` command.
@@ -239,7 +250,10 @@ impl InteractiveSession {
                 session_bindings.insert(*symbol_id, val.clone());
             }
         }
-        let session_captured = session_bindings.clone();
+        let session_captured = Captured {
+            symbols: session_bindings.clone(),
+            dimensions: HashMap::new(),
+        };
 
         // 3. Move session state into Executor
         let policy = self.host.policy_for(module);
@@ -286,7 +300,7 @@ impl InteractiveSession {
             library_call: None,
             stop_in_program: false,
             session_bindings,
-            session_captured_symbols: Some(session_captured),
+            session_captured: Some(session_captured),
             cancel_flag: Some(Arc::clone(&self.cancel_flag)),
             borrowed_callback_handles: HashMap::new(),
         };
@@ -348,15 +362,19 @@ impl InteractiveSession {
         };
 
         // 7. Extract updated variable bindings
-        let captured = executor.session_captured_symbols.take().unwrap_or_default();
+        let mut captured = executor.session_captured.take().unwrap_or_default();
         let mut updated_variables = BTreeMap::new();
+        let mut declared_dimensions = BTreeMap::new();
         #[expect(
             clippy::iter_over_hash_type,
             reason = "inserts into and removes from maps by name: the order changes nothing"
         )]
         for (name, symbol_id) in variable_symbol_map {
-            if let Some(val) = captured.get(symbol_id) {
+            if let Some(val) = captured.symbols.get(symbol_id) {
                 updated_variables.insert(name.clone(), val.clone());
+                if let Some(dimensions) = captured.dimensions.remove(symbol_id) {
+                    declared_dimensions.insert(name.clone(), dimensions);
+                }
                 self.state.variable_values.insert(name.clone(), val.clone());
             } else {
                 self.state.variable_values.remove(name);
@@ -376,6 +394,7 @@ impl InteractiveSession {
             exit_code,
             returned_value,
             updated_variables,
+            declared_dimensions,
         })
     }
 

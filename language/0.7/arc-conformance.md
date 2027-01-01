@@ -36,6 +36,7 @@ with evidence (path + command + exit status).
 | F13 | Typed AWAIT + args | `ASYNC(PiPart, i)` or `queue.Async(PiPart, i)`; `AWAIT(ticket, ms)` → `T OR Error` | Untyped discard of worker result as the only API |
 | F14 | Pointer region aliasing | `b = a` on `POINTER TO T[]`; `RELEASE a`; `b[i]` and `LEN(b)` still read the live region on **both** backends | Region freed for all aliases (kill-all-aliases); native reading a freed region |
 | F15 | Pointer binding release | After `RELEASE p`: `p[i]` / `LEN(p)` → use-after-release error; second `RELEASE p` → double-release error | Silent reuse; diagnosing the region instead of the binding |
+| F16 | Region of `STRING` | `NEW STRING[n]` starts with `""`; a write ends the text it replaces; a text read from the region outlives it; the last strong reference ends every text once, on **both** backends | A leaked or twice-released text; reading a freed text |
 
 ## Evidence layout
 
@@ -52,3 +53,4 @@ Quorra **ARC compliance gate** on every M* wave: reject reintroduction of
 `DELETE`, force-dispose, or semi-manual “must dispose to be correct” teaching.
 
 - **2026-09-16** — F14–F15 added (pointer regions under ARC; BDFL decision, 2026-09-16). Known failing at lock time on both backends; a corrective item.
+- **2026-12-31** — F16 added (regions of `STRING`; BDFL decision, 2026-12-31).

@@ -45,6 +45,7 @@ pub fn main(version: &str, arguments: Vec<String>) -> ExitCode {
         }
         _ => {}
     }
+    bn_cli::config::select_from_arguments(&arguments);
     let mut interpreter_options = InterpreterOptions::default();
     let options = match parse_options_with_mode(
         arguments.into_iter(),

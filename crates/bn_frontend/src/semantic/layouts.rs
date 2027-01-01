@@ -108,7 +108,7 @@ impl Analyzer {
                 dimensions,
             } => self
                 .byte_size(element)
-                .and_then(|element| dimension_product(dimensions)?.checked_mul(element)),
+                .and_then(|element| bn_types::dimension_product(dimensions)?.checked_mul(element)),
             _ => None,
         }
     }
@@ -190,7 +190,7 @@ impl Analyzer {
                 dimensions,
             } => {
                 let element = self.field_static_size(element, span)?;
-                dimension_product(dimensions)?.checked_mul(element)
+                bn_types::dimension_product(dimensions)?.checked_mul(element)
             }
             _ => None,
         }

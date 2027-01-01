@@ -18,6 +18,7 @@ use super::{ProcessOutput, TestDir, bnc, bni, run};
 
 /// One program of a matrix: its name, its source and the exact output the
 /// rules give.
+#[derive(Clone)]
 pub struct Cell {
     pub name: String,
     pub source: String,
@@ -177,14 +178,158 @@ pub fn run_matrix(
     );
 }
 
+/// The outcome of `cell` on `bni`, static `bnc` and `bnc --dynamic-libraries`.
+pub fn run_cell_on_three_modes(
+    cell: &Cell,
+    directory: &TestDir,
+    index: usize,
+) -> [Result<(), String>; 3] {
+    let path = directory.join(format!("cell{index}.bn"));
+    std::fs::write(&path, &cell.source).expect("write cell");
+    let mut interpreted = run(bni().arg("run").arg(&path), None, CELL_TIMEOUT).expect("run bni");
+    let interpreted_result = outcome(&interpreted, &cell.expected);
+    interpreted.accept_expected_status();
+    let mut compiled_results: Vec<Result<(), String>> = Vec::with_capacity(2);
+    for (suffix, options) in [("", &[][..]), ("_dynamic", &["--dynamic-libraries"][..])] {
+        let artifact = directory.join(format!(
+            "cell{index}{suffix}{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        let mut command = bnc();
+        let mut built = run(
+            command.args(options).arg(&path).arg("-o").arg(&artifact),
+            None,
+            CELL_TIMEOUT,
+        )
+        .expect("run bnc");
+        compiled_results.push(if built.status.success() {
+            let mut compiled = run(
+                &mut std::process::Command::new(&artifact),
+                None,
+                CELL_TIMEOUT,
+            )
+            .expect("run compiled cell");
+            let result = outcome(&compiled, &cell.expected);
+            compiled.accept_expected_status();
+            result
+        } else {
+            let result = outcome(&built, &cell.expected);
+            built.accept_expected_status();
+            result
+        });
+    }
+    [
+        interpreted_result,
+        compiled_results.remove(0),
+        compiled_results.remove(0),
+    ]
+}
+
+/// Checks a ratchet list shared by [`run_matrix`] and
+/// [`run_three_mode_matrix`]: every failure is listed with its reason, every
+/// listed cell still fails for that reason, and every listed cell that passes
+/// must be removed from its list.
+fn check_ratchet(
+    cells: &[Cell],
+    results: &[(usize, [Result<(), String>; 3])],
+    known: [(&str, KnownFailures); 3],
+) -> String {
+    let mut report = Vec::new();
+    let mut failing = Vec::new();
+    for (index, outcomes) in results {
+        let cell = cells[*index].name.as_str();
+        for ((backend, failures), result) in known.iter().zip(outcomes) {
+            if let Err(reason) = result {
+                failing.push(format!("{backend}    (\"{cell}\", \"{reason}\"),"));
+            }
+            let listed = failures.iter().find(|(listed, _)| *listed == cell);
+            match (result, listed) {
+                (Ok(()), Some(_)) => report.push(format!(
+                    "{backend} `{cell}` now passes: remove it from its known-failure list"
+                )),
+                (Err(reason), None) => {
+                    report.push(format!("{backend} `{cell}` fails: {reason}"));
+                }
+                (Err(reason), Some((_, listed_reason))) if reason != *listed_reason => {
+                    report.push(format!(
+                        "{backend} `{cell}` fails differently: {reason}, listed {listed_reason}"
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if report.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}\n\nfailing cells:\n{}",
+            report.join("\n"),
+            failing.join("\n")
+        )
+    }
+}
+
+/// Runs every cell on `bni`, static `bnc` and `bnc --dynamic-libraries`, with
+/// one ratchet list per mode.
+pub fn run_three_mode_matrix(
+    cells: &[Cell],
+    directory: &TestDir,
+    interpreter_failures: KnownFailures,
+    compiler_failures: KnownFailures,
+    dynamic_failures: KnownFailures,
+) {
+    let requested = std::env::var("BN_TEST_MATRIX_JOBS").map_or(1, |value| {
+        value
+            .parse::<usize>()
+            .expect("BN_TEST_MATRIX_JOBS must be a positive integer")
+    });
+    assert!(requested > 0, "BN_TEST_MATRIX_JOBS must be positive");
+    let workers = requested.min(std::thread::available_parallelism().map_or(1, NonZero::get));
+    let next = AtomicUsize::new(0);
+    let mut results = std::thread::scope(|scope| {
+        let handles = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(cell) = cells.get(index) else {
+                            return done;
+                        };
+                        done.push((index, run_cell_on_three_modes(cell, directory, index)));
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("matrix worker"))
+            .collect::<Vec<_>>()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    let report = check_ratchet(
+        cells,
+        &results,
+        [
+            ("bni", interpreter_failures),
+            ("bnc", compiler_failures),
+            ("bnc dynamic", dynamic_failures),
+        ],
+    );
+    assert!(report.is_empty(), "{report}");
+}
+
 const SANITIZED_TIMEOUT: Duration = Duration::from_secs(120);
-const ADDRESS_SANITIZER_CLANG: &str =
-    "#!/bin/sh\nexec clang -fsanitize=address -fno-omit-frame-pointer \"$@\"\n";
+/// `bnc` emits no `sanitize_address`, and LLVM instruments the loads and stores
+/// of no function without it, so the flag of LLVM adds it to every function.
+/// That pass does not run at `-O0`: a sanitized build keeps the default level.
+const ADDRESS_SANITIZER_CLANG: &str = "#!/bin/sh\nexec clang -fsanitize=address -fno-omit-frame-pointer -mllvm -force-attribute=sanitize_address \"$@\"\n";
 const WITHOUT_LEAK_DETECTION: &str = "detect_leaks=0";
 const WITH_LEAK_DETECTION: &str = "detect_leaks=1";
 
 /// Builds every cell natively with `AddressSanitizer` (through the
-/// `[toolchain]` clang of `bnc`'s `config.toml`) and runs it. Returns one
+/// `[toolchain]` clang of `bnc`'s `bnconfig.toml`) and runs it. Returns one
 /// line per cell that does not build, reports a sanitizer error (a double
 /// release, a use after release, a read out of bounds) or prints other than
 /// its expected output. Leak detection stays off: what a `STATIC` holds
@@ -202,19 +347,28 @@ pub fn leak_failures(cells: &[Cell], label: &str) -> Vec<String> {
     sanitized_failures(cells, label, WITH_LEAK_DETECTION)
 }
 
+/// Writes to `directory` the `clang` that builds with `AddressSanitizer`, and
+/// returns its path.
 #[cfg(unix)]
-fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> Vec<String> {
+pub fn sanitizing_clang(directory: &TestDir) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let directory = TestDir::new(label).expect("create test directory");
     let wrapper = directory.join("asan-clang");
     std::fs::write(&wrapper, ADDRESS_SANITIZER_CLANG).expect("write clang wrapper");
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
         .expect("make the wrapper executable");
+    wrapper
+}
+
+#[cfg(unix)]
+fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> Vec<String> {
+    let directory = TestDir::new(label).expect("create test directory");
+    let wrapper = sanitizing_clang(&directory);
+    let config = directory.join("bnconfig.toml");
     std::fs::write(
-        directory.join("config.toml"),
+        &config,
         format!("[toolchain]\nclang = \"{}\"\n", wrapper.display()),
     )
-    .expect("write config.toml");
+    .expect("write bnconfig.toml");
     let mut failures = Vec::new();
     for (index, cell) in cells.iter().enumerate() {
         let path = directory.join(format!("cell{index}.bn"));
@@ -222,7 +376,8 @@ fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> V
         let artifact = directory.join(format!("asan{index}"));
         let mut built = run(
             bnc()
-                .current_dir(directory.path())
+                .arg("--config")
+                .arg(&config)
                 .arg(&path)
                 .arg("-o")
                 .arg(&artifact),

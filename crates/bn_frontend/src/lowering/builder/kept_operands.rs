@@ -9,17 +9,21 @@
 //! A call may give the place another content while the caller, or the function
 //! that received the value, still uses the old one (0.7.md, lifetime points:
 //! the caller keeps the argument alive for the whole call). Such a value is
-//! retained; a `STRUCT` or a fixed vector, which is stored inside its place,
-//! is copied. Either way it becomes a temporary of its statement. No other
+//! retained; a `STRUCT`, a vector, or an alternative that may hold one of them,
+//! which is stored inside its place, is copied. Either way it becomes a
+//! temporary of its statement. The end of the locals at a `RETURN` is such code
+//! too: it releases objects and runs their `DESTRUCTOR`s. No other
 //! function assigns to a local: only an increment in the same statement can
 //! change a value read from one.
 
+use super::declared_vectors::holds_computed_vector;
 use super::places::Place;
 use super::{
     AssignPlace, Builder, Diagnostic, Expression, ExpressionKind, ExpressionLowering, ForHeader,
-    Instruction, Span, Statement, Type, ValueId, expression_type, is_namespace_type, static_len,
+    Instruction, Span, Statement, Type, ValueId, expression_type, is_namespace_type,
 };
 use crate::ast::Block;
+use bn_ir::ownership::may_hold_object;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
 impl Builder<'_> {
@@ -114,6 +118,30 @@ impl Builder<'_> {
         })
     }
 
+    /// The value of a `RETURN`, which the objects that end with the function,
+    /// its locals and the temporaries of the statement, neither change nor free.
+    pub(super) fn returned(&mut self, expression: &Expression) -> Result<ValueId, Diagnostic> {
+        let value = self.expression(expression)?;
+        let in_object = reads_place(expression) && self.local_storage(expression).is_none();
+        Ok(if in_object && self.ends_objects(value) {
+            self.keep(value, expression.span)
+        } else {
+            value
+        })
+    }
+
+    /// Whether a `RETURN` of `value` ends an object of this function.
+    fn ends_objects(&self, value: ValueId) -> bool {
+        let mut temporaries = self.owned.iter().chain(&self.held);
+        temporaries.any(|(owned, _)| {
+            *owned != value && self.value_types.get(owned).is_some_and(may_hold_object)
+        }) || self
+            .scopes
+            .iter()
+            .flatten()
+            .any(|(_, ty, _)| may_hold_object(ty))
+    }
+
     /// `value` as it is now, until the end of the statement.
     pub(super) fn keep(&mut self, value: ValueId, span: Span) -> ValueId {
         if self.owned.iter().any(|(owned, _)| *owned == value) {
@@ -145,8 +173,8 @@ impl Builder<'_> {
     fn copy_inline(&mut self, value: ValueId, ty: Type, span: Span) -> ValueId {
         let counted = self.is_arc(&ty);
         let stored = self.owned_value(value, span);
-        // No binding is declared with the length of this vector.
-        if matches!(ty, Type::Vector { .. }) && !fixed_vector(&ty) {
+        // No binding is declared with the computed length of a vector.
+        if holds_computed_vector(&ty) {
             let copy = self.value();
             self.emit(Instruction::Copy {
                 destination: copy,
@@ -268,11 +296,12 @@ impl Builder<'_> {
         expression_type(self.model, place).is_ok_and(|ty| self.is_inline(&ty))
     }
 
-    /// Whether a value of `ty` is stored inside its place, with no count.
+    /// Whether a value of `ty` is, or may be, stored inside its place, with no
+    /// count.
     fn is_inline(&self, ty: &Type) -> bool {
         match ty {
             Type::Vector { .. } => true,
-            Type::Alternative(_) => false,
+            Type::Alternative(members) => members.iter().any(|member| self.is_inline(member)),
             _ => self
                 .struct_default_name(ty)
                 .is_some_and(|name| self.methods.contains(&name)),
@@ -374,10 +403,6 @@ fn reads_place(expression: &Expression) -> bool {
 /// The name of a class, whose first use runs its `STATIC` initializers.
 const fn is_class_name(ty: &Type) -> bool {
     matches!(ty, Type::TypeName(_) | Type::ImportedTypeName { .. })
-}
-
-fn fixed_vector(ty: &Type) -> bool {
-    static_len(ty).is_some()
 }
 
 /// A value that leads to no function or object of the program.

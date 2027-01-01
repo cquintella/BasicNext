@@ -390,7 +390,7 @@ fn module_path_is_repeatable_and_first_directory_wins_for_check() {
         "per-module winning root missing from log: {log}"
     );
     fs::write(
-        base.join("config.toml"),
+        base.join("bnconfig.toml"),
         // A TOML basic string: a Windows path's `\` is written `\\`.
         format!(
             "module_path = [\"{}\"]\n",
@@ -402,7 +402,7 @@ fn module_path_is_repeatable_and_first_directory_wins_for_check() {
         .args([
             "check",
             "--config",
-            base.join("config.toml").to_str().expect("config path"),
+            base.join("bnconfig.toml").to_str().expect("config path"),
             entry.to_str().expect("entry path"),
         ])
         .output()
@@ -412,7 +412,7 @@ fn module_path_is_repeatable_and_first_directory_wins_for_check() {
         .args([
             "run",
             "--config",
-            base.join("config.toml").to_str().expect("config path"),
+            base.join("bnconfig.toml").to_str().expect("config path"),
             "--module-path",
             second.to_str().expect("second path"),
             entry.to_str().expect("entry path"),

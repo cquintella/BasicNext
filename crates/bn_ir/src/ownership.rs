@@ -124,6 +124,21 @@ pub fn classify(ty: &Type, ctx: &impl OwnershipContext) -> OwnershipKind {
     }
 }
 
+/// Whether a counted value of `ty` is an object or may hold one: not a
+/// `STRING`, an `Error`, a `Task`, or a `HOST` handle.
+#[must_use]
+pub fn may_hold_object(ty: &Type) -> bool {
+    match ty {
+        Type::String => false,
+        Type::Named(name) => {
+            name != "Error" && name != "Task" && !crate::names::is_counted_host_handle(name)
+        }
+        Type::Vector { element, .. } => may_hold_object(element),
+        Type::Alternative(members) => members.iter().any(may_hold_object),
+        _ => true,
+    }
+}
+
 /// Whether values of `ty` carry strong references under explicit ownership.
 #[must_use]
 pub fn is_arc_type(ty: &Type, ctx: &impl OwnershipContext) -> bool {

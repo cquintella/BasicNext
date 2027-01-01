@@ -190,9 +190,10 @@ signatures! {
     PRINT_TIME = "bn_rt_print_time"(I32) -> Void;
     PRINT_UINT = "bn_rt_print_uint"(I64) -> Void;
     RANDOM_NEXT = "bn_rt_random_next"() -> Double;
+    PROGRAM_RUN = "bn_rt_program_run"(Ptr, I32, Ptr, I64) -> I32;
     RANDOM_SEED = "bn_rt_random_seed"(I64) -> I32;
     SETMODE = "_setmode"(I32, I32) -> I32;
-    STACK_CHECK = "bn_rt_stack_check"(Ptr) -> I32;
+    STACK_CHECK = "bn_rt_stack_check"(Ptr, I64) -> I32;
     STR_ASC = "bn_rt_str_asc"(Ptr) -> I64;
     STR_CHAR_UTF8 = "bn_rt_str_char_utf8"(I64) -> I64;
     STR_CONCAT = "bn_rt_str_concat"(Ptr, I64, Ptr, I64) -> Ptr;
@@ -244,7 +245,7 @@ declarations! {
     FILE_CLOSE FILE_RELEASE FILE_RETAIN FILE_READ_ALL FILE_READ_LINE FILE_WRITE FILE_WRITE_LINE
     FILE_READ_BYTES FILE_WRITE_BYTES FS_EXISTS FS_DELETE_FILE FS_GET_CURRENT_DIRECTORY
     FS_SET_CURRENT_DIRECTORY FS_CREATE_DIRECTORY FS_REMOVE_DIRECTORY FS_IS_DIRECTORY FS_OPEN_NEW
-    FS_COPY FS_MOVE STACK_CHECK VECTOR_NEST VECTOR_DIMENSIONS
+    FS_COPY FS_MOVE STACK_CHECK PROGRAM_RUN VECTOR_NEST VECTOR_DIMENSIONS
     VECTOR_GATHER VECTOR_STORE CLOCK_NOW CLOCK_TIMER
     RANDOM_SEED RANDOM_NEXT CONSOLE_CLS CONSOLE_BEEP CONSOLE_PRINT_AT CONSOLE_NUM_COLS
     CONSOLE_NUM_ROWS STR_ASC STR_CONCAT PRINT_STR TEXT_INT TEXT_UINT TEXT_FLOAT
@@ -301,13 +302,13 @@ pub(crate) fn memmove() -> Intrinsic {
     }
 }
 
-/// `llvm.frameaddress.p0`: the current frame, for the stack check.
-pub(crate) fn frame_address() -> Intrinsic {
-    let params = vec![LlvmType::I32];
+/// `llvm.stacksave.p0`: the end of the stack in use, below the vectors of the
+/// current frame, for the stack check. (`llvm.frameaddress` is above them.)
+pub(crate) fn stack_pointer() -> Intrinsic {
     Intrinsic {
-        name: "llvm.frameaddress.p0",
+        name: "llvm.stacksave.p0",
         ret: LlvmType::Ptr,
-        params,
+        params: Vec::new(),
     }
 }
 

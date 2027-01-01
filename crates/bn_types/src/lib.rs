@@ -8,6 +8,7 @@
 
 pub mod alternatives;
 pub mod class_model;
+mod dimension;
 pub mod error_codes;
 pub mod task_result;
 
@@ -22,6 +23,8 @@ pub mod random;
 pub mod test_word;
 pub mod text;
 
+pub use dimension::{Dimension, dimension_product, dimensions_accept, has_runtime_dimension};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct ModuleId(pub u32);
 
@@ -33,11 +36,6 @@ pub struct ModuleId(pub u32);
 pub fn import_test_matches(module: ModuleId, name: &str, test: &str) -> bool {
     test == name || test == format!("#{}.{name}", module.0)
 }
-
-/// The dimension of a [`Type::Vector`] whose length is known only when the
-/// program runs (`T[n]`, `T[]`). No written length reaches it: the parser
-/// refuses one above the largest `INTEGER`.
-pub const RUNTIME_DIMENSION: u64 = u64::MAX;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Type {
@@ -78,7 +76,7 @@ pub enum Type {
     },
     Vector {
         element: Box<Type>,
-        dimensions: Vec<u64>,
+        dimensions: Vec<Dimension>,
     },
     Pointer {
         element: Box<Type>,
@@ -279,13 +277,7 @@ fn write_canonical_type(out: &mut String, ty: &Type, depth: usize) {
         } => {
             write_canonical_type(out, element, depth + 1);
             for dimension in dimensions {
-                if *dimension == RUNTIME_DIMENSION {
-                    out.push_str("[]");
-                } else {
-                    out.push('[');
-                    out.push_str(&dimension.to_string());
-                    out.push(']');
-                }
+                out.push_str(&dimension.spelled());
             }
         }
         Type::Pointer { element, length } => {
@@ -383,16 +375,6 @@ pub const fn integer_byte_size(kind: IntegerType) -> u64 {
         IntegerType::Int32 | IntegerType::UInt32 => 4,
         IntegerType::Int64 | IntegerType::UInt64 => 8,
     }
-}
-
-#[must_use]
-pub fn dimension_product(dimensions: &[u64]) -> Option<u64> {
-    if dimensions.contains(&RUNTIME_DIMENSION) {
-        return None;
-    }
-    dimensions
-        .iter()
-        .try_fold(1u64, |product, dimension| product.checked_mul(*dimension))
 }
 
 #[must_use]

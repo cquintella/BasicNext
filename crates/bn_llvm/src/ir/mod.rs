@@ -11,6 +11,7 @@ pub(crate) mod abi;
 pub mod block;
 pub mod debug;
 pub mod emit;
+pub(crate) mod frames;
 pub mod function;
 pub(crate) mod global;
 pub mod instructions;

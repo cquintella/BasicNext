@@ -185,7 +185,7 @@ impl Builder<'_> {
     fn region_length_is_runtime(ty: &Type) -> bool {
         match ty {
             Type::Vector { dimensions, .. } => {
-                dimensions.first() == Some(&bn_types::RUNTIME_DIMENSION)
+                dimensions.first().is_some_and(|first| first.is_runtime())
             }
             Type::Pointer {
                 length: PointerLength::Dynamic,

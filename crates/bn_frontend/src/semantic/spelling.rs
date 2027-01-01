@@ -103,3 +103,49 @@ impl Scope {
 pub fn source_type_text(ty: &Type, graph: &ModuleGraph) -> String {
     super::display(&Scope::of(graph).rename(ty))
 }
+
+/// As [`source_type_text`] for a local whose vectors of computed dimensions
+/// were declared with `evaluated`, in the order of its type: a later turn
+/// declares it again with the same lengths. Each is written as a sum, `2 + 0`,
+/// because `T[2]` is another type than one whose length is computed (0.7.md,
+/// "Vectors"). `None` when `ty` has no such vector.
+#[must_use]
+pub fn carried_type_text(
+    ty: &Type,
+    graph: &ModuleGraph,
+    evaluated: &[Vec<usize>],
+) -> Option<String> {
+    let members = match ty {
+        Type::Alternative(members) => members.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    let mut evaluated = evaluated.iter();
+    let mut carried = false;
+    let texts: Option<Vec<String>> = members
+        .iter()
+        .map(|member| {
+            let Type::Vector {
+                element,
+                dimensions,
+            } = member
+            else {
+                return Some(source_type_text(member, graph));
+            };
+            if !bn_types::has_runtime_dimension(dimensions) {
+                return Some(source_type_text(member, graph));
+            }
+            carried = true;
+            let mut text = source_type_text(element, graph);
+            for (written, length) in dimensions.iter().zip(evaluated.next()?) {
+                text.push('[');
+                text.push_str(&length.to_string());
+                if written.is_runtime() {
+                    text.push_str(" + 0");
+                }
+                text.push(']');
+            }
+            Some(text)
+        })
+        .collect();
+    texts.filter(|_| carried).map(|texts| texts.join(" OR "))
+}

@@ -7,7 +7,7 @@
 //! nothing else of the backend.
 
 use bn_ir::Module;
-use bn_types::{IntegerType, Type};
+use bn_types::{Dimension, IntegerType, Type};
 
 /// Whether `ty` is the language's `Error`; a class a program calls `Error` is not.
 pub(crate) fn is_error_type(ty: &Type) -> bool {
@@ -204,8 +204,8 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
                 .trim_end_matches(']')
                 .split("][")
                 .map(|length| match length {
-                    "" => Ok(bn_types::RUNTIME_DIMENSION),
-                    length => length.parse::<u64>(),
+                    "" => Ok(Dimension::Open),
+                    length => length.parse().map(Dimension::Fixed),
                 })
                 .collect::<Result<Vec<_>, _>>();
             // `[]` leaves the first dimension open.
@@ -213,8 +213,8 @@ pub(crate) fn alternative_is(value_ty: &Type, test: &str) -> bool {
                 tested.len() == dimensions.len()
                     && tested.iter().zip(dimensions).enumerate().all(
                         |(level, (tested, declared))| {
-                            tested == declared
-                                || level == 0 && *tested == bn_types::RUNTIME_DIMENSION
+                            tested.fixed() == declared.fixed()
+                                || level == 0 && *tested == Dimension::Open
                         },
                     )
             }) && alternative_is(element, name)

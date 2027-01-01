@@ -17,31 +17,21 @@ pub(crate) fn allocation_length(arguments: &[Expression]) -> PointerLength {
     })
 }
 
+/// Whether `NEW` of `ty` makes a region, not an object (0.7.ebnf,
+/// `region-element-type`).
+pub(crate) fn makes_region(ty: &Type) -> bool {
+    matches!(ty, Type::Integer(_) | Type::Float(_) | Type::String)
+}
+
 #[must_use]
 pub(crate) fn static_len(ty: &Type) -> Option<u64> {
     if is_numeric(ty) {
         return Some(1);
     }
     if let Type::Vector { dimensions, .. } = ty {
-        return crate::types::dimension_product(dimensions);
+        return bn_types::dimension_product(dimensions);
     }
     None
-}
-
-#[must_use]
-pub(crate) fn dimension_product(dimensions: &[u64]) -> Option<u64> {
-    crate::types::dimension_product(dimensions)
-}
-
-/// Whether a vector of the dimensions `actual` may go where `expected` is
-/// declared. A dimension that `expected` leaves to run time takes any: the open
-/// first one of a parameter (0.7.md, vectors, A8), and those a local computes,
-/// which its declaration and each assignment check.
-pub(crate) fn open_dimensions(expected: &[u64], actual: &[u64]) -> bool {
-    expected.len() == actual.len()
-        && expected.iter().zip(actual).all(|(expected, actual)| {
-            *expected == bn_types::RUNTIME_DIMENSION || expected == actual
-        })
 }
 
 pub(crate) fn pointer_lengths_compatible(expected: PointerLength, actual: PointerLength) -> bool {
@@ -87,10 +77,13 @@ pub(crate) fn read_as_float(expected: &Type, actual: &Type) -> bool {
         Type::Vector {
             element,
             dimensions,
-        } => (element, open_dimensions(expected_dimensions, dimensions)),
+        } => (
+            element,
+            bn_types::dimensions_accept(expected_dimensions, dimensions),
+        ),
         Type::Pointer { element, .. } => (
             element,
-            open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION]),
+            bn_types::dimensions_accept(expected_dimensions, &[bn_types::Dimension::Open]),
         ),
         _ => return false,
     };

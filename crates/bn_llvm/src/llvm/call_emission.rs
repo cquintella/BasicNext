@@ -55,36 +55,44 @@ fn library_targets(module: &Module, target: &str, exact: bool) -> Vec<LibraryTar
     named.into_iter().chain(by_class).collect()
 }
 
-/// The library members written in BN the program uses as FUNCTION values.
-/// The callee of a direct call or submit is a named target, not a stored value.
-fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
-    let mut names = HashSet::new();
-    for function in &module.functions {
-        let mut used = HashSet::new();
-        let instructions = || function.blocks.iter().flat_map(|block| &block.instructions);
-        for instruction in instructions() {
-            match instruction {
-                Instruction::Call { arguments, .. } => used.extend(arguments.iter().copied()),
-                Instruction::DispatchSubmit { arguments, .. } => {
-                    used.extend(arguments.iter().copied());
-                }
-                _ => used.extend(bn_ir::instruction_uses(instruction)),
+/// The constants of `function` used as `FUNCTION` values, with the function each
+/// names. The callee of a direct call or submit is a named target, not a stored
+/// value.
+pub(crate) fn function_values(function: &Function) -> Vec<(ValueId, &str)> {
+    let mut used = HashSet::new();
+    let instructions = || function.blocks.iter().flat_map(|block| &block.instructions);
+    for instruction in instructions() {
+        match instruction {
+            Instruction::Call { arguments, .. } => used.extend(arguments.iter().copied()),
+            Instruction::DispatchSubmit { arguments, .. } => {
+                used.extend(arguments.iter().copied());
             }
+            _ => used.extend(bn_ir::instruction_uses(instruction)),
         }
-        for block in &function.blocks {
-            if let bn_ir::Terminator::Return { value: Some(value) } = block.terminator {
-                used.insert(value);
-            }
+    }
+    for block in &function.blocks {
+        if let bn_ir::Terminator::Return { value: Some(value) } = block.terminator {
+            used.insert(value);
         }
-        names.extend(instructions().filter_map(|instruction| match instruction {
+    }
+    instructions()
+        .filter_map(|instruction| match instruction {
             Instruction::Constant {
                 destination,
                 value: Constant::Function(name),
                 ..
-            } if used.contains(destination) => Some(name.as_str()),
+            } if used.contains(destination) => Some((*destination, name.as_str())),
             _ => None,
-        }));
-    }
+        })
+        .collect()
+}
+
+/// The library members written in BN the program uses as FUNCTION values.
+fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
+    let names: HashSet<&str> = (module.functions.iter())
+        .flat_map(function_values)
+        .map(|(_, name)| name)
+        .collect();
     module
         .functions
         .iter()
@@ -92,7 +100,7 @@ fn library_function_values(module: &Module) -> Vec<LibraryTarget> {
         .filter_map(|function| {
             Some(LibraryTarget {
                 name: module.library_body_name(function)?,
-                selected_by: O::global(crate::names::llvm_function_symbol(&function.name)),
+                selected_by: O::global(crate::frame_guard::symbol(&function.name)),
             })
         })
         .collect()
@@ -410,6 +418,11 @@ pub(crate) fn lower_call_instruction(
                 text,
                 block_id,
                 name.strip_prefix("@super:").unwrap_or(name),
+                crate::frame_guard::entered_by(
+                    module,
+                    name.strip_prefix("@super:").unwrap_or(name),
+                    crate::calls::is_dispatched(module, name, arguments, analysis),
+                ),
                 state,
             );
             // A call from program code into a library member written in BN

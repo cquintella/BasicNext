@@ -138,7 +138,7 @@ pub(super) fn declare_8(catalog: &mut Catalog) {
                         parameters: vec![
                             SpecType::Vector {
                                 element: Box::new(SpecType::Named("HOST.Net.Endpoint".into())),
-                                dimensions: vec![bn_types::RUNTIME_DIMENSION],
+                                dimensions: vec![bn_types::Dimension::Open],
                             },
                             SpecType::Integer(SpecIntegerType::Int32),
                         ],

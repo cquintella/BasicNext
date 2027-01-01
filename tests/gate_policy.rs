@@ -601,8 +601,8 @@ const TREE_RULES: &[GateSpec] = &[
         ),
         violation: &[Step::Replace(
             "language/0.7/0.7.ebnf",
-            "new-expression       = \"NEW\" numeric-type \"[\" expression \"]\"",
-            "new-expression       = \"NEW\" numeric-type [ \"[\" expression \"]\" ]",
+            "new-expression       = \"NEW\" region-element-type \"[\" expression \"]\"",
+            "new-expression       = \"NEW\" region-element-type [ \"[\" expression \"]\" ]",
         )],
         component: "language/0.7/0.7.ebnf",
         member: Member::FixedScope("README.md", "NEW INTEGER[2]\n"),

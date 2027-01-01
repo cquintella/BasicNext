@@ -150,7 +150,7 @@ fn copy_witness(module: &Module, owner: &str) -> LlvmFunction {
                 });
 
                 let copy_blk = function.add_block(&copy_blk_name);
-                let count = dimensions.iter().copied().try_fold(1_u64, u64::checked_mul);
+                let count = bn_types::dimension_product(dimensions);
                 let elem_bytes = element_storage_bytes(module, element);
                 let total_bytes = count
                     .and_then(|n| n.checked_mul(elem_bytes))

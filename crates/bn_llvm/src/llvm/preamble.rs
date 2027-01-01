@@ -187,11 +187,6 @@ pub(crate) fn emit_preamble(
     } else {
         BTreeSet::new()
     };
-    if uses_arc {
-        super::arc_runtime::emit_glue(text, module, &allocated, exits);
-    } else {
-        super::arc_runtime::emit_witness_glue(text, module);
-    }
     for (function, _) in functions {
         for block in &function.blocks {
             for instruction in &block.instructions {
@@ -205,14 +200,23 @@ pub(crate) fn emit_preamble(
             }
         }
     }
+    let string_region = super::region_runtime::STRING_REGION;
+    let string_regions = class_names.contains(string_region);
+    if uses_arc {
+        super::arc_runtime::emit_glue(text, module, &allocated, string_regions, exits);
+    } else {
+        super::arc_runtime::emit_witness_glue(text, module);
+    }
     let emitted = functions
         .iter()
         .map(|(function, _)| function.name.as_str())
         .collect::<BTreeSet<_>>();
     let destroyed = super::arc_runtime::destroyed_classes(module, &allocated);
+    if string_regions {
+        super::region_runtime::emit_drop(text);
+    }
     for class in &class_names {
-        let destroy = destroyed
-            .contains(class.as_str())
+        let destroy = (destroyed.contains(class.as_str()) || class == string_region)
             .then(|| super::arc_runtime::drop_symbol(class));
         super::vtables::emit_descriptor(text, module, class, &emitted, destroy.as_deref());
     }
@@ -290,7 +294,7 @@ pub(crate) fn emit_preamble(
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(task);
+        let symbol = super::frame_guard::symbol(task);
         let wrapper = dispatch_trampoline_symbol(task);
         emit_trampoline(
             text,
@@ -311,7 +315,7 @@ pub(crate) fn emit_preamble(
         else {
             continue;
         };
-        let symbol = llvm_function_symbol(callback);
+        let symbol = super::frame_guard::symbol(callback);
         let wrapper = super::functions::callback_trampoline_symbol(callback);
         emit_trampoline(
             text,

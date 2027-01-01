@@ -24,6 +24,7 @@ pub mod callee;
 mod capability;
 pub mod dispatch;
 pub mod escape;
+mod held_members;
 mod model;
 pub mod names;
 mod native_member;
@@ -111,7 +112,8 @@ pub(crate) fn invalid_ir(message: impl Into<String>, span: Span) -> Diagnostic {
 /// # Errors
 ///
 /// Returns `INVALID_IR` when the module is not well formed.
-pub fn validate_module(module: Module) -> Result<ValidatedModule, Diagnostic> {
+pub fn validate_module(mut module: Module) -> Result<ValidatedModule, Diagnostic> {
+    held_members::state_held_members(&mut module);
     validate(&module)?;
     let callees = OnceLock::new();
     Ok(ValidatedModule {

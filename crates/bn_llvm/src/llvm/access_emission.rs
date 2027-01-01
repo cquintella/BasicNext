@@ -131,7 +131,9 @@ pub(crate) fn lower_access_emission(
         } if crate::vectors::is_dynamic_vector(ty) => {
             let mut row = format!("dynstore{}", text.fresh_tag());
             let slot = O::reg(format!("s{}", symbols[symbol]));
-            text.assign(&row, I::load(crate::layout::vector_ty(), slot));
+            let held = analysis.symbols.get(symbol);
+            let place = crate::indexed_store::vector_place(text, held, indices.len(), ty, slot);
+            text.assign(&row, I::load(crate::layout::vector_ty(), place));
             for index in indices {
                 let index_ty = analysis.values.get(index).expect("validated index type");
                 let next = state.fresh_value();
@@ -196,18 +198,12 @@ pub(crate) fn lower_access_emission(
                     state,
                 );
             } else {
+                let slot = O::reg(format!("s{}", symbols[symbol]));
+                let held = analysis.symbols.get(symbol);
+                let place = crate::indexed_store::vector_place(text, held, indices.len(), ty, slot);
                 emit_vector_set_indices(
-                    text,
-                    module,
-                    block_id,
-                    crate::ir::LlvmOperand::reg(format!("s{}", symbols[symbol])),
-                    indices,
-                    *value,
-                    value_ty,
-                    ty,
-                    *previous,
-                    analysis,
-                    state,
+                    text, module, block_id, place, indices, *value, value_ty, ty, *previous,
+                    analysis, state,
                 );
             }
         }

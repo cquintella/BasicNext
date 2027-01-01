@@ -19,7 +19,7 @@ use crate::ir::{
     LlvmOperand as O, LlvmType as T,
 };
 use crate::layout::{self, vector_ty};
-use crate::{counted_loop, llvm_function_symbol, sanitize_symbol, vectors};
+use crate::{counted_loop, sanitize_symbol, vectors};
 
 use super::arc_runtime::{
     FAILING_GLOBAL, STOPPING_GLOBAL, struct_copy_storage_witness_name,
@@ -60,7 +60,7 @@ pub(crate) fn elements<'a>(module: &Module, ty: &'a Type) -> Option<Elements<'a>
     Some(Elements {
         ty,
         vector,
-        count: dimensions.iter().product(),
+        count: bn_types::dimension_product(dimensions)?,
         words: layout::class_instance_bytes(module, &owner).div_ceil(WORD_BYTES),
         owner,
     })
@@ -240,7 +240,7 @@ impl Elements<'_> {
     pub(crate) fn emit_store(
         &self,
         text: &mut LlvmModule,
-        nest: &vectors::Nest<'_>,
+        nest: &vectors::Nest,
         target: O,
         source: O,
     ) {
@@ -416,7 +416,7 @@ fn emit_default_elements(
 ) {
     let default = module
         .function_of_kind(FunctionKind::Default, owner)
-        .map(|function| llvm_function_symbol(&function.name))
+        .map(|function| crate::frame_guard::symbol(&function.name))
         .expect("a STRUCT has a default");
     let mut flags = vec![STOPPING_GLOBAL];
     if state.contains_runs {

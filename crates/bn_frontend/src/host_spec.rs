@@ -68,7 +68,7 @@ pub(crate) enum SpecType {
     },
     Vector {
         element: Box<SpecType>,
-        dimensions: Vec<u64>,
+        dimensions: Vec<bn_types::Dimension>,
     },
     Pointer {
         element: Box<SpecType>,

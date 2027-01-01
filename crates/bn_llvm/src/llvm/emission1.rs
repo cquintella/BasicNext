@@ -79,7 +79,11 @@ pub(crate) fn lower_scalar_instruction(
                     .iter()
                     .any(|function| function.name == *name)
                 {
-                    let symbol = llvm_function_symbol(name);
+                    let symbol = if analysis.function_values.contains(destination) {
+                        crate::frame_guard::symbol(name)
+                    } else {
+                        llvm_function_symbol(name)
+                    };
                     let select = I::select(O::bool(true), T::Ptr, O::global(symbol), O::null());
                     text.assign(format!("v{}", destination.0), select);
                 }
@@ -144,7 +148,7 @@ pub(crate) fn lower_scalar_instruction(
             if let Type::Vector { element, .. } = ty
                 && let Some(nest) = vectors::nest(ty)
             {
-                nest.emit_default(text, destination.0, element, state);
+                nest.emit_default(text, module, *destination, (ty, element), state);
             }
         }
         Instruction::Default {
@@ -183,12 +187,12 @@ pub(crate) fn lower_scalar_instruction(
             let len = dimensions[0];
             let dest = destination.0;
             let array = T::Array(len, Box::new(element_ty.clone()));
-            let base = O::reg(format!("vecdefault{dest}"));
+            let base =
+                super::direct_defaults::storage(text, module, *destination, ty, &array, state);
             let at = |index: usize| {
                 let index = O::int(i64::try_from(index).expect("vector length fits i64"));
                 vec![(T::I32, O::int(0)), (T::I32, index)]
             };
-            text.entry_alloca(format!("vecdefault{dest}"), array.clone());
             if crate::type_names::is_net_endpoint_type(element) {
                 let (array_ty, base_ptr) = (array.clone(), base.clone());
                 let tag = format!("vecdefendpoint{dest}");
@@ -380,12 +384,20 @@ pub(crate) fn lower_scalar_instruction(
         },
         Instruction::CheckDimensions {
             vector,
-            member,
+            members,
             dimensions,
             ..
         } => emission1_dynamic::lower_check_dimensions(
-            text, analysis, block_id, *vector, *member, dimensions, state,
+            text,
+            analysis,
+            block_id,
+            *vector,
+            members.as_deref(),
+            dimensions,
+            state,
         ),
+        // The conversion to the alternative writes the tag of the member.
+        Instruction::HoldMember { .. } => {}
         Instruction::Store {
             symbol,
             value,
@@ -475,7 +487,10 @@ pub(crate) fn lower_scalar_instruction(
                 O::reg(format!("v{}", value.0))
             };
             let slot = symbols[symbol];
-            if previous.is_some() && arc_ops::holds_references(module, slot_ty) {
+            if previous.is_some()
+                && arc_ops::holds_references(module, slot_ty)
+                && !state.direct_defaults.contains_key(value)
+            {
                 let (storage, kept, binding) = (
                     O::reg(format!("vstore{slot}")),
                     O::reg(format!("vprev{slot}")),
@@ -516,6 +531,8 @@ pub(crate) fn lower_scalar_instruction(
             }
             let operand = if function.weak_symbols.contains(symbol) {
                 arc_ops::weak_store_operand(text, &operand, state)
+            } else if state.direct_defaults.contains_key(value) {
+                operand
             } else {
                 vectors::emit_binding_copy(
                     text,
@@ -560,15 +577,19 @@ pub(crate) fn lower_scalar_instruction(
             source,
             ty,
             ..
-        } if vectors::is_dynamic_vector(ty) => emission1_dynamic::lower_dynamic_copy(
-            text,
-            module,
-            block_id,
-            &destination.0.to_string(),
-            &O::reg(format!("v{}", source.0)),
-            ty,
-            state,
-        ),
+        } if vectors::is_dynamic_vector(ty) => {
+            let from = analysis.values.get(source).expect("validated copy source");
+            let held = crate::helpers::coerce_to_type(text, module, *source, from, ty);
+            emission1_dynamic::lower_dynamic_copy(
+                text,
+                module,
+                block_id,
+                &destination.0.to_string(),
+                &held,
+                ty,
+                state,
+            );
+        }
         Instruction::Copy {
             destination,
             source,

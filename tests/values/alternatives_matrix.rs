@@ -174,7 +174,7 @@ impl Kind {
             Self::Object => Type::Named("Box".into()),
             Self::Vector => Type::Vector {
                 element: Box::new(Type::Integer(IntegerType::Int32)),
-                dimensions: vec![2],
+                dimensions: vec![bn_types::Dimension::Fixed(2)],
             },
         }
     }

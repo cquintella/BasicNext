@@ -88,6 +88,12 @@ pub(crate) fn field_type(module: &Module, owner: &str, field: &str) -> Option<Ty
     })
 }
 
+/// Whether a field of type `ty` points to storage of its own, which ends with
+/// its object: a vector, or an alternative that holds a vector or a `STRUCT`.
+pub(crate) fn has_heap_storage(module: &Module, ty: &Type) -> bool {
+    matches!(ty, Type::Vector { .. }) || crate::alternative_vectors::has_field_storage(module, ty)
+}
+
 /// Heap vector buffers embedded in a class allocation, including buffers
 /// reached through inline STRUCT fields.
 pub(crate) fn vector_fields(module: &Module, owner: &str) -> Vec<(u64, Type)> {
@@ -100,9 +106,7 @@ fn collect_vector_fields(module: &Module, owner: &str, base: u64, fields: &mut V
     for field in class_layout_fields(module, owner) {
         let relative = field_byte_offset(module, &field.reference).expect("validated field");
         let offset = base + u64::from(relative);
-        if matches!(field.ty, Type::Vector { .. })
-            || crate::alternative_vectors::has_field_storage(module, &field.ty)
-        {
+        if has_heap_storage(module, &field.ty) {
             fields.push((offset, field.ty));
         } else if let Some(nested) = struct_owner(module, &field.ty) {
             collect_vector_fields(module, &nested, offset, fields);
@@ -580,6 +584,21 @@ pub(crate) fn general_layout() -> LlvmType {
     LlvmType::struct_of([LlvmType::I32, LlvmType::Ptr, LlvmType::I64])
 }
 
+/// Whether two vectors have different elements of one code, as two classes have:
+/// the code then does not tell which of them takes the vector of a subclass.
+fn shares_element_code(members: &[Type]) -> bool {
+    let element = |member: &Type| match member {
+        Type::Vector { element, .. } => Some((member_code(element), element.clone())),
+        _ => None,
+    };
+    let elements: Vec<_> = members.iter().filter_map(element).collect();
+    elements.iter().enumerate().any(|(index, (code, element))| {
+        elements[index + 1..]
+            .iter()
+            .any(|(other_code, other)| code == other_code && element != other)
+    })
+}
+
 /// Whether the general layout can distinguish and store each member.
 /// Function values share a tag and compare by address.
 pub(crate) fn general_members(members: &[Type]) -> bool {
@@ -601,6 +620,7 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
     let input_result =
         members.len() == 2 && members.contains(&Type::String) && members.contains(&Type::EndOfFile);
     distinct
+        && !shares_element_code(members)
         && !input_result
         && members.iter().all(|member| {
             stage_one_member(member)
@@ -647,6 +667,28 @@ pub(crate) fn general_region_member<'a>(ty: &'a Type, element: &Type) -> Option<
             })
         })
         .flatten()
+}
+
+/// The vector members of a general alternative in which `count` indices reach
+/// an element, or a row, of type `stored`.
+pub(crate) fn general_vector_members<'a>(
+    ty: &'a Type,
+    count: usize,
+    stored: &Type,
+) -> Vec<&'a Type> {
+    let Type::Alternative(members) = ty else {
+        return Vec::new();
+    };
+    if AlternativeLayout::of(members) != Some(AlternativeLayout::General) {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .filter(|member| {
+            vector_member(member)
+                && crate::analysis_validate::vector_store_supported(member, count, stored)
+        })
+        .collect()
 }
 
 /// A class or interface instance member (a `ptr` to an object or boxed

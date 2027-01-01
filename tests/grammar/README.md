@@ -64,6 +64,7 @@ production of the grammar except those it lists with a reason.
 | `valid/vector-literal-declared-destination-rows.bn` | Accept and run (`bni` and `bnc`) | Each row of a two-dimensional vector literal takes the declared element type. |
 | `valid/override-intermediate.bn` | Accept and run | Polymorphic dispatch executes the nearest override in a multilevel hierarchy. |
 | `valid/region-void-roundtrip.bn` | Accept and run | Typed pointer region round-trip through `POINTER TO VOID` and back with length and elements preserved. |
+| `valid/region-of-string.bn` | Accept and run | A region of `STRING`: write, alias after `RELEASE`, one element and `POINTER TO VOID`. |
 | `valid/env-import.bn` | Accept and run | `HOST.Env` import and `Env.Has` usage. |
 | `invalid/as-string-from-alternative.bn` | Reject (semantic) | `AS STRING` needs a narrowed value, not `INTEGER OR Error`. `STRING AS STRING` is the identity. |
 | `invalid/env-without-import.bn` | Reject (semantic) | `HOST.Env` read outside the body of `Start` is `HOST_START_SCOPE` (0.7.1; no `IMPORT` is needed). |
@@ -141,6 +142,7 @@ production of the grammar except those it lists with a reason.
 | `invalid/pointer-unknown-named-type.bn` | Reject (semantic) | A named pointer element must resolve to a declared or imported type. |
 | `invalid/pointer-void-index.bn` | Reject (semantic) | An opaque pointer must convert to a typed pointer before indexing. |
 | `invalid/new-void.bn` | Reject (syntax) | `POINTER TO VOID` is opaque; `NEW VOID` is not an allocation form. |
+| `invalid/new-boolean-region.bn` | Reject (syntax) | A region holds a numeric type or `STRING`. |
 | `invalid/void-vector.bn` | Reject (syntax) | `VOID` cannot be a vector element. |
 | `invalid/signature-vector-expression-dimension.bn` | Reject (syntax) | Signature vector dimensions remain literal-only. |
 | `invalid/ragged-vector-literal.bn` | Reject (semantic) | A nested vector literal must match every declared dimension. |

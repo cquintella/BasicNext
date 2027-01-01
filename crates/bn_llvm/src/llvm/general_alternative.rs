@@ -18,7 +18,7 @@ use crate::ir::{
 };
 use crate::layout::pointer_payload_member;
 pub(crate) use crate::layout::{general_layout as layout, region_member, vector_member};
-use bn_types::alternatives::member_code;
+use bn_types::alternatives::{member_code, member_taking};
 use bn_types::literals::{NumericClass, numeric_alternative};
 
 /// The members of `ty` when it has the general layout.
@@ -130,7 +130,7 @@ fn opaque_code(text: &mut crate::ir::LlvmModule, name: &str, payload: &LlvmOpera
 /// a literal takes, the pointer member with the same code, or the opaque
 /// pointer a typed pointer widens to.
 fn target_member(from: &Type, to: &[Type]) -> Type {
-    let stored = stored_member(from, to);
+    let stored = member_taking(from, to).unwrap_or_else(|| stored_member(from, to));
     if to.contains(stored) || !matches!(from, Type::Pointer { .. }) {
         return stored.clone();
     }
@@ -179,7 +179,8 @@ fn assemble(
 }
 
 /// One general alternative widens into another unchanged when every member
-/// code is kept. Each typed pointer member that `to` holds only as `POINTER TO
+/// code is kept. A vector that `to` holds as another member, one of computed
+/// dimensions, takes the tag of that member. Each typed pointer member that `to` holds only as `POINTER TO
 /// VOID` takes the opaque tag, and its element code joins the length.
 fn widen_general_general(
     text: &mut crate::ir::LlvmModule,
@@ -188,13 +189,14 @@ fn widen_general_general(
     from: &[Type],
     to: &[Type],
 ) -> LlvmOperand {
+    let reg = |suffix: &str| format!("{name}_{suffix}");
+    let operand = retag_vectors(text, &reg("vectors"), operand, from, to);
     let Some(opaque) = to
         .iter()
         .find(|member| crate::layout::opaque_pointer_member(member))
     else {
         return operand;
     };
-    let reg = |suffix: &str| format!("{name}_{suffix}");
     text.assign(reg("tag"), LlvmInst::extract(layout(), operand.clone(), 0));
     text.assign(reg("ptr"), LlvmInst::extract(layout(), operand.clone(), 1));
     text.assign(reg("payload"), LlvmInst::extract(layout(), operand, 2));
@@ -238,6 +240,43 @@ fn widen_general_general(
         LlvmOperand::reg(reg("ptr")),
         new_payload,
     )
+}
+
+/// Each vector of `from` that `to` holds as another member takes its tag.
+fn retag_vectors(
+    text: &mut crate::ir::LlvmModule,
+    name: &str,
+    operand: LlvmOperand,
+    from: &[Type],
+    to: &[Type],
+) -> LlvmOperand {
+    let moved: Vec<(&Type, &Type)> = from
+        .iter()
+        .filter_map(|source| Some((source, member_taking(source, to)?)))
+        .filter(|(source, target)| member_code(source) != member_code(target))
+        .collect();
+    if moved.is_empty() {
+        return operand;
+    }
+    let reg = |suffix: &str| format!("{name}_{suffix}");
+    text.assign(reg("tag"), LlvmInst::extract(layout(), operand.clone(), 0));
+    let held = LlvmOperand::reg(reg("tag"));
+    let mut new_tag = held.clone();
+    for (index, (source, target)) in moved.into_iter().enumerate() {
+        let is_source = reg(&format!("is{index}"));
+        let next = reg(&format!("next{index}"));
+        text.assign(
+            &is_source,
+            LlvmInst::icmp(ICmpCond::Eq, I32, held.clone(), tag(source)),
+        );
+        text.assign(
+            &next,
+            LlvmInst::select(LlvmOperand::reg(is_source), I32, tag(target), new_tag),
+        );
+        new_tag = LlvmOperand::reg(next);
+    }
+    text.assign(name, LlvmInst::insert(layout(), operand, I32, new_tag, 0));
+    LlvmOperand::reg(name)
 }
 
 /// Converts `operand`, of type `from`, into the general alternative `to`.

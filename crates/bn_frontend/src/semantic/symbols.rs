@@ -125,7 +125,7 @@ impl Analyzer {
                 },
             ) => {
                 (expected_dimensions == actual_dimensions
-                    || open_dimensions(expected_dimensions, actual_dimensions))
+                    || bn_types::dimensions_accept(expected_dimensions, actual_dimensions))
                     && self.compatible(expected, actual)
             }
             (
@@ -136,7 +136,7 @@ impl Analyzer {
                 Type::Pointer {
                     element: actual, ..
                 },
-            ) if open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
+            ) if bn_types::dimensions_accept(expected_dimensions, &[bn_types::Dimension::Open])
                 && self.compatible(expected, actual) =>
             {
                 true

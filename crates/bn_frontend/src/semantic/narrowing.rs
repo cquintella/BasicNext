@@ -200,7 +200,7 @@ fn answers(member: &Type, test: &Type) -> bool {
                 element: tested,
                 dimensions,
             },
-        ) => open_dimensions(dimensions, declared) && compatible(held, tested),
+        ) => bn_types::dimensions_accept(dimensions, declared) && compatible(held, tested),
         (Type::Vector { .. }, _) | (_, Type::Vector { .. }) => false,
         _ => compatible(member, test),
     }

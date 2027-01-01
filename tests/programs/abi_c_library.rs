@@ -3239,7 +3239,7 @@ fn bnc_executable_loads_a_provider_shared_object() {
     let compiled_out = run(
         Command::new(&artifact)
             .current_dir(deploy_root)
-            .env_remove("BN_HOST_CONFIG")
+            .env("BN_HOST_CONFIG", &config_allow)
             .env_remove("BN_LIBRARY_PATH"),
         None,
         TOOL_TIMEOUT,
@@ -4094,7 +4094,7 @@ fn a_struct_argument_reaches_a_shared_object_provider_field_by_field() {
     let executed = run(
         Command::new(&artifact)
             .current_dir(root)
-            .env_remove("BN_HOST_CONFIG")
+            .env("BN_HOST_CONFIG", &config)
             .env_remove("BN_LIBRARY_PATH"),
         None,
         TOOL_TIMEOUT,

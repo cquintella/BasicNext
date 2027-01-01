@@ -127,7 +127,10 @@ fn suffix(ty: &Type) -> String {
         let tag = member_code(member).expect("validated vector member");
         write!(&mut suffix, "_m{tag}").expect("write to String");
         for dimension in dimensions {
-            write!(&mut suffix, "_{dimension}").expect("write to String");
+            match dimension.fixed() {
+                Some(length) => write!(&mut suffix, "_{length}").expect("write to String"),
+                None => suffix.push_str("_n"),
+            }
         }
     }
     suffix

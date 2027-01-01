@@ -62,7 +62,8 @@ declare i32 @bn_rt_fs_is_directory(ptr, ptr)
 declare i32 @bn_rt_fs_open_new(ptr, ptr)
 declare i32 @bn_rt_fs_copy(ptr, ptr)
 declare i32 @bn_rt_fs_move(ptr, ptr)
-declare i32 @bn_rt_stack_check(ptr)
+declare i32 @bn_rt_stack_check(ptr, i64)
+declare i32 @bn_rt_program_run(ptr, i32, ptr, i64)
 declare void @bn_rt_vector_nest(ptr, ptr, ptr, ptr, i32, i64)
 declare void @bn_rt_vector_dimensions(ptr, i32, i32, ptr)
 declare void @bn_rt_vector_gather(ptr, ptr, ptr, i32, i64)
@@ -128,11 +129,13 @@ declare i32 @bn_rt_host_num_procs(ptr)
 declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
 
 define i32 @main(i32 %argc, ptr %argv) nounwind {
+entry:
+  %status = call i32 @bn_rt_program_run(ptr @bn_Start.guarded, i32 %argc, ptr %argv, i64 0)
+  ret i32 %status
+}
+
+define i32 @bn_Start() nounwind {
 b0:
-  store i32 %argc, ptr @.bn_argc
-  store ptr %argv, ptr @.bn_argv
-{windows_binary_stdio}  %bn_policy_status = call i32 @bn_rt_policy_init(i32 1, i64 0)
-  call void @bn_rt_policy_check(i32 %bn_policy_status)
   %v0 = add i32 0, 2147483647
   %v1 = add i32 0, 1
   %ov2 = call { i32, i1 } @llvm.sadd.with.overflow.i32(i32 %v0, i32 %v1)
@@ -171,6 +174,27 @@ b0.cont2:
 trap_numeric_overflow:
   ret i32 1
 }
+
+define i32 @bn_Start.guarded(i32 %argc, ptr %argv) nounwind {
+entry:
+  store i32 %argc, ptr @.bn_argc
+  store ptr %argv, ptr @.bn_argv
+{windows_binary_stdio}  %bn_policy_status = call i32 @bn_rt_policy_init(i32 1, i64 0)
+  call void @bn_rt_policy_check(i32 %bn_policy_status)
+  %frame = call ptr @llvm.stacksave.p0()
+  %over = call i32 @bn_rt_stack_check(ptr %frame, i64 0)
+  %exhausted = icmp ne i32 %over, 0
+  br i1 %exhausted, label %refused, label %fits
+fits:
+  %result = call i32 @bn_Start()
+  ret i32 %result
+refused:
+  call void @bn_rt_trap_report(ptr @.bn_trap_535441434b5f4f564552464c4f571f301f301f301f311f311f301f301f301f311f311f6e616d651e5374617274, i64 0, i64 0, i64 0, i64 0)
+  call void @exit(i32 1)
+  unreachable
+}
 @.bn_trap_494e56414c49445f455849545f434f44451f301f301f301f311f311f301f301f301f311f311f64657461696c1e6578697420636f6465206d75737420626520696e20302e2e323535 = private unnamed_addr constant [54 x i8] c"error[INVALID_EXIT_CODE]: exit code must be in 0..255\00"
 @.bn_trap_4e554d455249435f4f564552464c4f571f301f301f301f311f311f301f301f301f311f311f6f7065726174696f6e1e636f6e76657274696e6720013020746f20494e543332 = private unnamed_addr constant [48 x i8] c"error[NUMERIC_OVERFLOW]: converting \010 to INT32\00"
+@.bn_trap_535441434b5f4f564552464c4f571f301f301f301f311f311f301f301f301f311f311f6e616d651e5374617274 = private unnamed_addr constant [29 x i8] c"error[STACK_OVERFLOW]: Start\00"
 declare void @bn_rt_trap_report(ptr, i64, i64, i64, i64)
+declare void @exit(i32)

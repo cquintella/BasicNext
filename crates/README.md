@@ -100,7 +100,7 @@ A arquitetura do projeto impõe um fluxo de compilação estritamente desacoplad
 
 ### bn_cli
 * **Propósito**: Infraestrutura compartilhada de interface de linha de comando.
-* **Componentes principais**: Analisador unificado de opções CLI, tratamento de arquivos de configuração (`config.toml`), detecção de terminais com suporte a cores e resolução de caminhos padrão.
+* **Componentes principais**: Analisador unificado de opções CLI, tratamento de arquivos de configuração (`bnconfig.toml`), detecção de terminais com suporte a cores e resolução de caminhos padrão.
 
 ### bn_interpret_driver
 * **Propósito**: Driver de orquestração do fluxo de execução do interpretador.

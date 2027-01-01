@@ -510,10 +510,10 @@ impl Policy {
     ///
     /// An invalid setting leaves the existing policy unchanged.
     pub fn narrow_from_startup(&mut self) -> Result<(), ConfigError> {
-        let (config, path, explicit, libraries) = load_startup()?;
+        let (config, path, libraries) = load_startup()?;
         self.apply_config(&config);
         self.config_path = path;
-        self.registry_write_enabled = explicit && config.registry_write == RegistryWrite::Enabled;
+        self.registry_write_enabled = config.registry_write == RegistryWrite::Enabled;
         self.libraries = libraries;
         Ok(())
     }
@@ -840,8 +840,6 @@ pub extern "C" fn bn_rt_config_set(key: *const c_char, value: *const c_char) -> 
 // the legacy inputs; the file is opened, locked and replaced under the
 // filesystem policy; the document itself is `bn_core_config`'s.
 
-const CONFIG_SELECTOR: &str = "BN_HOST_CONFIG";
-const DEFAULT_CONFIG_PATH: &str = "bnconfig.toml";
 const REGISTRY_LOCK_SUFFIX: &str = ".bn-registry.lock";
 
 /// Policy inputs replaced by the configuration file, and their settings.
@@ -854,52 +852,37 @@ const LEGACY_POLICIES: [(&str, &str); 6] = [
     ("BN_NET_POLICY", NET_MODE),
 ];
 
-/// Loads and validates the startup configuration selected by the process
-/// environment: the settings, the absolute path when a file was read, and
-/// whether `BN_HOST_CONFIG` selected it.
+/// Loads and validates the startup configuration (`bn_core_config::selected_file`):
+/// the settings, and the absolute path of the file when one is selected.
 ///
 /// # Errors
 ///
 /// A nonempty legacy input, or a selected file that is not bounded, regular
 /// UTF-8 TOML with valid settings.
-fn load_startup() -> Result<(HostConfig, Option<PathBuf>, bool, LibraryDirectories), ConfigError> {
-    let explicit = std::env::var_os(CONFIG_SELECTOR).filter(|value| !value.is_empty());
-    let path = explicit
-        .as_deref()
-        .map_or_else(|| Path::new(DEFAULT_CONFIG_PATH), Path::new);
-    let invalid = |kind| ConfigError::new(path.to_owned(), kind);
+pub(crate) fn load_startup()
+-> Result<(HostConfig, Option<PathBuf>, LibraryDirectories), ConfigError> {
+    let selected = bn_core_config::selected_file();
+    let invalid = |kind| ConfigError::new(selected.clone().unwrap_or_default(), kind);
     for (input, replacement) in LEGACY_POLICIES {
         if std::env::var_os(input).is_some_and(|value| !value.is_empty()) {
             return Err(invalid(ConfigErrorKind::Legacy(input, replacement)));
         }
     }
+    let Some(path) = selected.as_deref() else {
+        return Ok((HostConfig::default(), None, LibraryDirectories::default()));
+    };
     // The config belongs to the host. User code cannot read it through this
     // path, and its HOST.FileSystem policy takes effect after startup.
-    let file = match FsPolicy::unrestricted().open_regular(path) {
-        Ok(file) => file,
-        Err(error)
-            if explicit.is_none()
-                && error.kind() == io::ErrorKind::NotFound
-                && std::fs::symlink_metadata(path).is_err_and(|metadata_error| {
-                    metadata_error.kind() == io::ErrorKind::NotFound
-                }) =>
-        {
-            return Ok((
-                HostConfig::default(),
-                None,
-                false,
-                LibraryDirectories::default(),
-            ));
-        }
-        Err(_) => return Err(invalid(ConfigErrorKind::Read)),
-    };
+    let file = FsPolicy::unrestricted()
+        .open_regular(path)
+        .map_err(|_| invalid(ConfigErrorKind::Read))?;
     let config = ConfigDocument::read(file)
         .and_then(|document| document.settings())
         .map_err(invalid)?;
     let path = std::path::absolute(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let libraries = LibraryDirectories::resolve(base_dir, &config).map_err(invalid)?;
-    Ok((config, Some(path), explicit.is_some(), libraries))
+    Ok((config, Some(path), libraries))
 }
 
 fn read_registry(path: Option<&Path>, key: &str) -> Result<String, RegistryError> {

@@ -10,8 +10,6 @@ crates/bn_cli/src/check.rs	prose	error: missing semantic model for the executabl
 crates/bn_cli/src/check.rs	prose	{}: lexical, syntax, and semantic checks passed
 crates/bn_cli/src/config.rs	prose	--config expects a file path
 crates/bn_cli/src/config.rs	prose	--config was specified more than once
-crates/bn_cli/src/config.rs	prose	cannot read {}: {error}
-crates/bn_cli/src/config.rs	prose	logging.enabled expects true or false (got {value})
 crates/bn_cli/src/diagnostics.rs	prose	error: warning refers to a missing module
 crates/bn_cli/src/frontend.rs	prose	error: cannot read {}: {error}
 crates/bn_cli/src/frontend.rs	prose	lexer completed: {} tokens
@@ -56,8 +54,6 @@ crates/bn_compile_driver/src/options.rs	prose	--cpu expects generic or native
 crates/bn_compile_driver/src/options.rs	prose	--opt expects none, 1, 2, 3, or s
 crates/bn_compile_driver/src/toolchain.rs	identifier	BN_RT_LIB
 crates/bn_compile_driver/src/toolchain.rs	prose	BN_RT_LIB is not a file: {}
-crates/bn_compile_driver/src/toolchain.rs	prose	toolchain.{key} must be a quoted command
-crates/bn_compile_driver/src/toolchain.rs	prose	toolchain.{key} must not be empty
 crates/bn_core_net/src/addressing.rs	identifier	HOST.Net.Address.Parse
 crates/bn_core_net/src/addressing.rs	identifier	HOST.Net.CIDR.Parse
 crates/bn_core_net/src/addressing.rs	prose	CIDR requires '/'
@@ -162,14 +158,12 @@ crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic argument: {name}
 crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic code
 crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id
 crates/bn_diag/src/catalog.rs	prose	duplicate diagnostic id in overlay: {}
-crates/bn_diag/src/catalog.rs	prose	duplicate diagnostics configuration key: dir
 crates/bn_diag/src/catalog.rs	prose	empty message for {}
 crates/bn_diag/src/catalog.rs	prose	empty or missing title for {}
 crates/bn_diag/src/catalog.rs	prose	found '{}', expected {}
 crates/bn_diag/src/catalog.rs	prose	invalid type for diagnostic argument {}.{name}: expected {:?}, got {:?}
 crates/bn_diag/src/catalog.rs	prose	malformed Fluent attribute: {line}
 crates/bn_diag/src/catalog.rs	prose	malformed Fluent message: {line}
-crates/bn_diag/src/catalog.rs	prose	malformed diagnostics configuration: {line}
 crates/bn_diag/src/catalog.rs	prose	missing Fluent argument: {name}
 crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
 crates/bn_diag/src/catalog.rs	prose	missing catalog entry for {}
@@ -179,7 +173,6 @@ crates/bn_diag/src/catalog.rs	prose	unknown Fluent attribute: {name}
 crates/bn_diag/src/catalog.rs	prose	unknown Fluent diagnostic id: {}
 crates/bn_diag/src/catalog.rs	prose	unknown catalog argument for {}: {argument}
 crates/bn_diag/src/catalog.rs	prose	unknown diagnostic argument for {}: {name}
-crates/bn_diag/src/catalog.rs	prose	unknown diagnostics key: {}
 crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/catalog.rs	prose	unterminated Fluent argument in {pattern}
 crates/bn_diag/src/lib.rs	identifier	ALLOCATION_SIZE_INVALID
@@ -357,14 +350,8 @@ crates/bn_diag/src/lib.rs	prose	diagnostic {} has no primary label
 crates/bn_diag/src/lib.rs	prose	hard diagnostics cannot be allowed
 crates/bn_diag/src/lib.rs	prose	the operation's expected type
 crates/bn_diag/src/policy.rs	prose	cannot allow hard diagnostic {}
-crates/bn_diag/src/policy.rs	prose	configuration value must be a quoted string: {value}
-crates/bn_diag/src/policy.rs	prose	duplicate warning configuration key: {}
 crates/bn_diag/src/policy.rs	prose	invalid warning level: {value}
-crates/bn_diag/src/policy.rs	prose	malformed warning configuration: {line}
 crates/bn_diag/src/policy.rs	prose	unknown diagnostic code in warnings: {key}
-crates/bn_diag/src/policy.rs	prose	unknown warnings key: {key}
-crates/bn_diag/src/policy.rs	prose	unterminated config escape
-crates/bn_diag/src/policy.rs	prose	unterminated quoted config value
 crates/bn_diag/src/policy.rs	prose	warning default cannot be allow
 crates/bn_diag/src/trap_texts.rs	identifier	HOST.Args
 crates/bn_diag/src/trap_texts.rs	prose	ASC requires a non-empty STRING
@@ -593,8 +580,6 @@ crates/bn_frontend/src/parser/expressions.rs	identifier	HOST
 crates/bn_frontend/src/parser/expressions.rs	prose	++ and -- cannot be chained
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	CLASS construction requires parentheses
-crates/bn_frontend/src/parser/expressions.rs	prose	NEW requires a numeric type or CLASS name
-crates/bn_frontend/src/parser/expressions.rs	prose	POINTER type test requires a numeric, named, or VOID element type
 crates/bn_frontend/src/parser/expressions.rs	prose	expected TO in POINTER type test
 crates/bn_frontend/src/parser/expressions.rs	prose	expected ] in pointer type test
 crates/bn_frontend/src/parser/expressions.rs	prose	expected expression
@@ -603,7 +588,6 @@ crates/bn_frontend/src/parser/expressions.rs	prose	expected identifier
 crates/bn_frontend/src/parser/expressions.rs	prose	expected numeric type, BOOLEAN, or STRING after AS
 crates/bn_frontend/src/parser/expressions.rs	prose	expected punctuation
 crates/bn_frontend/src/parser/expressions.rs	prose	expected type after NEW
-crates/bn_frontend/src/parser/expressions.rs	prose	numeric NEW does not use parentheses
 crates/bn_frontend/src/parser/expressions.rs	prose	parser error
 crates/bn_frontend/src/parser/expressions.rs	prose	pointer shape requires an integer literal
 crates/bn_frontend/src/parser/signatures.rs	prose	OVERRIDE immediately before FUNCTION (PUBLIC OVERRIDE FUNCTION Name)
@@ -697,7 +681,6 @@ crates/bn_frontend/src/semantic/expressions.rs	prose	indexable alternative
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexable value
 crates/bn_frontend/src/semantic/expressions.rs	prose	indexed expression has no resolved type
 crates/bn_frontend/src/semantic/expressions.rs	prose	number or BOOLEAN
-crates/bn_frontend/src/semantic/expressions.rs	prose	numeric NEW length must be integral
 crates/bn_frontend/src/semantic/expressions.rs	prose	numeric assignment target
 crates/bn_frontend/src/semantic/expressions.rs	prose	operand accepted by operator
 crates/bn_frontend/src/semantic/expressions.rs	prose	pointer indexing
@@ -824,7 +807,6 @@ crates/bn_frontend/src/semantic/type_kinds.rs	prose	POINTER TO {}[{length}]
 crates/bn_frontend/src/semantic/type_ops.rs	prose	binary operator {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	operands accepted by {operator}
 crates/bn_frontend/src/semantic/type_ops.rs	prose	shift count must be non-negative and smaller than the left operand width
-crates/bn_frontend/src/semantic/type_references.rs	prose	POINTER must name a numeric or declared element type, optionally followed by [literal] or []
 crates/bn_frontend/src/semantic/type_references.rs	prose	alternative declaration
 crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not declared or imported
 crates/bn_frontend/src/semantic/type_references.rs	prose	unique alternative type
@@ -1704,7 +1686,6 @@ crates/bn_rt/src/policy.rs	identifier	BN_EXEC_CAPTURE_LIMIT
 crates/bn_rt/src/policy.rs	identifier	BN_EXEC_POLICY
 crates/bn_rt/src/policy.rs	identifier	BN_EXEC_TIMEOUT_MS
 crates/bn_rt/src/policy.rs	identifier	BN_FS_POLICY
-crates/bn_rt/src/policy.rs	identifier	BN_HOST_CONFIG
 crates/bn_rt/src/policy.rs	identifier	BN_NET_POLICY
 crates/bn_rt/src/secure_fs.rs	prose	filesystem deletion target is not a regular file
 crates/bn_rt/src/secure_fs.rs	prose	filesystem path contains NUL

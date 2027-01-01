@@ -1,12 +1,14 @@
 # config texts and contract names (bn_catalog: no message is hard-coded).
 # One `key = value` per line; `{name}` is filled by the code.
 
-escape.unsupported = unsupported config escape: \\{escape}
-host_config.invalid = invalid HOST configuration {path}: {reason}
+host_config.invalid = invalid configuration {path}: {reason}
+host_config.selector = BN_HOST_CONFIG
 host_config.read = could not read a regular file
 host_config.size = file exceeds the configuration size limit
 host_config.syntax = expected a UTF-8 TOML document
 host_config.field = invalid value for {key}
+host_config.unknown = unknown key in [{key}]
+host_config.top_level = {key} must come before every table
 host_config.legacy = {input} moved to {replacement} in bnconfig.toml
 registry.invalid_key = registry key is empty
 registry.not_found = registry key was not found

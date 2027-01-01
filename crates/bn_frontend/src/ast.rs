@@ -114,9 +114,11 @@ pub enum Statement {
         initialized: bool,
         initializer: Option<Expression>,
         additional_initializers: Vec<Expression>,
-        /// An interactive session supplies the value of this binding, already
-        /// initialized, from an earlier turn (ide-tooling.md, "Interactive
-        /// sessions"): it has no initializer and lowers to no store.
+        /// An interactive session writes this binding (ide-tooling.md,
+        /// "Interactive sessions"), with a type a program may not write, a
+        /// vector without a length. Without an initializer it holds the value
+        /// of an earlier turn and lowers to no store; with one it is the value
+        /// of the turn's expression.
         supplied: bool,
         span: Span,
     },

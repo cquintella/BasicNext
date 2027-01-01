@@ -13,6 +13,7 @@ pub(super) fn pointer_element_default(element: &Type, span: Span) -> Result<Valu
     match element {
         Type::Integer(kind) => Ok(Value::Integer(0, *kind)),
         Type::Float(kind) => Ok(Value::Float(0.0, *kind)),
+        Type::String => Ok(Value::String(bn_value::shared_string(""))),
         _ => Err(type_mismatch(
             "numeric pointer element",
             "non-numeric type",
@@ -26,7 +27,8 @@ pub(super) fn pointer_element_size(element: &Type) -> Option<u64> {
     match element {
         Type::Integer(kind) => Some(integer_byte_size(*kind)),
         Type::Float(FloatType::Float32) => Some(4),
-        Type::Float(FloatType::Float64) => Some(8),
+        // A text is held by reference, eight bytes as a `FLOAT64`.
+        Type::Float(FloatType::Float64) | Type::String => Some(8),
         _ => None,
     }
 }
@@ -35,6 +37,7 @@ pub(super) fn display_element(element: &Type) -> String {
     match element {
         Type::Integer(kind) => format!("{kind:?}"),
         Type::Float(kind) => format!("{kind:?}"),
+        Type::String => "STRING".into(),
         _ => "POINTER".into(),
     }
 }

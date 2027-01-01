@@ -10,7 +10,7 @@
 //! sequence of each class only in its lowered `DESTRUCTOR` and `$release`.
 //!
 //! Header of an object or a region: `+0` the class-name constant
-//! (`@.bn_cls_*`, null for a region), `+8` the core id.
+//! (`@.bn_cls_*`; null for a region of numbers), `+8` the core id.
 
 use std::collections::BTreeSet;
 
@@ -379,7 +379,7 @@ fn drop_function(
         });
         call_destructor(
             &mut function,
-            &llvm_function_symbol(&destructor.name),
+            &super::frame_guard::symbol(&destructor.name),
             library_member.as_ref(),
             exits,
         );
@@ -443,9 +443,9 @@ fn drop_function(
 /// selected by the class in its header (the dynamic class, so a derived
 /// object held as its base runs the derived chain): slot 0 of the class
 /// table, one indexed load (`vtables`); then the core frees the id and the
-/// memory is freed. A region (null class) and a class without a
+/// memory is freed. A region of numbers (null class) and a class without a
 /// destruction of its own (a null slot) have none.
-fn destroy() -> LlvmFunction {
+fn destroy(string_regions: bool) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         DESTROY,
         LlvmType::Void,
@@ -510,10 +510,28 @@ fn destroy() -> LlvmFunction {
     free.push_assign("status", ARC_FINISH_DESTROY.call([reg("id")]));
     check_status(free, "freed");
     let freed = function.add_block("freed");
+    let mut allocation = reg("object");
+    if string_regions {
+        // The allocation of a region of `STRING` starts before its header.
+        let descriptor = super::region_runtime::descriptor();
+        freed.push_assign(
+            "texts",
+            LlvmInst::icmp(ICmpCond::Eq, LlvmType::Ptr, reg("class"), descriptor),
+        );
+        freed.push_assign(
+            "counted",
+            super::region_runtime::before_header(reg("object")),
+        );
+        freed.push_assign(
+            "allocation",
+            LlvmInst::select(reg("texts"), LlvmType::Ptr, reg("counted"), reg("object")),
+        );
+        allocation = reg("allocation");
+    }
     freed.push(LlvmInst::call(
         LlvmType::Void,
         "free",
-        vec![(LlvmType::Ptr, reg("object"))],
+        vec![(LlvmType::Ptr, allocation)],
     ));
     freed.terminate(LlvmInst::Ret { val: None });
     invariant_block(&mut function);
@@ -577,15 +595,22 @@ pub(crate) use arc_witness::{
 
 /// The ARC glue of a module whose objects and regions use the core;
 /// `allocated` names the classes `NEW` creates (their class constants are
-/// defined by the preamble).
+/// defined by the preamble); `string_regions`, whether it makes a region of `STRING`.
 pub(crate) fn emit_glue(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
     allocated: &BTreeSet<String>,
+    string_regions: bool,
     exits: EarlyExits,
 ) {
     crate::ir::write_declarations(text, ARC_DECLARATIONS);
-    for function in [retain(), release(), destroy(), weak_id(), weak_read()] {
+    for function in [
+        retain(),
+        release(),
+        destroy(string_regions),
+        weak_id(),
+        weak_read(),
+    ] {
         text.blank();
         text.function(function);
     }

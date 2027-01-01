@@ -382,6 +382,7 @@ impl Loader<'_> {
                 &mut program,
                 self.session.carried(),
                 self.session.carried_constants(),
+                self.session.result(),
             );
         }
         let program = Arc::new(program);
@@ -606,15 +607,16 @@ impl Loader<'_> {
 
 /// Marks as supplied each top-level `LET` of the session entry function
 /// (`bn_ir::names::SESSION_ENTRY`) that names a binding an
-/// interactive session carries and has no initializer (ide-tooling.md,
-/// "Interactive sessions"). Nothing changes when `carried` is empty, so a
-/// program outside a session is never touched.
+/// interactive session carries and has no initializer, or that names `result`,
+/// the value of the turn's expression (ide-tooling.md, "Interactive sessions").
+/// A program outside a session has neither and is never touched.
 fn mark_supplied(
     program: &mut Program,
     carried: &std::collections::BTreeSet<String>,
     constants: &std::collections::BTreeSet<String>,
+    result: Option<&str>,
 ) {
-    if carried.is_empty() {
+    if carried.is_empty() && result.is_none() {
         return;
     }
     for item in &mut program.items {
@@ -633,17 +635,20 @@ fn mark_supplied(
         for statement in statements {
             if let crate::ast::Statement::Binding {
                 name,
-                initializer: None,
+                initializer,
                 additional_names,
                 supplied,
                 constant,
                 ..
             } = statement
                 && additional_names.is_empty()
-                && carried.contains(name.as_str())
             {
-                *supplied = true;
-                *constant = constants.contains(name.as_str());
+                if initializer.is_some() {
+                    *supplied = result == Some(name.as_str());
+                } else if carried.contains(name.as_str()) {
+                    *supplied = true;
+                    *constant = constants.contains(name.as_str());
+                }
             }
         }
     }

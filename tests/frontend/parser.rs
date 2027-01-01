@@ -524,7 +524,8 @@ fn new_expression_enforces_numeric_and_class_forms() {
     for invalid in [
         "NEW INTEGER()\n",
         "NEW Box\n",
-        "NEW STRING\n",
+        "NEW STRING(1)\n",
+        "NEW BOOLEAN\n",
         "NEW Box[2]\n",
     ] {
         let source = SourceFile::new("invalid-new.bn", invalid);

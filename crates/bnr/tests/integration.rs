@@ -666,3 +666,201 @@ fn bnr_writes_eprint_to_standard_error() {
     );
     assert_eq!(stderr, "b 1\n");
 }
+
+/// A variable whose vector has a computed length is carried with the lengths
+/// its declaration evaluated, as they were.
+#[test]
+fn a_vector_of_computed_length_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+n = 5
+v[0] = 9
+PRINT v, LEN(v)
+v = [3, 4]
+LET w AS INTEGER[n - 3][2] = [[1, 2], [3, 4]]
+LET zeros AS INTEGER[n - 2]
+w[1] = [5, 6]
+PRINT w, zeros, n
+LET v AS INTEGER[3] = [7, 8, 9]
+LET same AS INTEGER[3] = v
+PRINT same
+:bindings
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr, "");
+    assert_eq!(code, 0);
+    for expected in [
+        "[9, 2] 2\n",
+        "[[1, 2], [5, 6]] [0, 0, 0] 5\n",
+        "[7, 8, 9]\n",
+        "LET w AS INT32[][2] [ALIVE]",
+        "LET zeros AS INT32[] [ALIVE]",
+        "LET v AS INT32[3] [ALIVE]",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+}
+
+/// An alternative keeps the lengths it declared while it holds `NULL`.
+#[test]
+fn an_alternative_of_computed_length_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET v AS STRING[n] OR NULL = NULL
+LET u AS INTEGER[n] OR STRING = \"text\"
+n = 7
+v = [\"a\", \"b\"]
+IF v IS STRING[] THEN
+    v[1] = \"c\"
+    PRINT v
+END IF
+v = [\"only\"]
+PRINT v, n
+u = [1, 2]
+PRINT u
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(stderr.contains("error[VECTOR_LENGTH_MISMATCH]"), "{stderr}");
+    assert_eq!(stdout.matches("[a, c]").count(), 2, "{stdout}");
+    assert!(
+        stdout.contains("7\n") && stdout.contains("[1, 2]\n"),
+        "{stdout}"
+    );
+}
+
+/// A later turn finds the member that an earlier one stored.
+#[test]
+fn the_member_of_two_vectors_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET c AS INTEGER[n] = [1, 2]
+LET v AS INTEGER[2] OR INTEGER[n] OR NULL = c
+n = 7
+PRINT \"computed\", v IS INTEGER[2], v IS INTEGER[]
+v = [3, 4]
+PRINT \"written\", v IS INTEGER[2], v IS INTEGER[]
+LET w AS INTEGER[2] OR INTEGER[3] = [5, 6, 7]
+v
+PRINT \"last\", _ IS INTEGER[2], w IS INTEGER[3], w IS INTEGER[2], v = c
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert!(!stderr.contains("error["), "{stderr}");
+    for line in [
+        "computed FALSE TRUE\n",
+        "written TRUE TRUE\n",
+        "last TRUE TRUE FALSE FALSE\n",
+    ] {
+        assert!(stdout.contains(line), "{line}: {stdout}");
+    }
+}
+
+/// A mismatch ends its own turn only, and the length stays a computed one.
+#[test]
+fn a_vector_of_computed_length_keeps_its_type_and_its_length() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+n = 3
+v = [1, 2, 3]
+LET fixed AS INTEGER[2] = v
+LET next AS INTEGER[n] = v
+PRINT v
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr.matches("error[").count(), 3, "{stderr}");
+    assert_eq!(
+        stderr.matches("error[VECTOR_LENGTH_MISMATCH]").count(),
+        2,
+        "{stderr}"
+    );
+    assert!(stderr.contains("error[TYPE_MISMATCH]"), "{stderr}");
+    assert!(stdout.contains("[1, 2]\n"), "{stdout}");
+}
+
+/// `_` holds the value of an expression turn when its type is a vector of
+/// computed length, alone, as a row, in a literal or in an alternative.
+#[test]
+fn the_last_value_may_be_a_vector_of_computed_length() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+LET w AS INTEGER[n][n + 1] = [[1, 2, 3], [4, 5, 6]]
+LET a AS STRING[n] OR NULL = [\"a\", \"b\"]
+LET none AS STRING[n] OR NULL = NULL
+LET zero AS INTEGER[n - 2]
+v
+PRINT \"v\", _, LEN(_)
+_[0] = 9
+_
+PRINT \"copy\", _, v
+w
+PRINT \"w\", _, LEN(_[1])
+w[1]
+PRINT \"row\", _
+[v, v]
+PRINT \"rows\", _
+a
+PRINT \"a\", _, _ IS NULL
+none
+PRINT \"none\", _, _ IS NULL
+zero
+PRINT \"zero\", _, LEN(_)
+5
+PRINT \"scalar\", _
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr, "");
+    assert_eq!(code, 0);
+    for expected in [
+        "v [1, 2] 2\n",
+        "copy [9, 2] [1, 2]\n",
+        "w [[1, 2, 3], [4, 5, 6]] 3\n",
+        "row [4, 5, 6]\n",
+        "rows [[1, 2], [1, 2]]\n",
+        "a [a, b] FALSE\n",
+        "none NULL TRUE\n",
+        "zero [] 0\n",
+        "scalar 5\n",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+}
+
+/// The expression runs once, and only the session may bind a vector without a
+/// length: the same `LET` typed in a turn is refused.
+#[test]
+fn the_last_value_is_evaluated_once_and_opens_no_declaration() {
+    let input = "LET n AS INTEGER = 2
+LET w AS INTEGER[n][n] = [[1, 2], [3, 4]]
+FUNCTION Pick() AS INTEGER
+    PRINT \"picked\"
+    RETURN 1
+END FUNCTION
+w[Pick()]
+PRINT \"last\", _
+LET _ AS INTEGER[] = w[0]
+LET x AS INTEGER[] = w[0]
+PRINT \"last\", _
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stdout.matches("picked\n").count(), 1, "{stdout}");
+    assert_eq!(stdout.matches("last [3, 4]\n").count(), 2, "{stdout}");
+    assert_eq!(
+        stderr.matches("error[INVALID_VECTOR_TYPE]").count(),
+        2,
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
+}
+
+/// The preview of a vector shows the value after what its expression printed.
+#[test]
+fn a_previewed_value_keeps_what_its_expression_printed() {
+    let input = "LET w AS INTEGER[2][2] = [[1, 2], [3, 4]]
+FUNCTION Pick() AS INTEGER
+    PRINT \"picked\"
+    RETURN 1
+END FUNCTION
+w[Pick()]
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    assert_eq!(stdout, "picked\n[3, 4] : INT32[2]\n");
+}

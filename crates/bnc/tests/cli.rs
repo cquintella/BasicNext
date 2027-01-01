@@ -394,7 +394,7 @@ fn config_file_controls_process_log_level_and_destination() {
         std::env::temp_dir().join(format!("bn-process-log-config-{}", std::process::id()));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("config log directory");
-    let config_path = directory.join("config.toml");
+    let config_path = directory.join("bnconfig.toml");
     let output_path = directory.join("hello");
     let log_path = directory.join("configured.log");
     let entry_path = directory.join("entry.bn");
@@ -403,7 +403,7 @@ fn config_file_controls_process_log_level_and_destination() {
     fs::write(
         &config_path,
         format!(
-            "[logging]\nlevel = \"error\"\nfile = \"{}\"\n",
+            "[logging]\nlevel = \"error\"\nfile = '{}'\n",
             log_path.display()
         ),
     )
@@ -437,12 +437,12 @@ fn cli_log_file_overrides_configured_disabled_logging() {
     ));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).expect("config log directory");
-    let config_path = directory.join("config.toml");
+    let config_path = directory.join("bnconfig.toml");
     let log_path = directory.join("cli.log");
     fs::write(
         &config_path,
         format!(
-            "[logging]\nenabled = false\nfile = \"{}\"\n",
+            "[logging]\nenabled = false\nfile = '{}'\n",
             directory.join("config.log").display()
         ),
     )

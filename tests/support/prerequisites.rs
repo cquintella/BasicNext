@@ -124,12 +124,14 @@ pub fn check(workspace: &Path, profile: &Path) -> Result<(), String> {
     }
 }
 
-/// `bni` or `bnc`: its override, else the workspace build, checked fresh.
+/// `bni`, `bnc` or `bnr`: its override (none for the session binary), else
+/// the workspace build, checked fresh.
 pub fn executable(workspace: &Path, name: &str) -> PathBuf {
     ensure_fresh(workspace);
     let override_name = match name {
         "bni" => "BN_INTERPRETER",
         "bnc" => "BN_COMPILER",
+        "bnr" => "BN_REPL",
         _ => panic!("not a test prerequisite executable: {name}"),
     };
     env::var_os(override_name).map_or_else(

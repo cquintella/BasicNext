@@ -464,6 +464,37 @@ pub(crate) fn emit_is(
         );
         return;
     }
+    if test_name.ends_with(']') {
+        // `T[]` names each vector of `T` of one dimension.
+        let mut held = LlvmOperand::bool(false);
+        for (index, member) in members
+            .iter()
+            .filter(|member| matches!(member, Type::Vector { .. }))
+            .filter(|member| alternative_is(member, test_name))
+            .enumerate()
+        {
+            let (is_member, any) = (reg(&format!("vector{index}")), reg(&format!("any{index}")));
+            text.assign(
+                &is_member,
+                LlvmInst::icmp(ICmpCond::Eq, I32, LlvmOperand::reg(reg("tag")), tag(member)),
+            );
+            text.assign(
+                &any,
+                LlvmInst::binary(
+                    crate::ir::BinaryOp::Or,
+                    I1,
+                    held,
+                    LlvmOperand::reg(is_member),
+                ),
+            );
+            held = LlvmOperand::reg(any);
+        }
+        text.assign(
+            format!("v{id}"),
+            LlvmInst::binary(crate::ir::BinaryOp::Or, I1, held, LlvmOperand::bool(false)),
+        );
+        return;
+    }
     let Some(member) = tested_member(members, test_name, test_ty) else {
         text.assign(
             format!("v{id}"),

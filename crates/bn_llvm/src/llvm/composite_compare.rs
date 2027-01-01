@@ -36,9 +36,10 @@ pub(crate) fn needs_memcmp(module: &Module, ty: &Type) -> bool {
             element,
             dimensions,
         } => {
-            let count = dimensions.last().copied().unwrap_or(0);
-            count != bn_types::RUNTIME_DIMENSION
-                && count > VECTOR_COMPARE_UNROLL_LIMIT
+            dimensions
+                .last()
+                .and_then(|length| length.fixed())
+                .is_some_and(|count| count > VECTOR_COMPARE_UNROLL_LIMIT)
                 && integer_element_bytes(element).is_some()
                 || needs_memcmp(module, element)
         }
@@ -75,7 +76,7 @@ pub(crate) fn common_type(left: &Type, right: &Type) -> Type {
                 if one == other {
                     *one
                 } else {
-                    bn_types::RUNTIME_DIMENSION
+                    bn_types::Dimension::Open
                 }
             })
             .collect(),
@@ -230,15 +231,12 @@ pub(crate) fn emit_vector_compare(
     module: &Module,
     destination: ValueId,
     operator: &str,
-    left: ValueId,
-    right: ValueId,
+    (left_op, right_op): (O, O),
     ty: &Type,
     state: &mut EmissionState,
 ) {
     let tag = text.fresh_tag();
     let dest_str = format!("v{}", destination.0);
-    let left_op = O::reg(format!("v{}", left.0));
-    let right_op = O::reg(format!("v{}", right.0));
     let eq_dest = format!("veq{tag}");
     emit_vector_operands_compare(text, module, &eq_dest, ty, left_op, right_op, state);
     if matches!(operator, "NotEqual") {
@@ -398,7 +396,7 @@ fn emit_vector_operands_compare(
         return;
     };
 
-    let count = dimensions.first().copied().unwrap_or(0);
+    let count = dimensions.first().map_or(Some(0), |length| length.fixed());
     let child_ty = if dimensions.len() > 1 {
         Type::Vector {
             element: element.clone(),
@@ -407,14 +405,9 @@ fn emit_vector_operands_compare(
     } else {
         element.as_ref().clone()
     };
-    let elems_eq = if count == 0 {
-        let true_val = format!("vectrue{tag}");
-        text.assign(
-            true_val.clone(),
-            I::icmp(ICmpCond::Eq, T::I32, O::int(0), O::int(0)),
-        );
-        true_val
-    } else if count == bn_types::RUNTIME_DIMENSION {
+    let elems_eq = if let Some(count) = count {
+        emit_fixed_elements(text, module, tag, &child_ty, [&ptr_l, &ptr_r], count, state)
+    } else {
         // Vectors of different lengths have no element to read.
         let shared = format!("vecshared{tag}");
         text.assign(
@@ -423,21 +416,6 @@ fn emit_vector_operands_compare(
         );
         let shared = O::reg(shared);
         emit_element_loop(text, module, tag, &child_ty, &ptr_l, &ptr_r, shared, state)
-    } else if count > VECTOR_COMPARE_UNROLL_LIMIT && integer_element_bytes(&child_ty).is_some() {
-        emit_integer_memcmp(text, tag, &ptr_l, &ptr_r, count, &child_ty)
-    } else if count > VECTOR_COMPARE_UNROLL_LIMIT {
-        emit_element_loop(
-            text,
-            module,
-            tag,
-            &child_ty,
-            &ptr_l,
-            &ptr_r,
-            O::uint(count),
-            state,
-        )
-    } else {
-        emit_unrolled_elements(text, module, tag, &child_ty, &ptr_l, &ptr_r, count, state)
     };
 
     let elems_match = format!("vecelemmatch{tag}");
@@ -527,6 +505,34 @@ pub(crate) fn emit_value_compare(
                 I::icmp(ICmpCond::Eq, T::Ptr, left_val, right_val),
             );
         }
+    }
+}
+
+/// Whether the `count` elements at the two `data` are equal.
+fn emit_fixed_elements(
+    text: &mut crate::ir::LlvmModule,
+    module: &Module,
+    tag: usize,
+    child_ty: &Type,
+    data: [&str; 2],
+    count: u64,
+    state: &mut EmissionState,
+) -> String {
+    let [left, right] = data;
+    if count == 0 {
+        let equal = format!("vectrue{tag}");
+        text.assign(
+            equal.clone(),
+            I::icmp(ICmpCond::Eq, T::I32, O::int(0), O::int(0)),
+        );
+        equal
+    } else if count > VECTOR_COMPARE_UNROLL_LIMIT && integer_element_bytes(child_ty).is_some() {
+        emit_integer_memcmp(text, tag, left, right, count, child_ty)
+    } else if count > VECTOR_COMPARE_UNROLL_LIMIT {
+        let count = O::uint(count);
+        emit_element_loop(text, module, tag, child_ty, left, right, count, state)
+    } else {
+        emit_unrolled_elements(text, module, tag, child_ty, left, right, count, state)
     }
 }
 

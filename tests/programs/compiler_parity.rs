@@ -403,14 +403,129 @@ fn host_config_discovery_on_both_backends() {
         assert_host_config_startup(&source, &artifact, &fallback, Some("fifo.toml"), false);
     }
 
-    fs::write(&fallback, "[host\n").expect("write malformed default configuration");
-    for (selector, succeeds) in [
-        (None, false),
-        (Some(""), false),
-        (Some("selected.toml"), true),
-    ] {
-        assert_host_config_startup(&source, &artifact, &fallback, selector, succeeds);
+    // No folder is searched: a file nobody selects is not even parsed.
+    for name in ["bnconfig.toml", "config.toml"] {
+        fs::write(directory.join(name), "[host\n").expect("write a malformed file");
     }
+    fs::copy(&artifact, directory.join("copied")).expect("put the program beside the files");
+    let copied = directory.join("copied");
+    for (selector, succeeds) in [
+        (None, true),
+        (Some(""), true),
+        (Some("selected.toml"), true),
+        (Some("bnconfig.toml"), false),
+    ] {
+        assert_host_config_startup(&source, &copied, &fallback, selector, succeeds);
+    }
+}
+
+const READS_A_FILE: &str = r#"
+IMPORT HOST.FileSystem AS FS
+
+FUNCTION Start() AS VOID
+    LET found AS BOOLEAN OR Error = FS.Exists("note.txt")
+    IF found IS Error THEN
+        PRINT "denied"
+        RETURN
+    END IF
+    PRINT "read"
+END FUNCTION
+"#;
+
+/// `--config` configures the tool and the program that `bni` runs, prevails
+/// over `BN_HOST_CONFIG`, and is an argument like any other to a compiled one.
+#[test]
+fn the_config_option_prevails_over_the_environment() {
+    let directory = TestDir::new("config-option").expect("create directory");
+    let source = directory.join("reads.bn");
+    fs::write(&source, READS_A_FILE).expect("write the program");
+    fs::write(directory.join("note.txt"), "text").expect("write the note");
+    fs::write(directory.join("allow.toml"), "# nothing\n").expect("write allow.toml");
+    fs::write(
+        directory.join("deny.toml"),
+        "[host.filesystem]\nmode = \"deny\"\n",
+    )
+    .expect("write deny.toml");
+    let artifact = compile_native(&source, &directory);
+    let answer = |command: &mut Command, selected: Option<&str>| {
+        command
+            .current_dir(directory.path())
+            .env_remove("BN_HOST_CONFIG");
+        if let Some(path) = selected {
+            command.env("BN_HOST_CONFIG", path);
+        }
+        let output = execute(command, None);
+        assert_eq!(output.status.code(), Some(0));
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    };
+    for (option, environment, expected) in [
+        (None, None, "read"),
+        (None, Some("deny.toml"), "denied"),
+        (Some("deny.toml"), None, "denied"),
+        (Some("deny.toml"), Some("allow.toml"), "denied"),
+        (Some("allow.toml"), Some("deny.toml"), "read"),
+    ] {
+        let mut run = bni();
+        run.arg("run").arg("reads.bn");
+        if let Some(path) = option {
+            run.args(["--config", path]);
+        }
+        assert_eq!(
+            answer(&mut run, environment),
+            expected,
+            "{option:?} {environment:?}"
+        );
+    }
+    let program = |selected| {
+        answer(
+            Command::new(&artifact).args(["--config", "deny.toml"]),
+            selected,
+        )
+    };
+    assert_eq!(program(None), "read");
+    assert_eq!(program(Some("deny.toml")), "denied");
+}
+
+/// The `clang` of the selected file runs; one of a file of the working
+/// directory does not.
+#[test]
+fn bnc_takes_clang_from_the_selected_file_only() {
+    let directory = TestDir::new("config-clang").expect("create directory");
+    let missing = "[toolchain]\nclang = \"no-such-clang\"\n";
+    for name in ["bnconfig.toml", "config.toml", "selected.toml"] {
+        fs::write(directory.join(name), missing).expect("write a configuration");
+    }
+    let source = valid_fixture("print-string.bn");
+    let build = |option: Option<&str>, environment: Option<&str>| {
+        let mut command = bnc();
+        command
+            .current_dir(directory.path())
+            .env_remove("BN_HOST_CONFIG")
+            .arg(&source)
+            .args(["-o", "program"]);
+        if let Some(path) = option {
+            command.args(["--config", path]);
+        }
+        if let Some(path) = environment {
+            command.env("BN_HOST_CONFIG", path);
+        }
+        let mut output = execute(&mut command, None);
+        output.accept_expected_status();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+    assert!(build(None, None).0);
+    for (option, environment) in [(Some("selected.toml"), None), (None, Some("selected.toml"))] {
+        let (success, stderr) = build(option, environment);
+        assert!(!success && stderr.contains("no-such-clang"), "{stderr}");
+    }
+    let (success, stderr) = build(Some("absent.toml"), None);
+    assert!(
+        !success && stderr.contains("error[CONFIG_INVALID]"),
+        "{stderr}"
+    );
 }
 
 fn assert_host_config_startup(

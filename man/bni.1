@@ -191,8 +191,15 @@ Companion process log file path (see
 Disable companion process logging.
 .TP
 .BI --config " file"
-Load warning and process logging configuration from
-.IR file .
+Read the configuration from
+.I file
+(by convention
+.IR bnconfig.toml ):
+module path, warnings, process logging and diagnostic texts, and the HOST
+settings of the program. It prevails over
+.BR BN_HOST_CONFIG .
+The file is TOML: write a Windows path between single quotes,
+because a backslash between double quotes starts an escape.
 .TP
 .BI --color " auto|always|never"
 Control ANSI colour on status messages.
@@ -323,10 +330,11 @@ with
 (exit status 2).
 .TP
 .B BN_HOST_CONFIG
-Path to the HOST runtime configuration.
-When empty or unset, the interpreter reads
+Path to the configuration file, used when
+.B --config
+is absent. With neither, no file is read: a
 .I bnconfig.toml
-from the working directory if present. The configuration can narrow HOST
+in the working directory has no effect. The configuration can narrow HOST
 capabilities and list additional allowed native provider roots under
 .B [host.libraries]
 via
@@ -358,8 +366,7 @@ refuses in the same way a native member whose module has no binding descriptor.
 Programs can read the selected file's string registry through
 .BR HOST.Config.Get .
 .B HOST.Config.Set
-requires a nonempty
-.BR BN_HOST_CONFIG ,
+requires a selected file,
 .B write = true
 under
 .BR [host.registry] ,

@@ -28,7 +28,7 @@ mod schema;
 pub mod trap_texts;
 mod vector_length;
 
-pub use catalog::{Catalog, RenderedDiagnostic, diagnostic_directory_from_config};
+pub use catalog::{Catalog, RenderedDiagnostic};
 use catalog::{render_structured_message, validate_arguments};
 pub use library_stop::{index_bounds_cause, index_bounds_help};
 use render::{excerpt, headline, render_catalog_diagnostic};
@@ -269,7 +269,6 @@ pub enum LabelStyle {
 
 mod policy;
 pub use policy::WarningPolicy;
-use policy::{parse_config_string, strip_config_comment};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Label {

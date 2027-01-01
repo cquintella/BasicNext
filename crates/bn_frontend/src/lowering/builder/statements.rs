@@ -33,11 +33,16 @@ impl Builder<'_> {
                 ..
             } => {
                 let ty = type_at(self.model, *span)?;
-                if *supplied {
+                if *supplied && initializer.is_none() {
                     // The session holds the value: the turn stores nothing. The
                     // binding still owns it for `RELEASE`; the session entry's
                     // outer scope is never released at the end of the turn.
                     let symbol = self.symbol(*span)?;
+                    let computed = self.computed_dimensions(type_ref)?;
+                    let declared = declared_vectors(&ty, &computed);
+                    if !declared.is_empty() && !is_computed_vector(&ty) {
+                        self.declared_dimensions.insert(symbol, declared);
+                    }
                     if type_ref
                         .alternatives
                         .first()
@@ -63,7 +68,12 @@ impl Builder<'_> {
                     .first()
                     .is_some_and(|atom| atom.name == "WEAK");
                 let computed = self.computed_dimensions(type_ref)?;
-                let declared = declared_vectors(&ty, &computed);
+                // The value of a turn's expression has the lengths it has.
+                let declared = if *supplied {
+                    Vec::new()
+                } else {
+                    declared_vectors(&ty, &computed)
+                };
                 for (symbol, initializer, binding_span) in bindings {
                     let initialized = initializer.is_some();
                     let mut value = if let Some(initializer) = initializer {
@@ -73,11 +83,17 @@ impl Builder<'_> {
                     } else {
                         self.default_value(ty.clone(), type_ref, &computed, binding_span)?
                     };
+                    if !initialized && is_computed_vector(&ty) && self.session_owned_scope {
+                        for vector in &declared {
+                            self.check_dimensions(value, &ty, vector, Some(symbol), binding_span);
+                        }
+                    }
                     if weak {
                         // A weak binding owns nothing.
                         self.weak_locals.insert(symbol);
                     } else if !declared.is_empty() && (initialized || !is_computed_vector(&ty)) {
-                        value = self.checked_copy(value, &ty, &declared, binding_span);
+                        value =
+                            self.checked_copy(value, &ty, &declared, Some(symbol), binding_span);
                         // An assignment to a vector finds its dimensions in the
                         // vector it replaces; an alternative may hold none.
                         if !is_computed_vector(&ty) {
@@ -185,7 +201,7 @@ impl Builder<'_> {
                 }
                 let mut value = value
                     .as_ref()
-                    .map(|value| self.expression(value))
+                    .map(|value| self.returned(value))
                     .transpose()?;
                 // The caller receives an owned reference; then every open
                 // scope releases its locals.

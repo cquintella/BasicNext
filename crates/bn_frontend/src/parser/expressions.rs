@@ -238,33 +238,34 @@ impl<'a> ExpressionParser<'a> {
             if type_name.is_empty() {
                 return Err(self.error("expected type after NEW"));
             }
-            let numeric = matches!(
-                type_name.as_str(),
-                "BYTE"
-                    | "INT8"
-                    | "INT16"
-                    | "INT32"
-                    | "INT64"
-                    | "UINT16"
-                    | "UINT32"
-                    | "UINT64"
-                    | "FLOAT32"
-                    | "FLOAT64"
-                    | "INTEGER"
-                    | "FLOAT"
-                    | "TIMESTAMP"
-            );
-            if !numeric && !matches!(type_token.kind, TokenKind::Identifier(_)) {
-                return Err(self.error("NEW requires a numeric type or CLASS name"));
+            let region = type_name == "STRING"
+                || matches!(
+                    type_name.as_str(),
+                    "BYTE"
+                        | "INT8"
+                        | "INT16"
+                        | "INT32"
+                        | "INT64"
+                        | "UINT16"
+                        | "UINT32"
+                        | "UINT64"
+                        | "FLOAT32"
+                        | "FLOAT64"
+                        | "INTEGER"
+                        | "FLOAT"
+                        | "TIMESTAMP"
+                );
+            if !region && !matches!(type_token.kind, TokenKind::Identifier(_)) {
+                return Err(self.error(bn_catalog::text("frontend", "msg.new_type")));
             }
-            while !numeric && self.symbol(Symbol::Dot) {
+            while !region && self.symbol(Symbol::Dot) {
                 self.take();
                 type_name.push('.');
                 type_name.push_str(&text(self.identifier_token()?));
             }
             let mut arguments = Vec::new();
             if self.symbol(Symbol::LeftBracket) {
-                if !numeric {
+                if !region {
                     return Err(self.error("CLASS construction requires parentheses"));
                 }
                 self.take();
@@ -280,8 +281,8 @@ impl<'a> ExpressionParser<'a> {
                 });
             }
             if self.symbol(Symbol::LeftParen) {
-                if numeric {
-                    return Err(self.error("numeric NEW does not use parentheses"));
+                if region {
+                    return Err(self.error(bn_catalog::text("frontend", "msg.new_region_brackets")));
                 }
                 self.take();
                 if !self.symbol(Symbol::RightParen) {
@@ -303,7 +304,7 @@ impl<'a> ExpressionParser<'a> {
                     span: Span::new(start, end),
                 });
             }
-            if !numeric {
+            if !region {
                 return Err(self.error("CLASS construction requires parentheses"));
             }
             return Ok(Expression {
@@ -631,7 +632,7 @@ impl<'a> ExpressionParser<'a> {
             if matches!(self.peek_kind(), TokenKind::Keyword(word) if matches!(*word,
                 "BYTE" | "INT8" | "INT16" | "INT32" | "INT64" | "UINT16" | "UINT32"
                 | "UINT64" | "FLOAT32" | "FLOAT64" | "INTEGER" | "FLOAT" | "TIMESTAMP"
-                | "VOID"))
+                | "VOID" | "STRING"))
             {
                 tokens.push(self.take());
             } else if matches!(*self.peek_kind(), TokenKind::Identifier(_)) {
@@ -641,9 +642,7 @@ impl<'a> ExpressionParser<'a> {
                     tokens.push(self.identifier_token()?);
                 }
             } else {
-                return Err(
-                    self.error("POINTER type test requires a numeric, named, or VOID element type")
-                );
+                return Err(self.error(bn_catalog::text("frontend", "msg.pointer_test_element")));
             }
             if !self.at_end() && self.symbol(Symbol::LeftBracket) {
                 tokens.push(self.take());

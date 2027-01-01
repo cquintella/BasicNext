@@ -18,7 +18,9 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, emit_vector_length, nest};
+pub(crate) use nested_vectors::{
+    NEST_ELEMENTS_FIELD, Nest, emit_vector_length, literal_length, nest,
+};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -83,7 +85,7 @@ pub(crate) fn emit_vector(
         }
     };
     let elem = llvm_type(&stored_type).expect("validated vector element");
-    let len = u32::try_from(dimensions[0]).unwrap_or(0);
+    let len = literal_length(dimensions);
     let array = T::Array(len as usize, Box::new(elem.clone()));
     let dest = destination.0;
     let data = O::reg(format!("vecdata{dest}"));
@@ -194,14 +196,22 @@ pub(crate) fn emit_allocate(
         text.assign(format!("alloclen{dest}"), wide);
         let bytes = I::binary(BinaryOp::Mul, T::I64, r("alloclen"), O::uint(elem_bytes));
         text.assign(format!("allocbytes{dest}"), bytes);
-        // Region header (core id at +8) precedes the elements so the region
+        // Region header (`REGION_HEADER_BYTES`) precedes the elements so the region
         // is counted by the ARC core as an object is.
         let header = O::uint(REGION_HEADER_BYTES);
-        let all = I::binary(BinaryOp::Add, T::I64, r("allocbytes"), header.clone());
+        let texts = region_runtime::holds_texts(element);
+        let before = if texts {
+            region_runtime::COUNT_BYTES
+        } else {
+            0
+        };
+        let extra = O::uint(REGION_HEADER_BYTES + before);
+        let all = I::binary(BinaryOp::Add, T::I64, r("allocbytes"), extra);
         text.assign(format!("allocall{dest}"), all);
         let args = vec![(T::I64, O::int(1)), (T::I64, r("allocall"))];
-        text.assign(format!("allocbase{dest}"), I::call(T::Ptr, "calloc", args));
-        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r("allocbase"), O::null());
+        let raw = if texts { "allocraw" } else { "allocbase" };
+        text.assign(format!("{raw}{dest}"), I::call(T::Ptr, "calloc", args));
+        let failed = I::icmp(ICmpCond::Eq, T::Ptr, r(raw), O::null());
         text.assign(format!("allocnull{dest}"), failed);
         traps::emit_trap(
             text,
@@ -212,6 +222,15 @@ pub(crate) fn emit_allocate(
             bn_diag::DiagId::ALLOCATION_TOO_LARGE,
             vec![("detail", memory_fact("allocation.not_reserved"))],
         );
+        if texts {
+            region_runtime::emit_new(
+                text,
+                site.state,
+                &format!("alloc{dest}"),
+                (&r(raw), &format!("allocbase{dest}")),
+                &r("alloclen"),
+            );
+        }
         let elements = I::gep(T::I8, r("allocbase"), vec![(T::I64, header)]);
         text.assign(format!("allocptr{dest}"), elements);
         emit_fat(
@@ -608,7 +627,7 @@ pub(crate) fn emit_member(
     }
 }
 
-/// Frees the heap buffer of a vector field taken during class field release.
+/// Frees the heap buffer that a vector field held before it was replaced.
 pub(crate) fn emit_free_vector_buffer(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -708,9 +727,9 @@ pub(crate) fn extract_optional_float(
     );
 }
 
-/// Whether `ty` is a dynamically sized vector (`bn_types::RUNTIME_DIMENSION` dimension).
+/// Whether a dimension of the vector `ty` is known only when the program runs.
 pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
+    matches!(ty, Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions))
 }
 
 /// The storage of a fixed vector and its outermost count: `[count x element]`
@@ -726,10 +745,9 @@ pub(crate) fn fixed_vector_array(ty: &Type) -> Option<(T, u64)> {
     let [count] = dimensions.as_slice() else {
         return nest(ty).map(|nest| (nest.storage(), nest.count()));
     };
-    let length = usize::try_from(*count)
-        .ok()
-        .filter(|_| *count != bn_types::RUNTIME_DIMENSION)?;
-    Some((T::Array(length, Box::new(llvm_type(element)?)), *count))
+    let count = count.fixed()?;
+    let length = usize::try_from(count).ok()?;
+    Some((T::Array(length, Box::new(llvm_type(element)?)), count))
 }
 
 /// Copies the elements of the fixed vector `ty` from `source` to the

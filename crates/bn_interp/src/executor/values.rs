@@ -103,9 +103,9 @@ impl Executor<'_, '_> {
                 let dimensions = if dimensions.is_empty() {
                     owned_dimensions = declared_dimensions
                         .iter()
-                        .map(|dimension| usize::try_from(*dimension))
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(|_| {
+                        .map(|dimension| usize::try_from(dimension.fixed()?).ok())
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| {
                             runtime_error(
                                 bn_diag::DiagId::INVALID_IR,
                                 "vector dimension is too large",

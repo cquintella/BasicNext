@@ -265,10 +265,9 @@ fn catalog_rejects_arguments_outside_the_identity_schema() {
 
 #[test]
 fn warning_policy_obeys_config_global_and_cli_precedence() {
-    let mut policy = WarningPolicy::from_config(
-        "[warnings]\ndefault = \"error\"\n[warnings.levels]\nUNUSED_BINDING = \"allow\"\n",
-    )
-    .expect("warning config");
+    let mut policy =
+        WarningPolicy::from_settings(Some("error"), &[("UNUSED_BINDING".into(), "allow".into())])
+            .expect("warning config");
     assert_eq!(policy.level(DiagId::UNUSED_BINDING), Level::Allow);
     assert_eq!(policy.level(DiagId::UNUSED_IMPORT), Level::Error);
     policy.set_warnings_as_errors(true);
@@ -282,22 +281,18 @@ fn warning_policy_obeys_config_global_and_cli_precedence() {
 
 #[test]
 fn warning_policy_rejects_invalid_codes_levels_and_hard_allow() {
-    assert!(WarningPolicy::from_config("[warnings.levels]\nUNKNOWN = \"warn\"\n").is_err());
-    assert!(WarningPolicy::from_config("[warnings]\ndefault = \"allow\"\n").is_err());
-    assert!(WarningPolicy::from_config("[warnings.levels]\nTYPE_MISMATCH = \"allow\"\n").is_err());
-    assert!(WarningPolicy::from_config("[warnings]\ndefault = \"maybe\"\n").is_err());
-    assert!(WarningPolicy::from_config("[warnings]\nunknown = \"warn\"\n").is_err());
-    assert!(
-        WarningPolicy::from_config("[warnings]\ndefault = \"warn\"\ndefault = \"error\"\n")
-            .is_err()
-    );
-}
-
-#[test]
-fn warning_config_preserves_hash_inside_quoted_values() {
-    let error = WarningPolicy::from_config("[warnings]\ndefault = \"warn#still-value\"\n")
-        .expect_err("quoted hash belongs to the value");
-    assert!(error.contains("warn#still-value"));
+    for (default, levels) in [
+        (None, vec![("UNKNOWN".into(), "warn".into())]),
+        (Some("allow"), Vec::new()),
+        (None, vec![("TYPE_MISMATCH".into(), "allow".into())]),
+        (None, vec![("UNUSED_IMPORT".into(), "maybe".into())]),
+        (Some("maybe"), Vec::new()),
+    ] {
+        assert!(
+            WarningPolicy::from_settings(default, &levels).is_err(),
+            "{default:?} {levels:?}"
+        );
+    }
 }
 
 #[test]
@@ -588,32 +583,6 @@ fn explicitly_selected_missing_overlay_is_an_error() {
         .expect_err("explicitly selected missing overlay must fail");
     assert!(error.contains("not a readable directory"));
     assert!(error.contains(&directory.display().to_string()));
-}
-
-#[test]
-fn diagnostics_directory_is_relative_to_selected_config() {
-    let config = std::path::Path::new("/project/config/config.toml");
-    assert_eq!(
-        super::diagnostic_directory_from_config(
-            "[diagnostics]\ndir = \"catalogs/en-US#local\" # comment\n",
-            config,
-        )
-        .expect("diagnostics config"),
-        Some(std::path::PathBuf::from(
-            "/project/config/catalogs/en-US#local"
-        ))
-    );
-    assert!(
-        super::diagnostic_directory_from_config(
-            "[diagnostics]\ndir = \"one\"\ndir = \"two\"\n",
-            config,
-        )
-        .is_err()
-    );
-    assert!(
-        super::diagnostic_directory_from_config("[diagnostics]\nunknown = \"value\"\n", config,)
-            .is_err()
-    );
 }
 
 #[test]

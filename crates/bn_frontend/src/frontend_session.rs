@@ -36,6 +36,9 @@ pub struct FrontendSession {
     carried: BTreeSet<String>,
     /// The carried names that are constants.
     carried_constants: BTreeSet<String>,
+    /// The name the session binds to the value of an expression turn, while it
+    /// compiles that turn.
+    result: Option<&'static str>,
     /// Sources lexed and parsed by this session, for the cache tests.
     #[cfg(test)]
     parses: u64,
@@ -105,6 +108,17 @@ impl FrontendSession {
     pub(crate) fn set_carried(&mut self, names: BTreeSet<String>, constants: BTreeSet<String>) {
         self.carried = names;
         self.carried_constants = constants;
+    }
+
+    /// Names the binding of the value of the turn's expression, which the
+    /// session writes with the type of the value.
+    pub(crate) const fn set_result(&mut self, name: Option<&'static str>) {
+        self.result = name;
+    }
+
+    /// The name the session binds to the value of the turn's expression.
+    pub(crate) const fn result(&self) -> Option<&'static str> {
+        self.result
     }
 
     /// The carried names that are constants.

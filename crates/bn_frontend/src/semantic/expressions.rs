@@ -3,6 +3,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
+use bn_types::Dimension;
 
 impl ExpressionTyping for Analyzer {
     fn expression_as(
@@ -34,10 +35,9 @@ impl ExpressionTyping for Analyzer {
             let dimensions = dimensions
                 .iter()
                 .enumerate()
-                .map(|(level, dimension)| match *dimension {
-                    _ if level == 0 => 0,
-                    bn_types::RUNTIME_DIMENSION => 0,
-                    length => length,
+                .map(|(level, dimension)| {
+                    let below = dimension.fixed().filter(|_| level > 0);
+                    Dimension::Fixed(below.unwrap_or(0))
                 })
                 .collect();
             let literal = Type::Vector {
@@ -227,16 +227,14 @@ impl Analyzer {
                 let mut argument_types = Vec::with_capacity(arguments.len());
                 for argument in arguments {
                     let argument_type = self.expression(argument, locals)?;
-                    if matches!(allocation_type, Type::Integer(_) | Type::Float(_))
-                        && !is_integer(&argument_type)
-                    {
+                    if makes_region(&allocation_type) && !is_integer(&argument_type) {
                         return Err(error(
                             DiagId::ALLOCATION_SIZE_INVALID,
-                            "numeric NEW length must be integral",
+                            bn_catalog::text("frontend", "msg.region_length_integral"),
                             argument.span,
                         ));
                     }
-                    if matches!(allocation_type, Type::Integer(_) | Type::Float(_))
+                    if makes_region(&allocation_type)
                         && constant_integer(argument).is_some_and(|length| length < 0)
                     {
                         return Err(error(
@@ -248,12 +246,8 @@ impl Analyzer {
                     argument_types.push(argument_type);
                 }
                 Ok(match allocation_type {
-                    Type::Integer(kind) => Type::Pointer {
-                        element: Box::new(Type::Integer(kind)),
-                        length: allocation_length(arguments),
-                    },
-                    Type::Float(kind) => Type::Pointer {
-                        element: Box::new(Type::Float(kind)),
+                    element if makes_region(&element) => Type::Pointer {
+                        element: Box::new(element),
                         length: allocation_length(arguments),
                     },
                     Type::ImportedNamed { module, name } => {

@@ -151,6 +151,7 @@ fn native_static_member_call_passes_only_its_parameters() {
 
 fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAnalysis<'_> {
     LoweringAnalysis {
+        function_values: HashSet::new(),
         module,
         values,
         symbols: HashMap::new(),

@@ -13,7 +13,8 @@ pub(crate) fn is_class_type(module: &Module, ty: &Type) -> bool {
 
 /// A `NEW T[n]` region: counted by the ARC core like a class instance. The
 /// fat pointer's data begins `REGION_HEADER_BYTES` past the allocation base,
-/// whose header holds the core id at `+8`, as an object's does.
+/// whose header holds the core id at `+8`, as an object's does. Native libraries
+/// read the id there, so the header has the same size for every element type.
 pub(crate) fn is_region_type(ty: &Type) -> bool {
     matches!(ty, Type::Pointer { .. })
 }

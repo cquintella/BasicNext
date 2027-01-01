@@ -92,6 +92,7 @@ name = "bn_cli"
 version = "0.7.6"
 dependencies = [
  "bn_catalog",
+ "bn_core_config",
  "bn_diag",
  "bn_frontend",
  "bn_ir",

@@ -95,7 +95,7 @@ fn function_body<'a>(ir: &'a str, header: &str) -> &'a str {
 #[test]
 fn struct_fields_are_stored_at_their_layout_offsets() {
     let ir = verified_ir(PAIR);
-    let ir = function_body(&ir, "define i32 @main");
+    let ir = function_body(&ir, "define i32 @bn_Start(");
     assert_eq!(
         lines_with(ir, &["getelementptr i8, ptr %fieldobj", ", i32 16"]).len(),
         1,
@@ -253,7 +253,7 @@ END FUNCTION
         );
         assert!(!body.contains("@bn_rt_str_"), "{body}");
     }
-    let start = function_body(&ir, "define i32 @main(");
+    let start = function_body(&ir, "define i32 @bn_Start(");
     assert!(start.contains("call i32 @bn_rt_str_release"), "{start}");
 }
 
@@ -337,7 +337,7 @@ END FUNCTION
         .get_mut("Labels")
         .expect("Labels layout");
     if let bn_types::Type::Vector { dimensions, .. } = &mut layout.fields[0].ty {
-        *dimensions = vec![u64::MAX];
+        *dimensions = vec![bn_types::Dimension::Fixed(u64::MAX)];
     } else {
         panic!("expected vector field in Labels");
     }

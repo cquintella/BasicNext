@@ -494,15 +494,20 @@ fn emit_account_value(
     } = ty
         && type_may_hold_library_handle(module, element)
     {
-        let (count, item) = match dimensions.split_first() {
-            Some((rows, rest)) if !rest.is_empty() => (
-                *rows,
-                Type::Vector {
-                    element: element.clone(),
-                    dimensions: rest.to_vec(),
-                },
-            ),
-            _ => (dimensions.iter().product::<u64>(), (**element).clone()),
+        // The dimensions of a field are in its type.
+        let Some((Some(count), rest)) = dimensions
+            .split_first()
+            .map(|(first, rest)| (first.fixed(), rest))
+        else {
+            return;
+        };
+        let item = if rest.is_empty() {
+            (**element).clone()
+        } else {
+            Type::Vector {
+                element: element.clone(),
+                dimensions: rest.to_vec(),
+            }
         };
         let Some(vec_ty) = llvm_type(ty) else {
             return;

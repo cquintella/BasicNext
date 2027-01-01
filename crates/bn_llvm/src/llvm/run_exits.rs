@@ -31,12 +31,17 @@ pub(crate) struct RunEntries {
     pub(crate) tasks: BTreeSet<String>,
     /// Passed to a library as a callback.
     pub(crate) callbacks: BTreeSet<String>,
+    /// Called through a `FUNCTION` value.
+    pub(crate) values: BTreeSet<String>,
 }
 
 impl RunEntries {
     pub(crate) fn of(module: &Module, functions: &[(&Function, LoweringAnalysis<'_>)]) -> Self {
         let mut entries = Self::default();
         for (function, analysis) in functions {
+            let named =
+                (analysis.function_values.iter()).filter_map(|value| analysis.functions.get(value));
+            entries.values.extend(named.map(|name| (*name).to_string()));
             for instruction in function.blocks.iter().flat_map(|block| &block.instructions) {
                 entries.add(module, analysis, instruction);
             }

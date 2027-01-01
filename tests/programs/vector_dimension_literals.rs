@@ -68,8 +68,8 @@ fn vector_dimension_literals_take_every_integer_form() {
 
 #[test]
 fn vector_dimension_literals_above_integer_are_refused() {
-    // `u64::MAX` is how the toolchain marks a length known only when the
-    // program runs: written by the program, it is a length like any other.
+    // The last two: the largest that the toolchain can hold, and one that it
+    // cannot.
     let lengths = [
         "2147483648",
         "0x80000000",
@@ -112,4 +112,30 @@ fn vector_dimension_literals_above_integer_are_refused() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The name of a type leaves out a length that only the run knows, as it is
+/// written, `[]`.
+#[test]
+fn the_name_of_a_type_shows_no_length_that_only_the_run_knows() {
+    let directory = support::TestDir::new("vector-type-name").expect("create directory");
+    let cell = support::matrix::Cell {
+        name: "names".to_owned(),
+        source: "FUNCTION Show(p AS INTEGER[], r AS STRING[][3]) AS VOID
+    PRINT TYPEOF(p), TYPEOF(r)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET n AS INTEGER = 2
+    LET v AS INTEGER[n] = [1, 2]
+    LET w AS STRING[n][3]
+    LET fixed AS STRING[2][3]
+    PRINT TYPEOF(v), TYPEOF(w), TYPEOF(fixed)
+    Show(v, fixed)
+END FUNCTION
+"
+        .to_owned(),
+        expected: "INT32[] STRING[][3] STRING[2][3]\nINT32[] STRING[][3]\n".to_owned(),
+    };
+    support::matrix::run_three_mode_matrix(&[cell], &directory, &[], &[], &[]);
 }

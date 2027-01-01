@@ -565,7 +565,7 @@ fn lower_module_emits_dead_vector_path() {
                 values: vec![ValueId(1)],
                 ty: Type::Vector {
                     element: Box::new(Type::Integer(IntegerType::Int32)),
-                    dimensions: vec![1],
+                    dimensions: vec![bn_types::Dimension::Fixed(1)],
                 },
                 span: span(),
             }],

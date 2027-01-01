@@ -20,7 +20,7 @@
 )]
 
 pub mod check;
-mod config;
+pub mod config;
 pub mod diagnostics;
 pub mod frontend;
 pub mod help;

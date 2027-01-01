@@ -791,10 +791,10 @@ fn assert_live_swap_isolated_and_tampered_refused(
     let probe_out = probe_dir.join("staged_path.txt");
     let wrapper_toml = wrapper_exe.to_string_lossy().replace('\\', "/");
     fs::write(
-        probe_dir.join("config.toml"),
+        probe_dir.join("bnconfig.toml"),
         format!("[toolchain]\nclang = \"{wrapper_toml}\"\n"),
     )
-    .expect("write config.toml for swap probe");
+    .expect("write bnconfig.toml for swap probe");
 
     let target_exe = probe_dir.join(format!("unused_out{}", std::env::consts::EXE_SUFFIX));
     let probe_build = run(
@@ -805,6 +805,7 @@ fn assert_live_swap_isolated_and_tampered_refused(
             .env("BN_TEST_SOURCE_ARCHIVE", archive)
             .env("BN_TEST_ARCHIVE_SUFFIX", archive_name)
             .env("BN_TEST_PROBE_OUT", &probe_out)
+            .args(["--config", "bnconfig.toml"])
             .arg("--library-path")
             .arg(static_lib_dir)
             .arg(main_bn)

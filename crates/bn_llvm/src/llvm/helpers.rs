@@ -83,6 +83,7 @@ pub(crate) fn region_element_label(element: &Type) -> String {
     match element {
         Type::Integer(kind) => format!("{kind:?}"),
         Type::Float(kind) => format!("{kind:?}"),
+        Type::String => crate::region_runtime::STRING_REGION.into(),
         _ => "POINTER".into(),
     }
 }
@@ -227,6 +228,15 @@ pub(crate) fn coerce_to_type(
     }
     if let Some(constructed) = alternatives::construct(text, module, value, from, to) {
         return constructed;
+    }
+    // Each member is a vector, and they share the place of the pair.
+    if let (Some(_), Type::Vector { .. }) =
+        (crate::general_alternative::general_alternative(from), to)
+    {
+        let name = format!("vectorof{}_{}", value.0, text.fresh_tag());
+        let held = crate::ir::LlvmOperand::reg(format!("v{}", value.0));
+        crate::general_alternative::extract(text, &name, &held, to);
+        return crate::ir::LlvmOperand::reg(name);
     }
     if from_llvm == crate::layout::status_endpoint_ty() && to_llvm == crate::layout::vector_ty() {
         let tag = format!("endpointcoerce{}_{}", value.0, text.fresh_tag());
@@ -608,7 +618,7 @@ pub(crate) fn instruction_name(instruction: &Instruction) -> &'static str {
         Instruction::Release { .. } => "release",
         Instruction::SetMember { .. } => "member stores",
         Instruction::SetField { .. } => "field stores",
-        Instruction::CheckDimensions { .. } => {
+        Instruction::CheckDimensions { .. } | Instruction::HoldMember { .. } => {
             bn_catalog::text("llvm", "instruction.check_dimensions")
         }
         Instruction::EnsureClass { .. } => "class initialization",

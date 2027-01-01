@@ -47,6 +47,7 @@ pub(super) fn instruction_defines(instruction: &crate::Instruction) -> Option<cr
         | crate::Instruction::EndBinding { .. }
         | crate::Instruction::RunAs { .. }
         | crate::Instruction::CheckDimensions { .. }
+        | crate::Instruction::HoldMember { .. }
         | crate::Instruction::EnsureClass { .. } => None,
     }
 }
@@ -126,7 +127,8 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
             used
         }
         crate::Instruction::SetMember { object, value, .. } => vec![*object, *value],
-        crate::Instruction::SetField { value, .. }
+        crate::Instruction::HoldMember { value, .. }
+        | crate::Instruction::SetField { value, .. }
         | crate::Instruction::StoreStatic { value, .. } => vec![*value],
         crate::Instruction::Allocate { arguments, .. } => arguments.to_vec(),
         crate::Instruction::Default {
@@ -152,7 +154,7 @@ pub fn instruction_uses(instruction: &crate::Instruction) -> Vec<crate::ValueId>
     }
 }
 
-pub(super) fn instruction_type(instruction: &crate::Instruction) -> Option<&Type> {
+pub(crate) fn instruction_type(instruction: &crate::Instruction) -> Option<&Type> {
     match instruction {
         crate::Instruction::Constant { ty, .. }
         | crate::Instruction::Default { ty, .. }

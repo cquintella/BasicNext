@@ -46,6 +46,9 @@ pub struct PreparedSubmission {
 /// The in-memory file a session program is synthesized as.
 const SESSION_FILE: &str = "session.bn";
 
+/// The name a session binds to the value of an expression turn.
+pub const LAST_VALUE: &str = "_";
+
 /// State of variable and symbol bindings across turns in an interactive session.
 #[derive(Debug, Default)]
 pub struct SessionAccumulator {
@@ -55,6 +58,9 @@ pub struct SessionAccumulator {
     constants: Vec<String>,
     declarations: Vec<String>,
     variables: BTreeMap<String, String>,
+    /// How a later turn declares a variable with vectors of computed
+    /// dimensions; `variables` keeps the type as it is shown.
+    evaluated_types: BTreeMap<String, String>,
     history: Vec<String>,
     turn: usize,
     /// The names the turn being compiled defines: their earlier definitions
@@ -131,6 +137,7 @@ impl SessionAccumulator {
         self.constants.clear();
         self.declarations.clear();
         self.variables.clear();
+        self.evaluated_types.clear();
         self.constant_variables.clear();
         self.entry_lines.clear();
         self.last_entry_body = None;
@@ -185,9 +192,19 @@ impl SessionAccumulator {
         }
     }
 
+    /// Records how later turns declare `name`, whose turn evaluated the
+    /// dimensions of its vectors; `None` for a type without computed ones.
+    pub fn set_evaluated_type(&mut self, name: &str, declared: Option<String>) {
+        match declared {
+            Some(declared) => self.evaluated_types.insert(name.to_owned(), declared),
+            None => self.evaluated_types.remove(name),
+        };
+    }
+
     /// Removes a variable from the accumulated session symbols.
     pub fn remove_variable(&mut self, name: &str) {
         self.variables.remove(name);
+        self.evaluated_types.remove(name);
         self.constant_variables.remove(name);
     }
 
@@ -319,7 +336,7 @@ impl SessionAccumulator {
                                 final_body.push_str(trimmed);
                                 final_body.push_str(")\n");
                             } else if !uses_underscore {
-                                push_variable_decl(&mut final_body, "_", &ty);
+                                push_variable_decl(&mut final_body, LAST_VALUE, &ty);
                                 final_body.pop();
                                 final_body.push_str(" = (");
                                 final_body.push_str(trimmed);
@@ -336,11 +353,15 @@ impl SessionAccumulator {
                                 self.synthesize_program_excluding(Some("_"), "", &final_body)
                             };
 
-                            if let Ok(mut prepared_final) = self.prepare_synthetic(
+                            self.frontend_session
+                                .set_result((!uses_underscore).then_some(LAST_VALUE));
+                            let prepared_final = self.prepare_synthetic(
                                 synthetic_final,
                                 SubmissionKind::Expression,
                                 None,
-                            ) {
+                            );
+                            self.frontend_session.set_result(None);
+                            if let Ok(mut prepared_final) = prepared_final {
                                 prepared_final.result_expression = Some(expr);
                                 return Ok(prepared_final);
                             }
@@ -412,6 +433,7 @@ impl SessionAccumulator {
         push_start_header(&mut buffer);
         for (name, ty) in &self.variables {
             if Some(name.as_str()) != excluded && !self.redefined.contains(name) {
+                let ty = self.evaluated_types.get(name).unwrap_or(ty);
                 push_variable_decl(&mut buffer, name, ty);
             }
         }

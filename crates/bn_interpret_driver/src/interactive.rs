@@ -15,10 +15,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{self, BufReader, Read, Write};
 
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
-use bn_frontend::{SessionAccumulator, SubmissionKind};
+use bn_frontend::{LAST_VALUE, SessionAccumulator, SubmissionKind};
 use bn_interp::session::InteractiveSession;
 use bn_ir::SymbolId;
 use bn_source::{Position, Revision, SourceFile, SourceId, Span};
+use bn_types::Type;
 use bn_value::Value;
 
 /// Result of a successfully executed interactive turn.
@@ -148,6 +149,7 @@ impl InteractiveCoordinator {
                     session,
                     &prepared_sub.prepared,
                     &res.updated_variables,
+                    &res.declared_dimensions,
                 );
                 accumulator.commit_turn(source, new_var_types);
                 let released = if prepared_sub.kind == SubmissionKind::Declaration {
@@ -241,13 +243,14 @@ fn turn_bindings(
     session: &mut InteractiveSession,
     prepared: &bn_frontend::prepare::Prepared,
     updated: &BTreeMap<String, Value>,
+    declared: &BTreeMap<String, Vec<Vec<usize>>>,
 ) -> BTreeMap<String, String> {
     let mut types = BTreeMap::new();
     let Some(model) = prepared.root_model() else {
         return types;
     };
     let top_level = top_level_bindings(prepared.root_program());
-    for name in updated.keys() {
+    for (name, value) in updated {
         // A loop counter or a block's binding is not a session binding.
         if !top_level.contains(name.as_str()) {
             session.forget_variable(name);
@@ -255,6 +258,15 @@ fn turn_bindings(
         }
         if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
             accumulator.set_variable_constant(name, sym.constant);
+            // A turn that only carries the variable evaluates nothing for it.
+            let held = (name == LAST_VALUE).then(|| held_dimensions(&sym.ty, value));
+            if let Some(evaluated) = declared.get(name).or(held.as_ref()) {
+                let text =
+                    bn_frontend::semantic::carried_type_text(&sym.ty, &prepared.graph, evaluated);
+                accumulator.set_evaluated_type(name, text);
+            } else if accumulator.redefined().contains(name) {
+                accumulator.set_evaluated_type(name, None);
+            }
             types.insert(
                 name.clone(),
                 bn_frontend::semantic::source_type_text(&sym.ty, &prepared.graph),
@@ -267,6 +279,38 @@ fn turn_bindings(
         }
     }
     types
+}
+
+/// The dimensions of `value` for each vector of `ty`: no declaration gave the
+/// lengths of the value of an expression turn. An empty vector has no row to
+/// tell the later ones, which are 0, as are those of a vector not held.
+fn held_dimensions(ty: &Type, value: &Value) -> Vec<Vec<usize>> {
+    let members = match ty {
+        Type::Alternative(members) => members.as_slice(),
+        single => std::slice::from_ref(single),
+    };
+    members
+        .iter()
+        .filter_map(|member| match member {
+            Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions) => {
+                let mut row = Some(value);
+                Some(
+                    dimensions
+                        .iter()
+                        .map(|written| {
+                            let Some(Value::Vector(elements)) = row else {
+                                let length = written.fixed().unwrap_or(0);
+                                return usize::try_from(length).unwrap_or(0);
+                            };
+                            row = elements.first();
+                            elements.len()
+                        })
+                        .collect(),
+                )
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The names bound at the top level of the session entry function: the

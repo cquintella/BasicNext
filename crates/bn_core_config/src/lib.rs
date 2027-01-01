@@ -4,8 +4,10 @@
 //! adapter opens, locks and replaces the file under its own policy.
 
 mod library_dirs;
+mod tool;
 
 pub use library_dirs::LibraryDirectories;
+pub use tool::ToolSettings;
 
 use std::{io::Read, path::PathBuf};
 
@@ -24,6 +26,10 @@ pub const NET_MODE: &str = "host.net.mode";
 pub const KEYBOARD_MODE: &str = "host.keyboard.mode";
 pub const NATIVE_ROOTS: &str = "host.libraries.native_roots";
 pub const FFI_PATHS: &str = "host.libraries.ffi_paths";
+/// The stack of `Start` and of each task, in bytes (0.7.md, "Program stack").
+pub const PROGRAM_STACK: &str = "program.stack_bytes";
+pub const DEFAULT_PROGRAM_STACK_BYTES: usize = 64 * 1024 * 1024;
+const PROGRAM_STACK_BYTES: std::ops::RangeInclusive<usize> = 1024 * 1024..=1024 * 1024 * 1024;
 const LIBRARIES: &str = "libraries";
 const LIBRARIES_KEY: &str = "host.libraries";
 const REGISTRY: &str = "registry";
@@ -67,8 +73,9 @@ impl CapabilityMode {
 }
 
 /// Validated startup settings; an omitted setting keeps the runtime baseline.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct HostConfig {
+    pub program_stack_bytes: usize,
     pub filesystem: FilesystemMode,
     pub exec: CapabilityMode,
     pub env: CapabilityMode,
@@ -81,6 +88,44 @@ pub struct HostConfig {
     pub ffi_paths: Vec<String>,
 }
 
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            program_stack_bytes: DEFAULT_PROGRAM_STACK_BYTES,
+            filesystem: FilesystemMode::default(),
+            exec: CapabilityMode::default(),
+            env: CapabilityMode::default(),
+            net: CapabilityMode::default(),
+            keyboard: CapabilityMode::default(),
+            exec_capture_bytes: None,
+            exec_timeout_ms: None,
+            registry_write: RegistryWrite::default(),
+            native_roots: Vec::new(),
+            ffi_paths: Vec::new(),
+        }
+    }
+}
+
+/// The file of `--config`, which prevails over `BN_HOST_CONFIG`.
+static OPTION_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Selects `path` for the whole process, as `--config` does. The first call
+/// decides: a tool makes it once, before it starts a thread.
+pub fn select_file(path: PathBuf) {
+    OPTION_FILE.get_or_init(|| path);
+}
+
+/// The configuration file in use: that of `--config`, or else the one a
+/// nonempty `BN_HOST_CONFIG` names. No directory is searched.
+#[must_use]
+pub fn selected_file() -> Option<PathBuf> {
+    OPTION_FILE.get().cloned().or_else(|| {
+        std::env::var_os(bn_catalog::text("config", "host_config.selector"))
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
 /// Why a configuration document was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigErrorKind {
@@ -90,9 +135,13 @@ pub enum ConfigErrorKind {
     Field(&'static str),
     /// A nonempty legacy input and the setting that replaces it.
     Legacy(&'static str, &'static str),
+    /// A key without meaning in the table named.
+    Unknown(&'static str),
+    /// A key that must come before every table.
+    TopLevel(&'static str),
 }
 
-/// A selected HOST configuration that could not be loaded.
+/// A selected configuration that could not be loaded.
 #[derive(Debug)]
 pub struct ConfigError {
     path: PathBuf,
@@ -123,6 +172,12 @@ impl std::fmt::Display for ConfigError {
             ConfigErrorKind::Syntax => bn_catalog::text("config", "host_config.syntax").to_owned(),
             ConfigErrorKind::Field(key) => {
                 bn_catalog::fill("config", "host_config.field", &[("key", &key)])
+            }
+            ConfigErrorKind::Unknown(table) => {
+                bn_catalog::fill("config", "host_config.unknown", &[("key", &table)])
+            }
+            ConfigErrorKind::TopLevel(key) => {
+                bn_catalog::fill("config", "host_config.top_level", &[("key", &key)])
             }
             ConfigErrorKind::Legacy(input, replacement) => {
                 let message = bn_catalog::fill(
@@ -181,8 +236,12 @@ impl ConfigDocument {
     pub fn settings(&self) -> Result<HostConfig, ConfigErrorKind> {
         let root = self.document.as_table();
         registry(root)?;
+        let program_stack_bytes = program_stack(table(root, "program", "program")?)?;
         let Some(host) = table(root, "host", "host")? else {
-            return Ok(HostConfig::default());
+            return Ok(HostConfig {
+                program_stack_bytes,
+                ..HostConfig::default()
+            });
         };
         let filesystem = table(host, "filesystem", "host.filesystem")?;
         let filesystem = match mode(filesystem, FILESYSTEM_MODE)? {
@@ -198,6 +257,7 @@ impl ConfigDocument {
             .transpose()?;
         let libraries = table(host, LIBRARIES, LIBRARIES_KEY)?;
         Ok(HostConfig {
+            program_stack_bytes,
             filesystem,
             exec: CapabilityMode::from_denied(denied(exec, EXEC_MODE)?),
             env: CapabilityMode::from_denied(denied(table(host, "env", "host.env")?, ENV_MODE)?),
@@ -326,6 +386,16 @@ fn nonnegative(
                 .ok_or(ConfigErrorKind::Field(key))
         })
         .transpose()
+}
+
+fn program_stack(program: Option<&dyn TableLike>) -> Result<usize, ConfigErrorKind> {
+    let Some(bytes) = nonnegative(program, "stack_bytes", PROGRAM_STACK)? else {
+        return Ok(DEFAULT_PROGRAM_STACK_BYTES);
+    };
+    usize::try_from(bytes)
+        .ok()
+        .filter(|bytes| PROGRAM_STACK_BYTES.contains(bytes))
+        .ok_or(ConfigErrorKind::Field(PROGRAM_STACK))
 }
 
 /// The nonempty strings of the array under `name`; `key` names it in an error.

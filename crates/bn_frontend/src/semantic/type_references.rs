@@ -4,6 +4,7 @@
 use super::*;
 use crate::diagnostic::DiagId;
 use crate::type_syntax::{grouped_function, matching_right_paren, type_parts};
+use bn_types::Dimension;
 
 /// The class-relation identity of a nominal type: a local class or interface
 /// by its name, an imported one as `#<module>.Name`.
@@ -213,14 +214,16 @@ pub(crate) fn type_from_atom(atom: &crate::ast::TypeAtom) -> Type {
                 .dimensions
                 .iter()
                 .map(|dimension| match dimension {
-                    crate::ast::VectorDimension::Literal { value, .. } => u64::from(*value),
-                    crate::ast::VectorDimension::Expression(_) => bn_types::RUNTIME_DIMENSION,
+                    crate::ast::VectorDimension::Literal { value, .. } => {
+                        Dimension::Fixed(u64::from(*value))
+                    }
+                    crate::ast::VectorDimension::Expression(_) => Dimension::Computed,
                 })
                 .collect::<Vec<_>>();
             Type::Vector {
                 element: Box::new(base),
                 dimensions: if dimensions.is_empty() {
-                    vec![bn_types::RUNTIME_DIMENSION]
+                    vec![Dimension::Open]
                 } else {
                     dimensions
                 },
@@ -229,7 +232,7 @@ pub(crate) fn type_from_atom(atom: &crate::ast::TypeAtom) -> Type {
     }
 }
 
-/// Bracket groups outside parentheses. `INTEGER[][3]` is `[MAX, 3]`.
+/// Bracket groups outside parentheses. `INTEGER[][3]` is `[Open, Fixed(3)]`.
 fn bracket_dimensions(parts: &[String]) -> BracketDimensions {
     let mut index = 0;
     let mut depth = 0_i32;
@@ -248,7 +251,7 @@ fn bracket_dimensions(parts: &[String]) -> BracketDimensions {
             "LeftBracket" if depth == 0 => {
                 found = true;
                 if parts.get(index + 1).map(String::as_str) == Some("RightBracket") {
-                    dimensions.push(bn_types::RUNTIME_DIMENSION);
+                    dimensions.push(Dimension::Open);
                     index += 2;
                     continue;
                 }
@@ -256,7 +259,7 @@ fn bracket_dimensions(parts: &[String]) -> BracketDimensions {
                     && let Some(value) = parts.get(index + 1).and_then(|text| parse_integer(text))
                     && let Ok(value) = u64::try_from(value)
                 {
-                    dimensions.push(value);
+                    dimensions.push(Dimension::Fixed(value));
                     index += 3;
                     continue;
                 }
@@ -339,7 +342,7 @@ pub(crate) fn validate_type_reference(reference: &TypeReference) -> Result<(), D
         if alternative.name == "POINTER" && !valid_pointer_parts(&alternative.parts) {
             return Err(error(
                 DiagId::INVALID_POINTER_TYPE,
-                "POINTER must name a numeric or declared element type, optionally followed by [literal] or []",
+                bn_catalog::text("frontend", "msg.pointer_element_type"),
                 alternative.span,
             ));
         }
@@ -522,8 +525,8 @@ impl Analyzer {
 
 enum BracketDimensions {
     Absent,
-    /// Every bracket group is `[]` (`RUNTIME_DIMENSION`) or an integer literal, in order.
-    Known(Vec<u64>),
+    /// Every bracket group is `[]` or an integer literal, in order.
+    Known(Vec<Dimension>),
     /// A dimension is an expression (`INTEGER[n]`). Callers keep the older shape.
     Expression,
 }

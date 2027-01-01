@@ -19,14 +19,14 @@ use crate::names::value_reg as v;
 pub(crate) const NEST_ELEMENTS_FIELD: i64 = 1;
 
 /// A fixed vector of rank ≥ 2: its dimensions and LLVM element type.
-pub(crate) struct Nest<'a> {
-    dimensions: &'a [u64],
+pub(crate) struct Nest {
+    dimensions: Vec<u64>,
     element: T,
 }
 
 /// The nested shape of `ty`, when it is a fixed vector of two or more
 /// dimensions.
-pub(crate) fn nest(ty: &Type) -> Option<Nest<'_>> {
+pub(crate) fn nest(ty: &Type) -> Option<Nest> {
     let Type::Vector {
         element,
         dimensions,
@@ -34,11 +34,25 @@ pub(crate) fn nest(ty: &Type) -> Option<Nest<'_>> {
     else {
         return None;
     };
-    let fixed = dimensions.len() >= 2 && !dimensions.contains(&bn_types::RUNTIME_DIMENSION);
-    fixed.then_some(Nest {
-        dimensions,
+    if dimensions.len() < 2 {
+        return None;
+    }
+    Some(Nest {
+        dimensions: dimensions
+            .iter()
+            .map(|dimension| dimension.fixed())
+            .collect::<Option<_>>()?,
         element: llvm_type(element)?,
     })
+}
+
+/// The outermost length of a vector literal, which its type states.
+pub(crate) fn literal_length(dimensions: &[bn_types::Dimension]) -> u32 {
+    dimensions
+        .first()
+        .and_then(|length| length.fixed())
+        .and_then(|length| u32::try_from(length).ok())
+        .expect("validated vector literal")
 }
 
 /// A validated fixed vector has a length that fits the target's memory.
@@ -49,7 +63,7 @@ fn count(length: u64) -> usize {
     length
 }
 
-impl Nest<'_> {
+impl Nest {
     fn rows_at(&self, level: usize) -> u64 {
         self.dimensions[..=level].iter().product()
     }
@@ -108,18 +122,19 @@ impl Nest<'_> {
     }
 
     /// The default value `v{destination}`: a vector of zero elements (the
-    /// scalar default payload for `STRING` and `TIMEZONE`) in a storage block
-    /// of its own.
+    /// scalar default payload for `STRING` and `TIMEZONE`) in the storage of its
+    /// binding, or a block of its own.
     pub(crate) fn emit_default(
         &self,
         text: &mut crate::ir::LlvmModule,
-        destination: u32,
-        element: &Type,
+        module: &bn_ir::Module,
+        destination: bn_ir::ValueId,
+        (ty, element): (&Type, &Type),
         state: &mut crate::EmissionState,
     ) {
         let storage = self.storage();
-        let base = O::reg(format!("vecdefault{destination}"));
-        text.entry_alloca(format!("vecdefault{destination}"), storage.clone());
+        let base = crate::direct_defaults::storage(text, module, destination, ty, &storage, state);
+        let destination = destination.0;
         crate::vectors::emit_zero(text, &storage, base.clone());
         self.emit_copy(text, &base, O::null());
         if crate::type_names::is_net_endpoint_type(element) {
@@ -252,7 +267,7 @@ pub(crate) fn emit_vector_length(
     let destination = format!("v{}", destination.0);
     let rows = I::extract(ty, v(vector), 1);
     if let (bn_ir::LengthUnit::Elements, Some(Type::Vector { dimensions, .. })) = (unit, held)
-        && dimensions[1..].contains(&bn_types::RUNTIME_DIMENSION)
+        && bn_types::has_runtime_dimension(&dimensions[1..])
     {
         crate::dynamic_shapes::emit_elements(text, &destination, &v(vector), dimensions.len());
         return;

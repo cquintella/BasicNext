@@ -90,13 +90,14 @@ A program needs no project file: `bni hello.bn` or `bnc hello.bn` is enough; `bn
 opens the interactive REPL. The manuals are [`bni(1)`](man/bni.1),
 [`bnc(1)`](man/bnc.1) and [`bnr(1)`](man/bnr.1).
 
-The interpreter and compiled executables read `bnconfig.toml` from the
-working directory when present. Set `BN_HOST_CONFIG` to select a file
-explicitly. Use the file to restrict HOST capabilities, provide string
+One file, `bnconfig.toml`, configures the tools and the programs. It is read
+only when `--config <file>` (`bni`, `bnc`) or `BN_HOST_CONFIG` selects it; no
+directory is searched. Use it to set the module path, the `clang` command,
+the warnings and the log, to restrict HOST capabilities, provide string
 settings through `HOST.Config`, and configure authorized native provider roots
 and separate C library directories with `[host.libraries]`
-(`native_roots = [...]`, `ffi_paths = [...]`). Registry writes require an
-explicit file and permission from the host.
+(`native_roots = [...]`, `ffi_paths = [...]`). Registry writes require
+permission from the host.
 [HOST runtime configuration](language/0.7/0.7.md#host-runtime-configuration)
 
 ## Installation
@@ -247,7 +248,7 @@ From a checkout, `cargo run -p bni -- run <file>` uses this tree's toolchain.
 - **Binding descriptor v2 and interface hashing**: companion `.binding` descriptors (`binding 2`, `abi 0`, `archive`, `uses`) are cross-checked against provider symbols and `bn_<lib>_library_info` (`abi_version` and 32-byte `bn-interface-2` SHA-256 hash) across Mach-O 64, ELF64, and COFF/PE32+.
 - **Run-time shared-object loading (`bni run` and `bnc --dynamic-libraries`)**: authorized shared objects resolve before `Start` from the backend native home (`<prefix>/lib/<os>-<arch>/` or `<executable dir>/lib/<os>-<arch>/`) and `host.libraries.native_roots` in `bnconfig.toml`, with pre-load ownership, permission, symlink/reparse-point, ABI, and interface-hash verification (`LIBRARY_LOAD_REFUSED`, exit status 2 before any initializer runs).
 - **Built-in `VAL` and `STR` conversions and `ALLOCATION_TOO_LARGE` stop**: core built-in `VAL(text AS STRING) AS FLOAT` (classic BASIC numeric prefix parsing, moved out of `BNMath`) and `STR(numeric) AS STRING` (canonical formatting identical to `AS STRING`) are available without imports across `bni`, `bnc`, and `bni lsp`; `ALLOCATION_TOO_LARGE` is registered in `bn_diag::library_stop` for native library allocation-limit stops; `install.sh` and `install.ps1` verify and report per-package SHA-256 checksums against `SHA256SUMS` (fail-closed on any mismatch) with script hashes published in this README.
-- **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); `config.toml` uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
+- **Language version directive and toolchain hygiene**: `//use_version=X.Y.Z` warns consistently across `bni check`, `bni run`, `bnc`, and `bni lsp` (`LANGUAGE_VERSION`); the configuration file uses `module_path`; zero internal file-level dependency cycles across the workspace; ARC and `Error` record lifetime hardening.
 
 ### 0.6.14
 

@@ -29,5 +29,19 @@ mod arc_differential;
 mod heap;
 #[path = "values/ownership_matrix.rs"]
 mod ownership_matrix;
+#[path = "values/same_element_storage.rs"]
+mod same_element_storage;
+#[path = "values/string_region.rs"]
+mod string_region;
 #[path = "values/value_matrix.rs"]
 mod value_matrix;
+#[path = "values/vector_differential.rs"]
+mod vector_differential;
+#[path = "values/vector_field_leak.rs"]
+mod vector_field_leak;
+#[path = "values/vector_field_return.rs"]
+mod vector_field_return;
+#[path = "values/vector_large_fixed.rs"]
+mod vector_large_fixed;
+#[path = "values/vector_matrix.rs"]
+mod vector_matrix;

@@ -62,8 +62,7 @@ pub(crate) fn analyze_function<'a>(
                 previous: Some(previous),
                 ..
             } = instruction
-                && (matches!(ty, Type::Vector { .. })
-                    || crate::alternative_vectors::has_field_storage(module, ty))
+                && crate::layout::has_heap_storage(module, ty)
             {
                 previous_owned_field_payloads.insert(*previous);
             }
@@ -160,7 +159,7 @@ pub(crate) fn analyze_function<'a>(
                             || crate::analysis_calls::interface_call_targets(module, name).is_some()
                         {
                             uses_bn_rt = true;
-                            intrinsics.insert(crate::runtime_abi::frame_address());
+                            intrinsics.insert(crate::runtime_abi::stack_pointer());
                         }
                         if matches!(name.as_str(), "HOST.Random.Random" | "HOST.Random.Seed") {
                             uses_bn_rt = true;
@@ -467,6 +466,7 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::EnsureClass { .. }
                 | Instruction::CheckDimensions { .. }
+                | Instruction::HoldMember { .. }
                 | Instruction::EndBinding { .. }
                 | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {
@@ -689,8 +689,14 @@ pub(crate) fn analyze_function<'a>(
             }
             _ => false,
         });
+    let function_values = super::call_emission::function_values(function)
+        .into_iter()
+        .filter(|(_, name)| module.functions.iter().any(|known| known.name == *name))
+        .map(|(value, _)| value)
+        .collect();
     Ok(LoweringAnalysis {
         module,
+        function_values,
         values,
         symbols,
         functions,
@@ -733,7 +739,9 @@ fn type_contains_string(module: &Module, ty: &Type) -> bool {
         Type::String => true,
         // Two of them compare by their message.
         _ if is_error_type(ty) => true,
-        Type::Vector { element, .. } => type_contains_string(module, element),
+        Type::Vector { element, .. } | Type::Pointer { element, .. } => {
+            type_contains_string(module, element)
+        }
         Type::Alternative(members) => members.iter().any(|m| type_contains_string(module, m)),
         _ => {
             if let Some(owner) = struct_owner(module, ty) {

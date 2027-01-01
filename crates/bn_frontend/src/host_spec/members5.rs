@@ -12,7 +12,7 @@ pub(super) fn declare_exec(catalog: &mut Catalog) {
                         SpecType::String,
                         SpecType::Vector {
                             element: Box::new(SpecType::String),
-                            dimensions: vec![bn_types::RUNTIME_DIMENSION],
+                            dimensions: vec![bn_types::Dimension::Open],
                         },
                     ],
                     return_type: Box::new(SpecType::Alternative(vec![

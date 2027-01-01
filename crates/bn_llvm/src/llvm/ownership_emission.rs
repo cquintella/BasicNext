@@ -56,7 +56,6 @@ fn is_region_place_field(ty: &Type) -> bool {
 pub(crate) fn lower_ownership_emission(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
-    function: &Function,
     block_id: BlockId,
     instruction: &Instruction,
     analysis: &LoweringAnalysis<'_>,
@@ -80,15 +79,14 @@ pub(crate) fn lower_ownership_emission(
                     &O::reg(format!("v{}", value.0)),
                     state,
                 );
-                if (function.kind == FunctionKind::ReleaseFields
-                    && matches!(ty, Type::Vector { .. }))
-                    || (matches!(ty, Type::Vector { .. })
-                        && analysis.previous_owned_field_payloads.contains(value))
-                {
+            }
+            // The storage of a replaced field, whether or not it held
+            // references. That of a field of an ended object is freed by the
+            // destruction of the object (`arc_runtime`).
+            if analysis.previous_owned_field_payloads.contains(value) {
+                if matches!(ty, Type::Vector { .. }) {
                     emit_free_vector_buffer(text, module, *value, ty);
                 }
-            }
-            if analysis.previous_owned_field_payloads.contains(value) {
                 for free in crate::alternative_vectors::field_frees(
                     module,
                     ty,
@@ -142,7 +140,7 @@ pub(crate) fn lower_ownership_emission(
             );
             text.emit(I::store(T::I8, O::int(CLASS_RUNNING), O::global(&flag)));
             if let Some(init) = module.function_of_kind(FunctionKind::Init, class) {
-                let init = llvm_function_symbol(&init.name);
+                let init = crate::frame_guard::symbol(&init.name);
                 text.emit(I::call(T::Void, &init, vec![]));
                 super::run_exits::emit_check(text, block_id, state);
             }

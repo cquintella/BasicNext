@@ -94,6 +94,7 @@ fn protocol(name: &str, result: Result<ExitCode, String>) -> ExitCode {
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
     crate::libraries::compose(protocols.libraries);
+    bn_cli::config::select_from_arguments(&arguments);
     bn_interp::spawn_program_thread("bni", move || command(version, arguments, protocols))
         .map_or_else(
             |error| {
@@ -120,8 +121,18 @@ fn command(version: &str, mut raw_args: Vec<String>, protocols: Protocols) -> Ex
             return ExitCode::SUCCESS;
         }
         "eval" => return eval(raw_args[1..].to_vec()),
-        "lsp" => return protocol("LSP", (protocols.lsp)()),
-        "dap" => return protocol("DAP", (protocols.dap)().map(|()| ExitCode::SUCCESS)),
+        // A server reads no options, so nothing else would report a `--config`
+        // that selects no file, and the program would run without its policy.
+        "lsp" | "dap" => {
+            if let Err(message) = bn_cli::config::config_path_from_arguments(&raw_args) {
+                return option_error(&message, &help_text(version));
+            }
+            return if first == "lsp" {
+                protocol("LSP", (protocols.lsp)())
+            } else {
+                protocol("DAP", (protocols.dap)().map(|()| ExitCode::SUCCESS))
+            };
+        }
         "dap-console" => return crate::dap_console::command(&raw_args[1..]),
         _ => {}
     }

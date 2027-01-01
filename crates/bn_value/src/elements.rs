@@ -6,6 +6,8 @@
 //! The elements of a vector value, with the type an empty vector still has.
 
 use crate::Value;
+use bn_types::Dimension;
+use std::sync::Arc;
 
 /// The elements of a vector value.
 #[derive(Clone, Default)]
@@ -14,6 +16,9 @@ pub struct Elements {
     /// The `member_code` of the type of the vector, where its producer knows
     /// it: a vector without elements has nothing else to tell its type by.
     member: Option<u32>,
+    /// The dimensions of the member that holds this vector in an alternative
+    /// with others of the same elements, which do not tell them apart.
+    held_as: Option<Arc<[Dimension]>>,
 }
 
 impl Elements {
@@ -23,7 +28,20 @@ impl Elements {
         Self {
             items,
             member: bn_types::alternatives::member_code(ty),
+            held_as: None,
         }
+    }
+
+    /// The dimensions of the member of an alternative that holds the vector,
+    /// where the IR states it.
+    #[must_use]
+    pub fn held_as(&self) -> Option<&[Dimension]> {
+        self.held_as.as_deref()
+    }
+
+    /// States the member that holds the vector, or that its elements tell it.
+    pub fn hold_as(&mut self, dimensions: Option<&[Dimension]>) {
+        self.held_as = dimensions.map(Into::into);
     }
 
     /// The `member_code` of the type of the vector, when it is known.
@@ -38,6 +56,7 @@ impl From<Vec<Value>> for Elements {
         Self {
             items,
             member: None,
+            held_as: None,
         }
     }
 }
