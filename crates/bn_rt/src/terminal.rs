@@ -678,6 +678,15 @@ fn read_stdin_within(buf: &mut [u8], timeout_ms: i32) -> std::io::Result<StdinRe
     }
 }
 
+/// The part of `chunk` the next read may fill when `received` bytes came: never
+/// past [`KITTY_QUERY_MAX_BYTES`] in all.
+#[cfg(unix)]
+fn probe_room(chunk: &mut [u8], received: usize) -> &mut [u8] {
+    let left = KITTY_QUERY_MAX_BYTES.saturating_sub(received);
+    let size = chunk.len().min(left);
+    chunk.split_at_mut(size).0
+}
+
 /// Asks the terminal whether it speaks the Kitty Keyboard Protocol. Returns the
 /// answer and every other byte read while waiting, for the decoder.
 #[cfg(unix)]
@@ -705,7 +714,7 @@ fn probe_kitty_support() -> (bool, Vec<u8>) {
         let timeout_ms = i32::try_from(remaining.as_millis())
             .unwrap_or(i32::MAX)
             .max(1);
-        match read_stdin_within(&mut chunk, timeout_ms) {
+        match read_stdin_within(probe_room(&mut chunk, received.len()), timeout_ms) {
             Ok(StdinRead::Bytes(count)) => {
                 received.extend_from_slice(chunk.get(..count).unwrap_or_default());
             }
@@ -793,6 +802,9 @@ fn release_terminal(original: &libc::termios, kitty_enabled: bool) {
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(KITTY_POP_EVENTS);
         let _ = stdout.flush();
+        if owned {
+            posix_signal::kitty_popped();
+        }
     }
     // SAFETY: best-effort restore of the stdin termios captured before raw entry.
     let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, original) };
@@ -879,3 +891,7 @@ pub(crate) fn drain_keyboard_input(
 ) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "terminal_tests.rs"]
+mod tests;
