@@ -8,8 +8,11 @@
 
 use bn_abi::bn_ctx;
 use bn_abi::thunk::{Argument, Entry, Failure, FieldKind, ResultShape, Value, Word};
+use bn_diag::Diagnostic;
 use bn_ir::binding::{AbiType, NativeBinding, Receiver};
 use bn_native_loader::{LoadedProvider, SymbolPtr};
+
+use super::refusal;
 
 /// One native callable inside [`super::NativeProvider`]: either a compiled
 /// static thunk entry or a symbol pointer resolved from a shared object.
@@ -85,17 +88,20 @@ pub(super) fn dynamic_entry(
     native: &NativeBinding,
     loaded: &LoadedProvider,
     structs: &super::StructLayouts,
-    declared: String,
-) -> Option<EntryTarget> {
-    let ptr = loaded.symbol(&native.symbol)?;
-    let shape = dynamic_shape(native, structs)?;
-    Some(EntryTarget::Dynamic {
+    path: &str,
+) -> Result<EntryTarget, Diagnostic> {
+    let ptr = loaded
+        .symbol(&native.symbol)
+        .ok_or_else(|| refusal::missing(path, &native.symbol))?;
+    let shape =
+        dynamic_shape(native, structs).ok_or_else(|| refusal::without_call(path, native))?;
+    Ok(EntryTarget::Dynamic {
         symbol: native.symbol.clone(),
         ptr,
         parameters: shape.parameters,
         spreads: shape.spreads,
         result: shape.result,
-        declared,
+        declared: native.declared_result.clone(),
     })
 }
 

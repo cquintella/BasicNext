@@ -23,11 +23,13 @@ use crate::provider::{CoreContext, HookHost, Provider};
 
 mod dynamic;
 mod marshal;
+mod refusal;
 use dynamic::{EntryTarget, dynamic_entry};
 use marshal::{
     CallFailure, error_value, finish, handle_argument, int_argument, library_call,
     marshal_with_pins,
 };
+use refusal::{missing, shape};
 
 /// Finds the thunk of one native symbol.
 pub type ThunkLookup = fn(&str) -> Option<&'static Entry>;
@@ -195,8 +197,7 @@ impl NativeProvider {
                 thunks_by_id.push(None);
                 continue;
             };
-            let entry = dynamic_entry(native, loaded, structs, native.declared_result.clone())
-                .ok_or_else(|| shape(path, &native.symbol))?;
+            let entry = dynamic_entry(native, loaded, structs, path)?;
             let handle_class = class_of(library, name);
             let constructor = *name == bn_ir::names::constructor_name(&handle_class);
             let has_regions = entry
@@ -888,52 +889,6 @@ fn class_of(library: &str, member: &str) -> String {
     member
         .split_once('.')
         .map_or_else(|| library.to_owned(), |(class, _rest)| class.to_owned())
-}
-
-fn missing(path: &str, symbol: &str) -> Diagnostic {
-    invalid(
-        path,
-        bn_catalog::fill(
-            "modules",
-            "binding.error.missing_thunk",
-            &[("symbol", &symbol)],
-        ),
-    )
-}
-
-fn shape(path: &str, symbol: &str) -> Diagnostic {
-    invalid(
-        path,
-        bn_catalog::fill(
-            "modules",
-            "binding.error.thunk_shape",
-            &[("symbol", &symbol)],
-        ),
-    )
-}
-
-fn invalid(path: &str, detail: String) -> Diagnostic {
-    let span = Span::unknown();
-    match Diagnostic::structured(
-        bn_diag::DiagId::BINDING_INVALID,
-        vec![
-            ("path".into(), path.into()),
-            ("detail".into(), detail.into()),
-        ],
-        vec![bn_diag::Label {
-            span,
-            style: bn_diag::LabelStyle::Primary,
-            text: None,
-        }],
-    ) {
-        Ok(diagnostic) => diagnostic,
-        Err(text) => Diagnostic {
-            code: bn_diag::DiagId::BINDING_INVALID.code(),
-            message: text.into(),
-            span,
-            structured: None,
-        },
-    }
 }
 
 /// Builds a native provider from a pre-resolved [`BindingTable`] and thunk

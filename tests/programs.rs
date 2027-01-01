@@ -150,6 +150,8 @@ mod task_diagnostics;
 mod task_parity;
 #[path = "programs/temporal_failures.rs"]
 mod temporal_failures;
+#[path = "programs/unsupported_call_shape.rs"]
+mod unsupported_call_shape;
 #[path = "programs/use_version.rs"]
 mod use_version;
 #[path = "programs/vector_alternatives.rs"]

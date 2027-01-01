@@ -90,6 +90,7 @@ binding.error.abi_too_new = the descriptor needs ABI {needed}; this host serves 
 binding.error.missing_archive = the descriptor names no archive
 binding.error.missing_thunk = no thunk for symbol `{symbol}`
 binding.error.thunk_shape = thunk `{symbol}` does not match its descriptor record
+binding.error.no_call_shape = `bni` has no call for the shape of `{symbol}`, ({parameters}) -> {result}; `bnc` compiles it
 binding.error.line = line {line}: {reason}
 binding.error.not_a_file = it is not a regular file
 binding.error.not_utf8 = it is not UTF-8 text

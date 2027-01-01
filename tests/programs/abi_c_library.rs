@@ -15,7 +15,7 @@ use super::support::{TestDir, bnc, bni, prerequisites, run, workspace_root};
 
 const LINE: &str = "abi-c\n";
 const HEADER_MARK: &str = "/* Generated from crates/bn_abi_layout/src/lib.rs. Do not edit. */";
-const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
+pub(super) const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MODULE: &str = "\
 EXPORT CLASS Probe\n\
@@ -32,7 +32,7 @@ FUNCTION Start() AS VOID\n\
     END IF\n\
 END FUNCTION\n";
 
-fn header_path() -> PathBuf {
+pub(super) fn header_path() -> PathBuf {
     workspace_root().join("target/debug/bn_abi.h")
 }
 
@@ -45,7 +45,7 @@ fn binding_text() -> String {
         .expect("read the C probe descriptor")
 }
 
-fn assert_generated_header(header: &Path) {
+pub(super) fn assert_generated_header(header: &Path) {
     assert!(
         header.is_file(),
         "generated bn_abi.h is missing: {}",
@@ -2847,11 +2847,11 @@ BN_EXPORT const bn_library_info bn_dyn_probe_library_info = {{ {abi_version}u, {
     )
 }
 
-fn dyn_target_dir() -> String {
+pub(super) fn dyn_target_dir() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-fn dyn_shared_lib_name(archive: &str) -> String {
+pub(super) fn dyn_shared_lib_name(archive: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("lib{archive}.dylib")
     } else if cfg!(windows) {
@@ -2861,7 +2861,7 @@ fn dyn_shared_lib_name(archive: &str) -> String {
     }
 }
 
-fn set_owner_only_write_mode(path: &Path) {
+pub(super) fn set_owner_only_write_mode(path: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -2873,7 +2873,7 @@ fn set_owner_only_write_mode(path: &Path) {
     }
 }
 
-fn compile_shared_provider(
+pub(super) fn compile_shared_provider(
     header: &Path,
     source_path: &Path,
     source_text: &str,
