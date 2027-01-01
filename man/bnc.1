@@ -149,6 +149,8 @@ check, emission and every external tool invocation.
 .BI --config " file"
 Load warning, logging and toolchain configuration from
 .IR file .
+The file is TOML: write a Windows path between single quotes,
+because a backslash between double quotes starts an escape.
 .TP
 .BI --color " auto|always|never"
 Control ANSI colour on status messages.

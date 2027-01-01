@@ -198,6 +198,8 @@ Read the configuration from
 module path, warnings, process logging and diagnostic texts, and the HOST
 settings of the program. It prevails over
 .BR BN_HOST_CONFIG .
+The file is TOML: write a Windows path between single quotes,
+because a backslash between double quotes starts an escape.
 .TP
 .BI --color " auto|always|never"
 Control ANSI colour on status messages.

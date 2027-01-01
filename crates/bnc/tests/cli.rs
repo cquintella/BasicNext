@@ -403,7 +403,7 @@ fn config_file_controls_process_log_level_and_destination() {
     fs::write(
         &config_path,
         format!(
-            "[logging]\nlevel = \"error\"\nfile = \"{}\"\n",
+            "[logging]\nlevel = \"error\"\nfile = '{}'\n",
             log_path.display()
         ),
     )
@@ -442,7 +442,7 @@ fn cli_log_file_overrides_configured_disabled_logging() {
     fs::write(
         &config_path,
         format!(
-            "[logging]\nenabled = false\nfile = \"{}\"\n",
+            "[logging]\nenabled = false\nfile = '{}'\n",
             directory.join("config.log").display()
         ),
     )
