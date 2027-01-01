@@ -21,6 +21,17 @@ pub fn guarded_or_end<T>(body: impl FnOnce() -> T + UnwindSafe) -> T {
     catch_unwind(body).unwrap_or_else(|_| end_broken_runtime())
 }
 
+/// Runs the body of an entry whose caller reads a status and takes the
+/// recorded `Error`: when `body` panics, records one and answers `status`.
+pub fn guarded_or_report<T>(status: T, body: impl FnOnce() -> T + UnwindSafe) -> T {
+    catch_unwind(body).unwrap_or_else(|_| {
+        guarded((), || {
+            crate::set_error(bn_catalog::text("memory", "runtime.panicked"));
+        });
+        status
+    })
+}
+
 #[cold]
 fn end_broken_runtime() -> ! {
     guarded((), || {

@@ -370,7 +370,7 @@ pub fn code_and_message(error: *const c_char, fallback_code: i64) -> (i64, Strin
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_print(code: i64, error: *const c_char) {
-    crate::ffi_boundary_abi::guarded((), || {
+    crate::ffi_boundary_abi::guarded_or_end(|| {
         use std::io::Write as _;
         let _ = super::LibcStdout.write_all(error_text(code, error).as_bytes());
     });

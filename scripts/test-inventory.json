@@ -436,6 +436,8 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bn::test/gates::panic_boundary::panic_boundary_finds_a_planted_entry",
+    "bn_rt::lib/bn_rt::ffi_boundary_abi::tests::panic_boundary_host_entry_records_the_error_its_caller_takes",
     "bn::test/core_text::val_leading_digit_is_required_before_a_fraction",
     "bn::test/values::vector_large_fixed::vector_large_fixed_stack_overflow_of_a_held_object_names_the_release",
     "bn::test/values::vector_large_fixed::vector_large_fixed_stack_overflow_names_the_line_of_the_call",

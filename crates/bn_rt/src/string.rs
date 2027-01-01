@@ -761,7 +761,7 @@ pub extern "C" fn bn_rt_str_index_utf8(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_str(text: *const c_char, _len: i64) {
-    guarded((), || {
+    guarded_or_end(|| {
         if let Some(bytes) = slice_from_raw(text) {
             let _ = LibcStdout.write_all(bytes);
         }

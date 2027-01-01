@@ -152,7 +152,7 @@ pub fn c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.NumProcs.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_host_num_procs(out: *mut i32) -> i32 {
-    crate::ffi_boundary_abi::guarded(1, || {
+    crate::ffi_boundary_abi::guarded_or_report(1, || {
         let count = std::thread::available_parallelism()
             .map_or(1, |c| i32::try_from(c.get()).unwrap_or(i32::MAX));
         if !out.is_null() {
@@ -192,7 +192,7 @@ static COMPILED_RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Random.Seed.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_random_seed(seed: i64) -> i32 {
-    crate::ffi_boundary_abi::guarded(1, || {
+    crate::ffi_boundary_abi::guarded_or_end(|| {
         if !policy::allows(policy::POLICY_RANDOM) {
             denied("HOST.Random");
             return 2;
@@ -433,7 +433,7 @@ pub extern "C" fn bn_rt_console_num_cols() -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_date(days: i32) {
-    crate::ffi_boundary_abi::guarded((), || {
+    crate::ffi_boundary_abi::guarded_or_end(|| {
         let _ = LibcStdout.write_all(civil::format_date(days).as_bytes());
     });
 }
@@ -441,7 +441,7 @@ pub extern "C" fn bn_rt_print_date(days: i32) {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_time(millis: i32) {
-    crate::ffi_boundary_abi::guarded((), || {
+    crate::ffi_boundary_abi::guarded_or_end(|| {
         let _ =
             LibcStdout.write_all(civil::format_time(u32::try_from(millis).unwrap_or(0)).as_bytes());
     });

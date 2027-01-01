@@ -32,67 +32,71 @@ fn write_owned(out: *mut *mut c_char, value: &str) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_env_get(name: *const c_char, out_val: *mut *mut c_char) -> i32 {
-    if out_val.is_null() {
-        return INVALID_NAME;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { *out_val = std::ptr::null_mut() };
-    let Some(name) = input(name) else {
-        crate::set_error_report(
-            INVALID_NAME,
-            "HOST.Env.Get",
-            "name is empty or contains '=' or NUL",
-            "invalid name",
-        );
-        return INVALID_NAME;
-    };
-    let policy = crate::policy::env_policy();
-    match bn_host_env::get(name, &policy) {
-        Ok(value) => write_owned(out_val, &value),
-        Err(failure) => {
-            crate::set_error_report(
-                failure.code,
-                failure.operation,
-                failure.message,
-                failure.cause,
-            );
-            failure.code
+    crate::ffi_boundary_abi::guarded_or_report(bn_abi::REPORT_FALLBACK_CODE, || {
+        if out_val.is_null() {
+            return INVALID_NAME;
         }
-    }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { *out_val = std::ptr::null_mut() };
+        let Some(name) = input(name) else {
+            crate::set_error_report(
+                INVALID_NAME,
+                "HOST.Env.Get",
+                "name is empty or contains '=' or NUL",
+                "invalid name",
+            );
+            return INVALID_NAME;
+        };
+        let policy = crate::policy::env_policy();
+        match bn_host_env::get(name, &policy) {
+            Ok(value) => write_owned(out_val, &value),
+            Err(failure) => {
+                crate::set_error_report(
+                    failure.code,
+                    failure.operation,
+                    failure.message,
+                    failure.cause,
+                );
+                failure.code
+            }
+        }
+    })
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_env_has(name: *const c_char, out_has: *mut i32) -> i32 {
-    if out_has.is_null() {
-        return INVALID_NAME;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { *out_has = 0 };
-    let Some(name) = input(name) else {
-        crate::set_error_report(
-            INVALID_NAME,
-            "HOST.Env.Has",
-            "name is empty or contains '=' or NUL",
-            "invalid name",
-        );
-        return INVALID_NAME;
-    };
-    let policy = crate::policy::env_policy();
-    match bn_host_env::has(name, &policy) {
-        Ok(present) => {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { *out_has = i32::from(present) };
-            0
+    crate::ffi_boundary_abi::guarded_or_report(bn_abi::REPORT_FALLBACK_CODE, || {
+        if out_has.is_null() {
+            return INVALID_NAME;
         }
-        Err(failure) => {
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { *out_has = 0 };
+        let Some(name) = input(name) else {
             crate::set_error_report(
-                failure.code,
-                failure.operation,
-                failure.message,
-                failure.cause,
+                INVALID_NAME,
+                "HOST.Env.Has",
+                "name is empty or contains '=' or NUL",
+                "invalid name",
             );
-            failure.code
+            return INVALID_NAME;
+        };
+        let policy = crate::policy::env_policy();
+        match bn_host_env::has(name, &policy) {
+            Ok(present) => {
+                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                unsafe { *out_has = i32::from(present) };
+                0
+            }
+            Err(failure) => {
+                crate::set_error_report(
+                    failure.code,
+                    failure.operation,
+                    failure.message,
+                    failure.cause,
+                );
+                failure.code
+            }
         }
-    }
+    })
 }

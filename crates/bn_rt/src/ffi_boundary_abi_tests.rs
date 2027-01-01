@@ -73,3 +73,18 @@ fn panic_boundary_core_entry_without_a_failure_answer_ends_the_program() {
     assert!(stderr.contains("error[INVALID_IR]"), "{stderr}");
     assert!(!stderr.contains("made up"), "{stderr}");
 }
+
+#[test]
+fn panic_boundary_host_entry_records_the_error_its_caller_takes() {
+    let _ = crate::take_error_report();
+    assert_eq!(super::guarded_or_report(3, || 0), 0);
+    assert!(crate::take_error_report().2.is_empty());
+    let status = super::guarded_or_report(3, || {
+        std::panic::resume_unwind(Box::new("a failing body"));
+    });
+    assert_eq!(status, 3);
+    assert_eq!(
+        crate::take_error_report().2,
+        bn_catalog::text("memory", "runtime.panicked")
+    );
+}

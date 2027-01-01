@@ -142,52 +142,56 @@ fn path_argument(path: *const c_char) -> Result<String, u32> {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_new(out: *mut BNFileHandle) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    let table = files();
-    let mut guard = table
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let id = match guard.reserve() {
-        Ok(id) => id,
-        Err(status) => return status,
-    };
-    guard.files.insert(
-        id,
-        FileSlot {
-            file: super::file::OpenFile::default(),
-            references: 1,
-        },
-    );
-    // SAFETY: emitted code passes a writable handle slot.
-    unsafe { out.write(id) };
-    BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        let table = files();
+        let mut guard = table
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let id = match guard.reserve() {
+            Ok(id) => id,
+            Err(status) => return status,
+        };
+        guard.files.insert(
+            id,
+            FileSlot {
+                file: super::file::OpenFile::default(),
+                references: 1,
+            },
+        );
+        // SAFETY: emitted code passes a writable handle slot.
+        unsafe { out.write(id) };
+        BN_FILE_OK
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_open(path: *const c_char, mode: i32, out: *mut BNFileHandle) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // The ABI caller supplies a writable handle slot; failure never exposes an
-    // uninitialized handle to generated code.
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(0) };
-    let path = match path_argument(path) {
-        Ok(path) => path,
-        Err(status) => return status,
-    };
-    let mode = match super::file::open_mode(Path::new(&path), mode.into()) {
-        Ok(mode) => mode,
-        Err(error) => return failed(&error),
-    };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    register_file(out, || {
-        super::policy::with_fs(|policy| super::file::open(policy, Path::new(&path), mode))
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        // The ABI caller supplies a writable handle slot; failure never exposes an
+        // uninitialized handle to generated code.
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(0) };
+        let path = match path_argument(path) {
+            Ok(path) => path,
+            Err(status) => return status,
+        };
+        let mode = match super::file::open_mode(Path::new(&path), mode.into()) {
+            Ok(mode) => mode,
+            Err(error) => return failed(&error),
+        };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        register_file(out, || {
+            super::policy::with_fs(|policy| super::file::open(policy, Path::new(&path), mode))
+        })
     })
 }
 
@@ -228,52 +232,58 @@ fn register_file(
 /// `Close()`: the handle stays valid as a closed file until `RELEASE`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_close(handle: BNFileHandle) -> u32 {
-    with_file_unchecked(handle, OpenFile::close).map_or_else(|status| status, |()| BN_FILE_OK)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        with_file_unchecked(handle, OpenFile::close).map_or_else(|status| status, |()| BN_FILE_OK)
+    })
 }
 
 /// One more binding holds `handle`. The last `bn_rt_file_release` drops it.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_retain(handle: BNFileHandle) -> u32 {
-    let table = files();
-    let mut guard = table
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(slot) = guard.files.get_mut(&handle) else {
-        super::set_error(bn_catalog::text("file", "msg.file_handle_is_invalid_2"));
-        return BN_FILE_INVALID;
-    };
-    slot.references = match slot.references.checked_add(1) {
-        Some(count) => count,
-        None => {
-            super::set_error(bn_catalog::text(
-                "file",
-                "msg.file_handle_count_overflowed_2",
-            ));
-            return BN_FILE_ERROR;
-        }
-    };
-    BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let table = files();
+        let mut guard = table
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(slot) = guard.files.get_mut(&handle) else {
+            super::set_error(bn_catalog::text("file", "msg.file_handle_is_invalid_2"));
+            return BN_FILE_INVALID;
+        };
+        slot.references = match slot.references.checked_add(1) {
+            Some(count) => count,
+            None => {
+                super::set_error(bn_catalog::text(
+                    "file",
+                    "msg.file_handle_count_overflowed_2",
+                ));
+                return BN_FILE_ERROR;
+            }
+        };
+        BN_FILE_OK
+    })
 }
 
 /// One fewer binding. The last one drops the handle and closes an open file.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_release(handle: BNFileHandle) -> u32 {
-    let table = files();
-    let mut guard = table
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let Some(slot) = guard.files.get_mut(&handle) else {
-        super::set_error(bn_catalog::text("file", "msg.file_handle_is_invalid_2"));
-        return BN_FILE_INVALID;
-    };
-    if slot.references > 1 {
-        slot.references -= 1;
-        return BN_FILE_OK;
-    }
-    guard.files.remove(&handle);
-    BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let table = files();
+        let mut guard = table
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(slot) = guard.files.get_mut(&handle) else {
+            super::set_error(bn_catalog::text("file", "msg.file_handle_is_invalid_2"));
+            return BN_FILE_INVALID;
+        };
+        if slot.references > 1 {
+            slot.references -= 1;
+            return BN_FILE_OK;
+        }
+        guard.files.remove(&handle);
+        BN_FILE_OK
+    })
 }
 
 /// Why a table operation from Rust did not apply.
@@ -371,46 +381,55 @@ pub fn table_release(handle: BNFileHandle) -> Result<(), TableError> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_read_all(handle: BNFileHandle, out: *mut *mut c_char) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(std::ptr::null_mut()) };
-    match read_handle(handle) {
-        Ok(value) => write_owned(out, &value),
-        Err(status) => status,
-    }
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(std::ptr::null_mut()) };
+        match read_handle(handle) {
+            Ok(value) => write_owned(out, &value),
+            Err(status) => status,
+        }
+    })
 }
 
 /// `ReadLine()`: `BN_FILE_OK` with the line in `out`, or `BN_FILE_EOF`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_read_line(handle: BNFileHandle, out: *mut *mut c_char) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(std::ptr::null_mut()) };
-    match with_file(handle, OpenFile::read_line) {
-        Ok(Some(line)) => write_owned(out, &line),
-        Ok(None) => BN_FILE_EOF,
-        Err(status) => status,
-    }
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(std::ptr::null_mut()) };
+        match with_file(handle, OpenFile::read_line) {
+            Ok(Some(line)) => write_owned(out, &line),
+            Ok(None) => BN_FILE_EOF,
+            Err(status) => status,
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_write(handle: BNFileHandle, data: *const c_char) -> u32 {
-    let Some(data) = text(data) else {
-        return BN_FILE_INVALID;
-    };
-    write_handle(handle, &data).map_or_else(|status| status, |()| BN_FILE_OK)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let Some(data) = text(data) else {
+            return BN_FILE_INVALID;
+        };
+        write_handle(handle, &data).map_or_else(|status| status, |()| BN_FILE_OK)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_file_write_line(handle: BNFileHandle, data: *const c_char) -> u32 {
-    let Some(data) = text(data) else {
-        return BN_FILE_INVALID;
-    };
-    with_file(handle, |file| file.write(&data, true)).map_or_else(|status| status, |()| BN_FILE_OK)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let Some(data) = text(data) else {
+            return BN_FILE_INVALID;
+        };
+        with_file(handle, |file| file.write(&data, true))
+            .map_or_else(|status| status, |()| BN_FILE_OK)
+    })
 }
 
 /// `ReadBytes(buffer)`: `BN_FILE_OK` with the count in `out`, or
@@ -422,22 +441,24 @@ pub extern "C" fn bn_rt_file_read_bytes(
     len: i64,
     out: *mut i64,
 ) -> u32 {
-    let (Ok(len), false) = (usize::try_from(len), out.is_null() || buffer.is_null()) else {
-        return BN_FILE_INVALID;
-    };
-    // SAFETY: `out` was checked non-null and points at a writable `i64` slot.
-    unsafe { out.write(0) };
-    // SAFETY: the caller passes a live buffer of `len` bytes.
-    let buffer = unsafe { std::slice::from_raw_parts_mut(buffer, len) };
-    match with_file(handle, |file| file.read_bytes(buffer)) {
-        Ok(Some(count)) => {
-            // SAFETY: `out` was checked non-null at entry and is a writable `i64` slot.
-            unsafe { out.write(i64::try_from(count).unwrap_or(i64::MAX)) };
-            BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let (Ok(len), false) = (usize::try_from(len), out.is_null() || buffer.is_null()) else {
+            return BN_FILE_INVALID;
+        };
+        // SAFETY: `out` was checked non-null and points at a writable `i64` slot.
+        unsafe { out.write(0) };
+        // SAFETY: the caller passes a live buffer of `len` bytes.
+        let buffer = unsafe { std::slice::from_raw_parts_mut(buffer, len) };
+        match with_file(handle, |file| file.read_bytes(buffer)) {
+            Ok(Some(count)) => {
+                // SAFETY: `out` was checked non-null at entry and is a writable `i64` slot.
+                unsafe { out.write(i64::try_from(count).unwrap_or(i64::MAX)) };
+                BN_FILE_OK
+            }
+            Ok(None) => BN_FILE_EOF,
+            Err(status) => status,
         }
-        Ok(None) => BN_FILE_EOF,
-        Err(status) => status,
-    }
+    })
 }
 
 /// `WriteBytes(buffer, count)`; the caller has checked `count` against
@@ -448,50 +469,57 @@ pub extern "C" fn bn_rt_file_write_bytes(
     buffer: *const u8,
     count: i64,
 ) -> u32 {
-    let (Ok(count), false) = (usize::try_from(count), buffer.is_null()) else {
-        return BN_FILE_INVALID;
-    };
-    // SAFETY: the caller passes a live buffer of at least `count` bytes.
-    let bytes = unsafe { std::slice::from_raw_parts(buffer, count) };
-    with_file(handle, |file| file.write_bytes(bytes)).map_or_else(|status| status, |()| BN_FILE_OK)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let (Ok(count), false) = (usize::try_from(count), buffer.is_null()) else {
+            return BN_FILE_INVALID;
+        };
+        // SAFETY: the caller passes a live buffer of at least `count` bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(buffer, count) };
+        with_file(handle, |file| file.write_bytes(bytes))
+            .map_or_else(|status| status, |()| BN_FILE_OK)
+    })
 }
 
 /// `FS.Exists(path)`: `out` receives 1 or 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_exists(path: *const c_char, out: *mut i32) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(0) };
-    let path = match path_argument(path) {
-        Ok(path) => path,
-        Err(status) => return status,
-    };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    match super::policy::with_fs(|policy| super::file::exists(policy, Path::new(&path))) {
-        Ok(found) => {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { out.write(i32::from(found)) };
-            BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
         }
-        Err(error) => failed(&error),
-    }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(0) };
+        let path = match path_argument(path) {
+            Ok(path) => path,
+            Err(status) => return status,
+        };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        match super::policy::with_fs(|policy| super::file::exists(policy, Path::new(&path))) {
+            Ok(found) => {
+                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                unsafe { out.write(i32::from(found)) };
+                BN_FILE_OK
+            }
+            Err(error) => failed(&error),
+        }
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_delete_file(path: *const c_char) -> u32 {
-    let path = match path_argument(path) {
-        Ok(path) => path,
-        Err(status) => return status,
-    };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    super::policy::with_fs(|policy| super::file::delete_file(policy, Path::new(&path)))
-        .map_or_else(|error| failed(&error), |()| BN_FILE_OK)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        let path = match path_argument(path) {
+            Ok(path) => path,
+            Err(status) => return status,
+        };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        super::policy::with_fs(|policy| super::file::delete_file(policy, Path::new(&path)))
+            .map_or_else(|error| failed(&error), |()| BN_FILE_OK)
+    })
 }
 
 /// Runs a 0.6.12 operation on one path argument (host.md, "Directories,
@@ -531,93 +559,109 @@ fn pair_operation(
 /// `FS.GetCurrentDirectory()`: `out` receives an owned string.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_get_current_directory(out: *mut *mut c_char) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(std::ptr::null_mut()) };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    match super::policy::with_fs(super::file::get_current_directory) {
-        Ok(directory) => write_owned(out, &directory),
-        Err(error) => failed(&error),
-    }
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(std::ptr::null_mut()) };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        match super::policy::with_fs(super::file::get_current_directory) {
+            Ok(directory) => write_owned(out, &directory),
+            Err(error) => failed(&error),
+        }
+    })
 }
 
 /// `FS.SetCurrentDirectory(path)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_set_current_directory(path: *const c_char) -> u32 {
-    path_operation(path, super::file::set_current_directory)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        path_operation(path, super::file::set_current_directory)
+    })
 }
 
 /// `FS.CreateDirectory(path)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_create_directory(path: *const c_char) -> u32 {
-    path_operation(path, super::file::create_directory)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        path_operation(path, super::file::create_directory)
+    })
 }
 
 /// `FS.RemoveDirectory(path)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_remove_directory(path: *const c_char) -> u32 {
-    path_operation(path, super::file::remove_directory)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        path_operation(path, super::file::remove_directory)
+    })
 }
 
 /// `FS.IsDirectory(path)`: `out` receives 1 or 0.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_is_directory(path: *const c_char, out: *mut i32) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(0) };
-    let path = match path_argument(path) {
-        Ok(path) => path,
-        Err(status) => return status,
-    };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    match super::policy::with_fs(|policy| super::file::is_directory(policy, Path::new(&path))) {
-        Ok(directory) => {
-            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-            unsafe { out.write(i32::from(directory)) };
-            BN_FILE_OK
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
         }
-        Err(error) => failed(&error),
-    }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(0) };
+        let path = match path_argument(path) {
+            Ok(path) => path,
+            Err(status) => return status,
+        };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        match super::policy::with_fs(|policy| super::file::is_directory(policy, Path::new(&path))) {
+            Ok(directory) => {
+                // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+                unsafe { out.write(i32::from(directory)) };
+                BN_FILE_OK
+            }
+            Err(error) => failed(&error),
+        }
+    })
 }
 
 /// `FS.OpenNew(path)`: `out` receives the handle of the new owner-only file.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_open_new(path: *const c_char, out: *mut BNFileHandle) -> u32 {
-    if out.is_null() {
-        return BN_FILE_INVALID;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { out.write(0) };
-    let path = match path_argument(path) {
-        Ok(path) => path,
-        Err(status) => return status,
-    };
-    if let Err(status) = authorize() {
-        return status;
-    }
-    register_file(out, || {
-        super::policy::with_fs(|policy| super::file::open_new(policy, Path::new(&path)))
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        if out.is_null() {
+            return BN_FILE_INVALID;
+        }
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { out.write(0) };
+        let path = match path_argument(path) {
+            Ok(path) => path,
+            Err(status) => return status,
+        };
+        if let Err(status) = authorize() {
+            return status;
+        }
+        register_file(out, || {
+            super::policy::with_fs(|policy| super::file::open_new(policy, Path::new(&path)))
+        })
     })
 }
 
 /// `FS.Copy(source, destination)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_copy(source: *const c_char, destination: *const c_char) -> u32 {
-    pair_operation(source, destination, super::file::copy)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        pair_operation(source, destination, super::file::copy)
+    })
 }
 
 /// `FS.Move(source, destination)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_fs_move(source: *const c_char, destination: *const c_char) -> u32 {
-    pair_operation(source, destination, super::file::move_entry)
+    crate::ffi_boundary_abi::guarded_or_report(BN_FILE_ERROR, || {
+        pair_operation(source, destination, super::file::move_entry)
+    })
 }
 
 #[cfg(test)]

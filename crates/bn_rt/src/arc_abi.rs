@@ -128,7 +128,9 @@ impl Drop for ThreadCore {
 /// platform (Windows), so the end of `Start` is checked here too. A second
 /// check (the destructor where it runs) finds the same state.
 extern "C" fn report_live_library_objects_at_exit() {
-    let _ = CORE.try_with(ThreadCore::report_live_library_objects);
+    crate::ffi_boundary_abi::guarded((), || {
+        let _ = CORE.try_with(ThreadCore::report_live_library_objects);
+    });
 }
 
 /// Registers [`report_live_library_objects_at_exit`] once per process.

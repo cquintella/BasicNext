@@ -204,7 +204,7 @@ mod win32 {
     }
 
     unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
-        restore_published();
+        crate::ffi_boundary_abi::guarded((), restore_published);
         // Return FALSE (0) so default process termination proceeds.
         0
     }
@@ -521,13 +521,15 @@ const ERROR_STATUS: libc::c_int = 1;
     reason = "ends the process inside an exit handler; no safe API"
 )]
 extern "C" fn flush_at_exit() {
-    let _ = crate::console::libc_fflush();
-    // A program that already stopped has its report and its status.
-    if !crate::trap_abi::has_trapped() && crate::console::report_lost_output() {
-        // SAFETY: `_exit` takes an integer and does not return. The handlers
-        // registered after this one have run, and the streams are flushed.
-        unsafe { libc::_exit(ERROR_STATUS) };
-    }
+    crate::ffi_boundary_abi::guarded((), || {
+        let _ = crate::console::libc_fflush();
+        // A program that already stopped has its report and its status.
+        if !crate::trap_abi::has_trapped() && crate::console::report_lost_output() {
+            // SAFETY: `_exit` takes an integer and does not return. The handlers
+            // registered after this one have run, and the streams are flushed.
+            unsafe { libc::_exit(ERROR_STATUS) };
+        }
+    });
 }
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).

@@ -769,7 +769,9 @@ pub(crate) fn forward_task_output_at_exit() {
 }
 
 extern "C" fn forward_task_output_on_exit() {
-    forward_task_output();
+    crate::ffi_boundary_abi::guarded((), || {
+        forward_task_output();
+    });
 }
 
 /// Forwards what finished tasks wrote after an `AWAIT` of a library ticket,
@@ -785,19 +787,23 @@ pub extern "C" fn bn_rt_task_output_forward() {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT and EPRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_begin(stream: i32) {
-    begin_print_line(stream);
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        begin_print_line(stream);
+    });
 }
 
 /// Adds a NUL-terminated text to the open line.
 #[allow(unsafe_code)] // C ABI export: reads a NUL-terminated string from LLVM code.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_cstr(text: *const c_char) {
-    if text.is_null() {
-        return;
-    }
-    // SAFETY: the caller passes a NUL-terminated string that outlives the call.
-    let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
-    let _ = write_print_bytes(bytes);
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if text.is_null() {
+            return;
+        }
+        // SAFETY: the caller passes a NUL-terminated string that outlives the call.
+        let bytes = unsafe { CStr::from_ptr(text) }.to_bytes();
+        let _ = write_print_bytes(bytes);
+    });
 }
 
 /// Adds what `PRINT` writes for an object of the class named by a
@@ -805,36 +811,44 @@ pub extern "C" fn bn_rt_print_cstr(text: *const c_char) {
 #[allow(unsafe_code)] // C ABI export: reads a NUL-terminated string from LLVM code.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_class(class: *const c_char) {
-    if class.is_null() {
-        return;
-    }
-    // SAFETY: the caller passes the NUL-terminated class name of a descriptor,
-    // a constant of the program.
-    let class = unsafe { CStr::from_ptr(class) }.to_string_lossy();
-    let _ = write_print_bytes(bn_types::text::class_name(&class).as_bytes());
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if class.is_null() {
+            return;
+        }
+        // SAFETY: the caller passes the NUL-terminated class name of a descriptor,
+        // a constant of the program.
+        let class = unsafe { CStr::from_ptr(class) }.to_string_lossy();
+        let _ = write_print_bytes(bn_types::text::class_name(&class).as_bytes());
+    });
 }
 
 /// Adds a signed integer, in decimal, to the open line.
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_int(value: i64) {
-    let _ = write_print_bytes(value.to_string().as_bytes());
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let _ = write_print_bytes(value.to_string().as_bytes());
+    });
 }
 
 /// Adds an unsigned integer, in decimal, to the open line.
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_uint(value: u64) {
-    let _ = write_print_bytes(value.to_string().as_bytes());
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let _ = write_print_bytes(value.to_string().as_bytes());
+    });
 }
 
 /// Adds one byte (a separator, a bracket, the newline) to the open line.
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_byte(byte: i32) {
-    if let Ok(byte) = u8::try_from(byte) {
-        let _ = write_print_bytes(&[byte]);
-    }
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if let Ok(byte) = u8::try_from(byte) {
+            let _ = write_print_bytes(&[byte]);
+        }
+    });
 }
 
 /// Ends the open line and writes it: in a task, to the task's output; an
@@ -845,25 +859,27 @@ pub extern "C" fn bn_rt_print_byte(byte: i32) {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted PRINT; fwrite has no safe API.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_end(stdout: *mut libc::FILE) -> i32 {
-    let Some((stream, bytes)) = take_print_line() else {
-        return 0;
-    };
-    let error = stream == LINE_TO_STANDARD_ERROR;
-    if to_task(error, &bytes) {
-        return 0;
-    }
-    let written = if error {
-        write_standard_error(&bytes).map_err(ConsoleError::Output)
-    } else {
-        write_print_line(&bytes, stdout)
-    };
-    match written {
-        Ok(()) => 0,
-        Err(failure) => {
-            crate::emit_console_error(&failure);
-            1
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let Some((stream, bytes)) = take_print_line() else {
+            return 0;
+        };
+        let error = stream == LINE_TO_STANDARD_ERROR;
+        if to_task(error, &bytes) {
+            return 0;
         }
-    }
+        let written = if error {
+            write_standard_error(&bytes).map_err(ConsoleError::Output)
+        } else {
+            write_print_line(&bytes, stdout)
+        };
+        match written {
+            Ok(()) => 0,
+            Err(failure) => {
+                crate::emit_console_error(&failure);
+                1
+            }
+        }
+    })
 }
 
 /// Writes a `PRINT` line to `stdout`, or to the descriptor when it is null.
