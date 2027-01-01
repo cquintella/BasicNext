@@ -436,6 +436,7 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bn::test/programs::compress_policy::bncompress_capability_ceiling_needs_the_uses_record",
     "bn::test/programs::local_names::a_local_named_as_builtin_is_what_its_call_runs",
     "bn_interp::lib/bn_interp::executor::indexing::tests::many_texts_read_in_turn_keep_their_positions",
     "bn_core_text::lib/bn_core_text::scalar_cursor::tests::a_cursor_survives_its_word",
