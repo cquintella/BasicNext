@@ -10,7 +10,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use bn_types::Dimension;
-use bn_types::alternatives::member_code;
+use bn_types::alternatives::{member_taking, options};
 
 /// A vector type of a declaration, and the values of its computed dimensions.
 #[derive(Clone, Debug)]
@@ -23,7 +23,7 @@ pub(crate) struct DeclaredVector {
 /// come in the order of the declaration.
 pub(super) fn declared_vectors(ty: &Type, computed: &[ValueId]) -> Vec<DeclaredVector> {
     let mut computed = computed.iter().copied();
-    members(ty)
+    options(ty)
         .iter()
         .filter(|member| is_computed_vector(member))
         .map(|member| DeclaredVector {
@@ -39,14 +39,7 @@ pub(super) fn declared_vectors(ty: &Type, computed: &[ValueId]) -> Vec<DeclaredV
 
 /// Whether a value of type `ty` may be a vector of computed dimensions.
 pub(super) fn holds_computed_vector(ty: &Type) -> bool {
-    members(ty).iter().any(is_computed_vector)
-}
-
-fn members(ty: &Type) -> &[Type] {
-    match ty {
-        Type::Alternative(members) => members,
-        single => std::slice::from_ref(single),
-    }
+    options(ty).iter().any(is_computed_vector)
 }
 
 fn dimensions(ty: &Type) -> &[Dimension] {
@@ -105,23 +98,29 @@ impl Builder<'_> {
                 )
             })
             .collect();
-        let is_alternative = matches!(ty, Type::Alternative(_));
-        let member = member_code(&declared.ty).filter(|_| is_alternative);
         // The declaration checks its dimensions whatever the value is.
-        let compared = match self.value_types.get(&value) {
-            Some(held @ Type::Vector { .. })
-                if is_alternative
-                    && (member_code(held) != member
-                        || dimensions(held).len() != lengths.len()
-                        || members(ty).contains(held) && !is_computed_vector(held)) =>
-            {
-                self.constant(Constant::Null, Type::Null, span)
+        let (compared, compared_members) = match ty {
+            Type::Alternative(members) => {
+                let taken: Box<[Type]> = self
+                    .value_types
+                    .get(&value)
+                    .map_or(&[][..], options)
+                    .iter()
+                    .filter(|held| member_taking(held, members) == Some(&declared.ty))
+                    .cloned()
+                    .collect();
+                let vector = if taken.is_empty() {
+                    self.constant(Constant::Null, Type::Null, span)
+                } else {
+                    value
+                };
+                (vector, Some(taken))
             }
-            _ => value,
+            _ => (value, None),
         };
         self.emit(Instruction::CheckDimensions {
             vector: compared,
-            member,
+            members: compared_members,
             dimensions: lengths.into(),
             declares: local,
             span,

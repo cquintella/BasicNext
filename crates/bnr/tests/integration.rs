@@ -728,6 +728,31 @@ PRINT u
     );
 }
 
+/// A later turn finds the member that an earlier one stored.
+#[test]
+fn the_member_of_two_vectors_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET c AS INTEGER[n] = [1, 2]
+LET v AS INTEGER[2] OR INTEGER[n] OR NULL = c
+n = 7
+PRINT \"computed\", v IS INTEGER[2], v IS INTEGER[]
+v = [3, 4]
+PRINT \"written\", v IS INTEGER[2], v IS INTEGER[]
+LET w AS INTEGER[2] OR INTEGER[3] = [5, 6, 7]
+v
+PRINT \"last\", _ IS INTEGER[2], w IS INTEGER[3], w IS INTEGER[2], v = c
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert!(!stderr.contains("error["), "{stderr}");
+    for line in [
+        "computed FALSE TRUE\n",
+        "written TRUE TRUE\n",
+        "last TRUE TRUE FALSE FALSE\n",
+    ] {
+        assert!(stdout.contains(line), "{line}: {stdout}");
+    }
+}
+
 /// A mismatch ends its own turn only, and the length stays a computed one.
 #[test]
 fn a_vector_of_computed_length_keeps_its_type_and_its_length() {

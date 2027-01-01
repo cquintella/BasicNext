@@ -130,6 +130,8 @@ mod print_vectors;
 mod printed_class_names;
 #[path = "programs/runtime_locks.rs"]
 mod runtime_locks;
+#[path = "programs/same_element_vectors.rs"]
+mod same_element_vectors;
 #[path = "programs/signed_zero.rs"]
 mod signed_zero;
 #[path = "programs/source_limits.rs"]

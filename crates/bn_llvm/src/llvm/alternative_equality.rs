@@ -15,7 +15,10 @@ use crate::ir::{
     LlvmType::{Double, I1, I32, I64, Ptr},
 };
 use crate::layout::{AlternativeLayout, general_members, is_struct_type, pointer_payload_member};
-use bn_types::{Type, alternatives::member_code};
+use bn_types::{
+    Type,
+    alternatives::{compared_members, member_code, member_taking},
+};
 use general_alternative::{extract, layout, stored_member, tag, wrap};
 
 /// The members of `ty` as an operand beside `other`: its alternatives, or the
@@ -26,6 +29,16 @@ fn operand_members<'a>(ty: &'a Type, other: &'a Type) -> &'a [Type] {
         (_, Type::Alternative(members)) => std::slice::from_ref(stored_member(ty, members)),
         _ => std::slice::from_ref(ty),
     }
+}
+
+/// `operand_members`, each vector as the member of the alternative in which both
+/// operands are compared.
+fn compared_as(ty: &Type, other: &Type) -> Vec<Type> {
+    let common = compared_members(ty, other).unwrap_or_default();
+    operand_members(ty, other)
+        .iter()
+        .map(|member| member_taking(member, common).unwrap_or(member).clone())
+        .collect()
 }
 
 /// Whether `ty` is an object or null, or a region: values whose identity is
@@ -92,10 +105,10 @@ pub(crate) fn emit_alternatives_equal(
     let id = text.fresh_tag();
     let reg = |suffix: &str| format!("alteq{id}_{suffix}");
     let label = |suffix: &str| format!("alteq{id}.{suffix}");
-    let left_members = operand_members(left_ty, right_ty);
-    let right_members = operand_members(right_ty, left_ty);
-    let left = wrap(text, &reg("left"), left, left_ty, left_members);
-    let right = wrap(text, &reg("right"), right, right_ty, right_members);
+    let left_members = compared_as(left_ty, right_ty);
+    let right_members = compared_as(right_ty, left_ty);
+    let left = wrap(text, &reg("left"), left, left_ty, &left_members);
+    let right = wrap(text, &reg("right"), right, right_ty, &right_members);
     for (side, operand) in [("lefttag", &left), ("righttag", &right)] {
         text.assign(reg(side), LlvmInst::extract(layout(), operand.clone(), 0));
     }

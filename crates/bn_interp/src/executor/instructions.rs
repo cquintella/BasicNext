@@ -873,9 +873,16 @@ impl Executor<'_, '_> {
                     set(values, *previous, replaced);
                 }
             }
+            Instruction::HoldMember {
+                value, from, to, ..
+            } => {
+                if let Some(held) = values.get_mut(*value) {
+                    super::vector_shapes::hold_member(held, from, to);
+                }
+            }
             Instruction::CheckDimensions {
                 vector,
-                member,
+                members,
                 dimensions,
                 declares,
                 span,
@@ -892,9 +899,9 @@ impl Executor<'_, '_> {
                     known.push(declared.clone());
                 }
                 let held = value(values, *vector, *span)?;
-                if member.is_none_or(|member| {
-                    super::vector_shapes::holds_member(held, member, declared.len())
-                }) {
+                if (members.as_deref())
+                    .is_none_or(|members| super::vector_shapes::compares(held, members))
+                {
                     super::vector_shapes::check_declared(held, &declared, *span)?;
                 }
             }

@@ -3,6 +3,51 @@
 
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use bn_types::Dimension;
+use bn_types::alternatives::{
+    element_part, has_same_element_vectors, member_code, member_taking, options,
+};
+use std::sync::Arc;
+
+/// States the member of the alternative `to` that holds `held`, a value of the
+/// type `from`. Where the elements tell the member, what an earlier
+/// alternative stated ends.
+pub(super) fn hold_member(held: &mut Value, from: &Type, to: &Type) {
+    if !has_same_element_vectors(options(to)) {
+        if let Value::Vector(items) = held
+            && items.held_as().is_some()
+        {
+            Arc::make_mut(items).hold_as(None);
+        }
+        return;
+    }
+    let told_apart =
+        matches!(from, Type::Alternative(members) if has_same_element_vectors(members));
+    let source = match from {
+        Type::Alternative(members) => members
+            .iter()
+            .find(|member| holds_member(held, member, told_apart)),
+        single => Some(single),
+    };
+    let Some(Type::Vector { dimensions, .. }) =
+        source.and_then(|source| member_taking(source, options(to)))
+    else {
+        return;
+    };
+    if let Value::Vector(items) = held
+        && items.held_as() != Some(dimensions)
+    {
+        Arc::make_mut(items).hold_as(Some(dimensions));
+    }
+}
+
+/// Whether a check of dimensions compares `held`, of an alternative type, whose
+/// members `compared` have them.
+pub(super) fn compares(held: &Value, compared: &[Type]) -> bool {
+    compared
+        .iter()
+        .any(|member| holds_member(held, member, true))
+}
 
 /// A declared dimension as a length.
 pub(super) fn dimension(held: Option<&Value>, span: Span) -> Result<usize, Diagnostic> {
@@ -113,24 +158,36 @@ pub(super) fn check_rows(ty: &Type, rows: &[Value], span: Span) -> Result<(), Di
         .try_for_each(|row| check_declared(row, &declared, span))
 }
 
-/// Whether `held`, the content of an alternative, is its vector of `rank`
-/// dimensions with this `member_code`.
-pub(super) fn holds_member(held: &Value, member: u32, rank: usize) -> bool {
-    let Value::Vector(_) = held else {
+/// Whether `held`, a value of an alternative type, is its vector `member`. The IR
+/// states the member where the elements do not tell it.
+pub(super) fn holds_member(held: &Value, member: &Type, told_apart: bool) -> bool {
+    let (Value::Vector(items), Type::Vector { dimensions, .. }) = (held, member) else {
         return false;
     };
+    let is_other = |stated: &[Dimension]| {
+        stated.len() != dimensions.len()
+            || (stated.iter().zip(dimensions)).any(|(held, own)| held.fixed() != own.fixed())
+    };
+    if told_apart && items.held_as().is_some_and(is_other) {
+        return false;
+    }
+    let rank = dimensions.len();
+    let member = member_code(member).map(element_part);
     let mut leaf = held;
     let mut depth = 0;
     while let Value::Vector(rows) = leaf {
         depth += 1;
         let Some(row) = rows.first() else {
-            return depth <= rank && rows.member().is_none_or(|held| held == member);
+            return depth <= rank
+                && rows
+                    .member()
+                    .map(element_part)
+                    .is_none_or(|held| Some(held) == member);
         };
         leaf = row;
     }
     depth == rank
-        && element_type(leaf)
-            .is_none_or(|element| crate::compare::vector_code(element) == Some(member))
+        && element_type(leaf).is_none_or(|element| crate::compare::vector_code(element) == member)
 }
 
 /// A type with the `member_code` of `value`; `None` where a value does not

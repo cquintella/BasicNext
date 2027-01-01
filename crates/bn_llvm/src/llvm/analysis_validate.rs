@@ -375,7 +375,7 @@ pub(crate) fn validate_instruction(
                     .iter()
                     .all(|dimension| values.get(dimension).and_then(llvm_type).is_some())
         }
-        Instruction::EnsureClass { .. } => true,
+        Instruction::EnsureClass { .. } | Instruction::HoldMember { .. } => true,
         Instruction::Member {
             object, member, ty, ..
         } => {
@@ -626,6 +626,13 @@ pub(crate) fn binary_supported(
             result_llvm == LlvmType::I1
                 && (crate::alternative_equality::compares_identity(module, left, right)
                     || crate::alternative_equality::has_member_equality(left, right))
+        }
+        "Assign" | "NotEqual" if crate::binary::compared_vector(left, right).is_some() => {
+            result_llvm == LlvmType::I1
+                && [left, right].into_iter().all(|ty| {
+                    matches!(ty, Type::Vector { .. })
+                        || crate::general_alternative::general_alternative(ty).is_some()
+                })
         }
         "Equal" | "Assign" | "NotEqual"
             if matches!(left_llvm, LlvmType::Struct(_))

@@ -16,6 +16,7 @@ use crate::{
     },
     layout::{handle_result_ty, is_struct_type, vector_ty},
 };
+use bn_types::alternatives::is_compared_as_vector;
 use runtime_abi::{STR_CMP, STR_EQ};
 
 #[path = "composite_compare.rs"]
@@ -23,6 +24,15 @@ mod composite_compare;
 pub(crate) use composite_compare::{
     common_type, emit_member_equality, emit_value_compare, needs_memcmp,
 };
+
+/// The vector type as which `=` compares an alternative of vectors with a value of
+/// that type.
+pub(crate) fn compared_vector<'a>(left: &'a Type, right: &'a Type) -> Option<&'a Type> {
+    if is_compared_as_vector(left, right) {
+        return Some(right);
+    }
+    is_compared_as_vector(right, left).then_some(left)
+}
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn emit_runtime_binary(
@@ -76,6 +86,22 @@ pub(crate) fn emit_runtime_binary(
             left_ty,
             payload_ty,
             false,
+        );
+        return;
+    }
+    if let Some(vector) = compared_vector(left_ty, right_ty) {
+        let operands = (
+            coerce_to_type(text, module, left, left_ty, vector),
+            coerce_to_type(text, module, right, right_ty, vector),
+        );
+        composite_compare::emit_vector_compare(
+            text,
+            module,
+            destination,
+            operator,
+            operands,
+            vector,
+            state,
         );
         return;
     }
@@ -212,8 +238,7 @@ pub(crate) fn emit_runtime_binary(
                 module,
                 destination,
                 operator,
-                left,
-                right,
+                (value_reg(left), value_reg(right)),
                 &composite_compare::common_type(left_ty, right_ty),
                 state,
             );

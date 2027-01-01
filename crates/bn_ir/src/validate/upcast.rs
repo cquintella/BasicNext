@@ -237,6 +237,13 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                 && bn_types::dimensions_accept(expected_dimensions, actual_dimensions)
         )
         || function_types_compatible(actual, expected)
+        // Every member is accepted (0.7.md, "Alternative types: identity and
+        // assignment", rule 4).
+        || matches!(
+            (actual, expected),
+            (Type::Alternative(options), Type::Vector { .. })
+                if options.iter().all(|option| types_compatible(option, expected))
+        )
         || matches!(
             (actual, expected),
             (

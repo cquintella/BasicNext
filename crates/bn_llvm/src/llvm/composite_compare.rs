@@ -231,15 +231,12 @@ pub(crate) fn emit_vector_compare(
     module: &Module,
     destination: ValueId,
     operator: &str,
-    left: ValueId,
-    right: ValueId,
+    (left_op, right_op): (O, O),
     ty: &Type,
     state: &mut EmissionState,
 ) {
     let tag = text.fresh_tag();
     let dest_str = format!("v{}", destination.0);
-    let left_op = O::reg(format!("v{}", left.0));
-    let right_op = O::reg(format!("v{}", right.0));
     let eq_dest = format!("veq{tag}");
     emit_vector_operands_compare(text, module, &eq_dest, ty, left_op, right_op, state);
     if matches!(operator, "NotEqual") {

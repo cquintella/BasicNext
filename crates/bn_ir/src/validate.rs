@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use bn_types::{IntegerType, Type};
+use bn_types::{IntegerType, Type, alternatives::options};
 
 use super::{Diagnostic, Module, Terminator, invalid_ir};
 
@@ -31,9 +31,10 @@ use fields::{
     validate_resolved_field_path,
 };
 use index::{index_result_matches, indexed_store_matches};
+use operands::instruction_defines;
 pub use operands::instruction_result;
+pub(crate) use operands::instruction_type;
 pub use operands::instruction_uses;
-use operands::{instruction_defines, instruction_type};
 pub use ownership::{OwnedValues, defined_value_types, yields_new_string};
 use type_classes::{
     contains_named_type, is_boolean_type, is_float_type, is_integer_pair, is_integer_type,
@@ -360,20 +361,22 @@ fn validate_instruction_types(
         }
         super::Instruction::CheckDimensions {
             vector,
-            member,
+            members,
             dimensions,
             ..
         } if dimensions
             .iter()
             .any(|value| !is_integer(value_types.get(value)))
             || dimensions.is_empty()
-            || match value_types.get(vector) {
-                Some(Type::Vector {
-                    dimensions: held, ..
-                }) => held.len() != dimensions.len(),
-                Some(_) => member.is_none(),
-                None => true,
-            } =>
+            || value_types.get(vector).is_none_or(|held| {
+                let compared = members.as_deref().unwrap_or_else(|| options(held));
+                !compared.iter().all(|member| {
+                    matches!(
+                        member,
+                        Type::Vector { dimensions: held, .. } if held.len() == dimensions.len()
+                    )
+                })
+            }) =>
         {
             return Err(invalid_ir(
                 bn_catalog::text("frontend", "ir.checked_dimensions"),

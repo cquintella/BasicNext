@@ -584,6 +584,21 @@ pub(crate) fn general_layout() -> LlvmType {
     LlvmType::struct_of([LlvmType::I32, LlvmType::Ptr, LlvmType::I64])
 }
 
+/// Whether two vectors have different elements of one code, as two classes have:
+/// the code then does not tell which of them takes the vector of a subclass.
+fn shares_element_code(members: &[Type]) -> bool {
+    let element = |member: &Type| match member {
+        Type::Vector { element, .. } => Some((member_code(element), element.clone())),
+        _ => None,
+    };
+    let elements: Vec<_> = members.iter().filter_map(element).collect();
+    elements.iter().enumerate().any(|(index, (code, element))| {
+        elements[index + 1..]
+            .iter()
+            .any(|(other_code, other)| code == other_code && element != other)
+    })
+}
+
 /// Whether the general layout can distinguish and store each member.
 /// Function values share a tag and compare by address.
 pub(crate) fn general_members(members: &[Type]) -> bool {
@@ -605,6 +620,7 @@ pub(crate) fn general_members(members: &[Type]) -> bool {
     let input_result =
         members.len() == 2 && members.contains(&Type::String) && members.contains(&Type::EndOfFile);
     distinct
+        && !shares_element_code(members)
         && !input_result
         && members.iter().all(|member| {
             stage_one_member(member)

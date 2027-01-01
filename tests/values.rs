@@ -29,6 +29,8 @@ mod arc_differential;
 mod heap;
 #[path = "values/ownership_matrix.rs"]
 mod ownership_matrix;
+#[path = "values/same_element_storage.rs"]
+mod same_element_storage;
 #[path = "values/string_region.rs"]
 mod string_region;
 #[path = "values/value_matrix.rs"]

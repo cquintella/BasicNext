@@ -66,6 +66,7 @@ fn instruction_kind_name(instruction: &Instruction) -> &'static str {
         Instruction::SetMember { .. } => "SetMember",
         Instruction::SetField { .. } => "SetField",
         Instruction::CheckDimensions { .. } => "CheckDimensions",
+        Instruction::HoldMember { .. } => "HoldMember",
         Instruction::EnsureClass { .. } => "EnsureClass",
         Instruction::LoadStatic { .. } => "LoadStatic",
         Instruction::StoreStatic { .. } => "StoreStatic",

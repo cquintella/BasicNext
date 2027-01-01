@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 
 use bn_source::Span;
+use bn_types::alternatives::is_compared_as_vector;
 use bn_types::{Type, class_model::ClassModel};
 
 /// Typed unary IR operator.
@@ -74,10 +75,14 @@ pub enum BinaryOp {
 
 impl BinaryOp {
     /// The operator for operands of the types `left` and `right`: equality with
-    /// an alternative type also compares the members held.
+    /// an alternative type also compares the members held, unless the
+    /// alternative is stored as the vector on the other side.
     #[must_use]
-    pub const fn between(self, left: &Type, right: &Type) -> Self {
-        let member = matches!(left, Type::Alternative(_)) || matches!(right, Type::Alternative(_));
+    pub fn between(self, left: &Type, right: &Type) -> Self {
+        let is_alternative = |ty: &Type| matches!(ty, Type::Alternative(_));
+        let member = (is_alternative(left) || is_alternative(right))
+            && !is_compared_as_vector(left, right)
+            && !is_compared_as_vector(right, left);
         match self {
             Self::Assign if member => Self::MemberEqual,
             Self::NotEqual if member => Self::MemberNotEqual,
@@ -691,14 +696,23 @@ pub enum Instruction {
         ty: Type,
         span: Span,
     },
+    /// States that `value`, of the type `from`, goes where the alternative `to` is
+    /// declared, as the vector of it that `bn_types::alternatives::member_taking`
+    /// gives. The validation adds it (`held_members`); the value does not change.
+    HoldMember {
+        value: ValueId,
+        from: Box<Type>,
+        to: Box<Type>,
+        span: Span,
+    },
     /// Stops with `VECTOR_LENGTH_MISMATCH` unless `vector` has these
     /// `dimensions`, one for each it was declared with; one that is negative or
     /// above `INTEGER` stops as it does in a `Default`.
     CheckDimensions {
         vector: ValueId,
-        /// The `member_code` of the vector that an alternative declares with
-        /// these dimensions: any other content of `vector` has none to compare.
-        member: Option<u32>,
+        /// Of an alternative, the members that have these dimensions to compare:
+        /// any other content has none. `None` compares whatever `vector` is.
+        members: Option<Box<[Type]>>,
         dimensions: Box<[ValueId]>,
         /// The local these dimensions are declared for, in its declaration; a
         /// session carries them to its later turns.
@@ -764,6 +778,7 @@ impl Instruction {
             | Self::SetField { span, .. }
             | Self::EnsureClass { span, .. }
             | Self::CheckDimensions { span, .. }
+            | Self::HoldMember { span, .. }
             | Self::LoadStatic { span, .. }
             | Self::StoreStatic { span, .. } => *span,
         }
@@ -811,7 +826,8 @@ impl Instruction {
             | Self::Beep { .. }
             | Self::Release { .. }
             | Self::EnsureClass { .. }
-            | Self::CheckDimensions { .. } => None,
+            | Self::CheckDimensions { .. }
+            | Self::HoldMember { .. } => None,
         }
     }
 }

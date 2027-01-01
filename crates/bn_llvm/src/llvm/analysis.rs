@@ -466,6 +466,7 @@ pub(crate) fn analyze_function<'a>(
                 }
                 Instruction::EnsureClass { .. }
                 | Instruction::CheckDimensions { .. }
+                | Instruction::HoldMember { .. }
                 | Instruction::EndBinding { .. }
                 | Instruction::RunAs { .. } => {}
                 Instruction::SetIndex { symbol, ty, .. } => {

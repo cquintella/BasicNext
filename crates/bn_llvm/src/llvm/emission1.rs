@@ -380,12 +380,20 @@ pub(crate) fn lower_scalar_instruction(
         },
         Instruction::CheckDimensions {
             vector,
-            member,
+            members,
             dimensions,
             ..
         } => emission1_dynamic::lower_check_dimensions(
-            text, analysis, block_id, *vector, *member, dimensions, state,
+            text,
+            analysis,
+            block_id,
+            *vector,
+            members.as_deref(),
+            dimensions,
+            state,
         ),
+        // The conversion to the alternative writes the tag of the member.
+        Instruction::HoldMember { .. } => {}
         Instruction::Store {
             symbol,
             value,
@@ -565,15 +573,19 @@ pub(crate) fn lower_scalar_instruction(
             source,
             ty,
             ..
-        } if vectors::is_dynamic_vector(ty) => emission1_dynamic::lower_dynamic_copy(
-            text,
-            module,
-            block_id,
-            &destination.0.to_string(),
-            &O::reg(format!("v{}", source.0)),
-            ty,
-            state,
-        ),
+        } if vectors::is_dynamic_vector(ty) => {
+            let from = analysis.values.get(source).expect("validated copy source");
+            let held = crate::helpers::coerce_to_type(text, module, *source, from, ty);
+            emission1_dynamic::lower_dynamic_copy(
+                text,
+                module,
+                block_id,
+                &destination.0.to_string(),
+                &held,
+                ty,
+                state,
+            );
+        }
         Instruction::Copy {
             destination,
             source,

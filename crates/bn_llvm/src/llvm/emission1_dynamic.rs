@@ -126,7 +126,7 @@ pub(crate) fn lower_check_dimensions(
     analysis: &LoweringAnalysis<'_>,
     block_id: BlockId,
     vector: ValueId,
-    member: Option<u32>,
+    members: Option<&[Type]>,
     declared: &[ValueId],
     state: &mut EmissionState,
 ) {
@@ -137,7 +137,8 @@ pub(crate) fn lower_check_dimensions(
             emit_length(text, analysis, block_id, &tag, *id, state)
         })
         .collect();
-    let Some((held, holds)) = dynamic_buffers::emit_compared(text, analysis, vector, member) else {
+    let Some((held, holds)) = dynamic_buffers::emit_compared(text, analysis, vector, members)
+    else {
         return;
     };
     let held = Dimensions::of(text, &held, lengths.len());

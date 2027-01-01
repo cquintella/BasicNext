@@ -12,7 +12,8 @@ use bn_types::alternatives::member_code;
 
 use crate::general_alternative::{general_alternative, layout};
 use crate::ir::{
-    CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmModule, LlvmOperand as O, LlvmType as T,
+    BinaryOp, CastOp, ICmpCond, InstSink as _, LlvmInst as I, LlvmModule, LlvmOperand as O,
+    LlvmType as T,
 };
 use crate::layout::{struct_owner, vector_ty};
 use crate::{EmissionState, LoweringAnalysis, emission1_dynamic, struct_elements, vectors};
@@ -186,18 +187,25 @@ pub(crate) fn emit_compared(
     text: &mut LlvmModule,
     analysis: &LoweringAnalysis<'_>,
     value: ValueId,
-    member: Option<u32>,
+    compared: Option<&[Type]>,
 ) -> Option<(O, O)> {
     let held = O::reg(format!("v{}", value.0));
     let ty = analysis.values.get(&value)?;
-    let Some(member) = member else {
-        return Some((held, O::bool(true)));
-    };
     if matches!(ty, Type::Vector { .. }) {
-        return (member_code(ty) == Some(member)).then(|| (held, O::bool(true)));
+        return Some((held, O::bool(true)));
     }
     general_alternative(ty)?;
-    let holds = emit_holds(text, &held, member);
+    let Some(compared) = compared else {
+        return Some((emit_fat(text, &held), O::bool(true)));
+    };
+    let mut holds = O::bool(false);
+    for member in compared {
+        let code = member_code(member)?;
+        let one = emit_holds(text, &held, code);
+        let any = format!("dynaltany{}", text.fresh_tag());
+        text.assign(&any, I::binary(BinaryOp::Or, T::I1, holds, one));
+        holds = O::reg(any);
+    }
     let fat = emit_fat(text, &held);
     let compared = format!("dynaltcompared{}", text.fresh_tag());
     text.assign(

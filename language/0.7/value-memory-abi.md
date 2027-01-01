@@ -81,9 +81,12 @@ In the general layout, a pointer payload (`STRING` buffer, object, `Error` recor
 vector data, STRUCT storage) is in field 1 and a scalar or length payload (`STRING` byte length) in field 2: integers extended
 by their signedness, `FLOAT64` bit-cast, `FLOAT32` extended to `double`,
 `BOOLEAN` as 0 or 1, a vector or string length. `NULL`, `NA` and `EOF` have no payload.
-Member codes depend only on the member, so moving a value between general
-layouts never rewrites its tag; a conversion happens only between a kept
-layout and the general one. Two class members share the object code; `IS`
+Member codes depend only on the member, and the code of a vector includes its
+dimensions: `T[2]`, `T[3]` and `T[2][3]` have three codes, and every dimension
+known only at run time has one. Moving a value between general layouts
+keeps its tag when the destination has the same member. It takes the tag of the
+member that receives it otherwise: a `T[3]` in an alternative whose only vector
+of `T` that takes it is `T[n]`, or a typed pointer in one with `POINTER TO VOID`. Two class members share the object code; `IS`
 compares the class name the object carries, as virtual dispatch does.
 Function members share the function tag and compare by function address.
 

@@ -90,7 +90,36 @@ pub fn same_member(left: &Value, right: &Value) -> bool {
         (Value::Integer(..), Value::Float(..)) | (Value::Float(..), Value::Integer(..)) => false,
         _ => true,
     };
-    same && equals(left, right)
+    same && same_dimensions(left, right) && equals(left, right)
+}
+
+/// Whether two vectors that alternatives hold are of the same member, as far as
+/// the IR states it. A dimension known only at run time is one of its own.
+fn same_dimensions(left: &Value, right: &Value) -> bool {
+    let (Value::Vector(left), Value::Vector(right)) = (left, right) else {
+        return true;
+    };
+    let (Some(left), Some(right)) = (left.held_as(), right.held_as()) else {
+        return true;
+    };
+    left.len() == right.len()
+        && (left.iter().zip(right)).all(|(left, right)| left.fixed() == right.fixed())
+}
+
+/// Whether the member of `dimensions` is one that `test`, a vector type, names:
+/// `[]` takes any dimension, and a length only the one in the type.
+fn names_dimensions(test: &str, dimensions: &[bn_types::Dimension]) -> bool {
+    let mut lengths = test.split('[').skip(1);
+    let named = dimensions.iter().all(|dimension| {
+        lengths.next().is_some_and(|length| {
+            let length = length.trim_end_matches(']');
+            length.is_empty()
+                || dimension
+                    .fixed()
+                    .is_some_and(|held| length.parse() == Ok(held))
+        })
+    });
+    named && lengths.next().is_none()
 }
 
 /// `value IS test`. An object holds a class or interface alternative when its
@@ -113,6 +142,33 @@ pub(super) fn is_value(
 /// `value IS test`, also resolving library module prefixes so a `LibraryHandle`
 /// or library BN class matches interfaces declared in its module.
 pub(super) fn is_value_in_module(
+    value: &Value,
+    test: &str,
+    classes: &ClassModel,
+    library_modules: &HashMap<ModuleId, String>,
+    functions: &[bn_ir::Function],
+    pointer_len: Option<u64>,
+) -> bool {
+    if let Value::Vector(items) = value
+        && test.ends_with(']')
+        && items
+            .held_as()
+            .is_some_and(|dimensions| !names_dimensions(test, dimensions))
+    {
+        return false;
+    }
+    holds_type(
+        value,
+        test,
+        classes,
+        library_modules,
+        functions,
+        pointer_len,
+    )
+}
+
+/// `value IS test` by the value alone, without the member that holds it.
+fn holds_type(
     value: &Value,
     test: &str,
     classes: &ClassModel,
@@ -170,7 +226,7 @@ pub(super) fn is_value_in_module(
             if may_hold_elements(items, &element)
                 && (length.is_empty() || length.parse::<usize>() == Ok(items.len()))
                 && items.iter().all(|item| {
-                    is_value_in_module(item, &element, classes, library_modules, functions, None)
+                    holds_type(item, &element, classes, library_modules, functions, None)
                 }))
         }
         _ => is_opaque_or_object_value(value, test, classes, library_modules, functions),
@@ -187,6 +243,7 @@ fn may_hold_elements(items: &bn_value::Elements, element: &str) -> bool {
     let element = bn_types::scalar_test_type(name).unwrap_or_else(|| Type::Named(name.to_owned()));
     items
         .member()
+        .map(bn_types::alternatives::element_part)
         .is_none_or(|member| Some(member) == vector_code(element))
 }
 
