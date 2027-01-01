@@ -436,6 +436,8 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bn_core_text::lib/bn_core_text::scalar_cursor::tests::a_backward_scan_costs_as_much_as_a_forward_one",
+    "bn_core_text::lib/bn_core_text::scalar_cursor::tests::a_read_before_the_position_walks_back_from_it",
     "bn::test/gates::distribution::distribution_carries_the_license_of_every_locked_package",
     "bn_interp::lib/bn_interp::native_provider::dynamic::tests::an_unsupported_call_shape_is_not_a_descriptor_mismatch",
     "bn::test/programs::unsupported_call_shape::an_unsupported_call_shape_names_the_missing_call_of_bni",

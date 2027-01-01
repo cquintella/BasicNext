@@ -122,9 +122,10 @@ fn time_of_one_read(count: usize) -> Duration {
         .collect();
     let start = Instant::now();
     for index in 0..READS.cast_signed() {
+        let expected = crate::string::pack_utf8(if index % 2 == 0 { 'a' } else { '😀' });
         for text in &texts {
             let read = bn_rt_str_index_utf8(*text, index, std::ptr::null());
-            assert_ne!(read, 0);
+            assert_eq!(read, expected);
         }
     }
     let spent = start.elapsed();

@@ -46,7 +46,8 @@ const MAX_FREED_ERROR_RECORDS: usize = 65_536;
 
 /// How many record addresses, live or freed, fall in each slot. A STRING whose
 /// slot is 0 is no record, which spares its release the lock of the registry.
-/// Written under that lock.
+/// A count goes up under that lock and may go down just after it: for a moment it
+/// can be too high, which costs one lock, and never too low.
 static RECORD_SLOTS: [AtomicU32; RECORD_SLOT_COUNT] =
     [const { AtomicU32::new(0) }; RECORD_SLOT_COUNT];
 const RECORD_SLOT_COUNT: usize = 65_536;

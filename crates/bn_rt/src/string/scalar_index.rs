@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! `text[index]` in time that does not grow with the distance from the start:
-//! each text keeps the position of its last read.
+//! `text[index]` in time that grows with the distance from the last read of the
+//! text, or from its start when that is nearer: each text keeps one position.
 
 use super::{StringPrefix, prefix_of};
 use bn_core_text::scalar_cursor::{ScalarCursor, ScalarCursors};

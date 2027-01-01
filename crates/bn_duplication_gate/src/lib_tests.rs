@@ -186,6 +186,13 @@ fn a_second_count_of_object_references_is_found() {
             )]
         );
     }
+    for evasion in [
+        "fn bump(s: &mut Slot) { s.strong_count = s.strong_count + 1; }\n",
+        "struct Slot { strong_count : usize }\n",
+    ] {
+        let sources = [core.clone(), source("bn_interp", "slot.rs", evasion)];
+        assert_eq!(kinds(&sources).len(), 1, "{evasion}");
+    }
     let rust_arc = "fn held(a: &Arc<u8>) -> bool { Arc::strong_count(a) > 1 }\n";
     assert!(kinds(&[core, source("bn_data", "frame.rs", rust_arc)]).is_empty());
 }
@@ -221,6 +228,14 @@ fn a_second_reader_of_the_host_environment_is_found() {
                 format!("HOST.Env reader: crates/{krate}/src/{file}")
             )]
         );
+    }
+    for evasion in [
+        "use std::env::var_os;\n// HOST.Env.Get\nfn get(name: &str) { var_os(name); }\n",
+        "use std::env::{var};\n// HOST.Env.Get\nfn get(name: &str) { var(name); }\n",
+        "use std::env::*;\n// HOST.Env.Get\nfn get(name: &str) { var(name); }\n",
+    ] {
+        let sources = [core.clone(), source("bn_rt", "other.rs", evasion)];
+        assert_eq!(kinds(&sources).len(), 1, "{evasion}");
     }
     let own_setting = "fn home() { std::env::var_os(\"HOME\"); }\n";
     assert!(kinds(&[core, source("bn_web", "roots.rs", own_setting)]).is_empty());

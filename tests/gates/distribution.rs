@@ -79,8 +79,14 @@ fn registry_packages(lock: &str) -> BTreeSet<String> {
 #[test]
 fn distribution_carries_the_license_of_every_locked_package() {
     let root = &crate::support::gate_root();
-    let locked =
-        registry_packages(&fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock"));
+    let lock = fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock");
+    assert!(
+        !lock
+            .lines()
+            .any(|line| line.starts_with("source = ") && !line.starts_with("source = \"registry+")),
+        "gate rule DISTRIBUTION-LICENSES: a package of a source that is no registry"
+    );
+    let locked = registry_packages(&lock);
     assert!(locked.len() > 50, "the scan of Cargo.lock found too few");
     let texts = fs::read_to_string(root.join("share/bn/licenses/rust-crates.txt"))
         .expect("read the license texts");

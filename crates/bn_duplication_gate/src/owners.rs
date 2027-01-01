@@ -69,6 +69,12 @@ pub const OWNERS: &[Owner] = &[
             "struct ArcCore",
             "fn bn_rt_arc_",
             "strong_count:",
+            "strong_count :",
+            // A field; the method of `Weak` has a parenthesis after the name.
+            ".strong_count ",
+            ".strong_count;",
+            ".strong_count,",
+            ".strong_count)",
             "strong_count +=",
             "strong_count -=",
             "strong +=",
@@ -87,7 +93,8 @@ pub const OWNERS: &[Owner] = &[
         owners: &["bn_host_env"],
         files: &["src/lib.rs"],
         beside: "HOST.Env.",
-        marks: &["env::var(", "env::var_os(", "env::vars(", "env::vars_os("],
+        // The first also finds an import of a reader, the last a use of it.
+        marks: &["env::var", "std::env::{", "std::env::*", "var_os("],
     },
 ];
 

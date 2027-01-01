@@ -48,6 +48,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/bn-licenses.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/texts" "$work/users"
 
+# A package from elsewhere (git) would be left out without a word.
+other=$(tr -d '\r' < "$lock" | grep '^source = ' | grep -v '^source = "registry+' | LC_ALL=C sort -u) || true
+[[ -z $other ]] || fail "$lock has packages of a source that is no registry: $other"
+
 # Every package that a registry serves: "<name> <version>".
 tr -d '\r' < "$lock" | awk -F '"' '
   /^\[\[package\]\]/ { name = version = "" }

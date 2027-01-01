@@ -95,7 +95,8 @@ impl ScalarCursor {
         word & Self::ASCII != 0
     }
 
-    /// Reuse the previous boundary, including for repeated reads.
+    /// Walks to `index` from the previous boundary, or from the start of the
+    /// text when that is nearer.
     pub fn read(&mut self, bytes: &[u8], index: usize) -> Option<char> {
         // Native concatenation can extend an existing allocation in place.
         let ascii = match self.ascii {
@@ -109,9 +110,13 @@ impl ScalarCursor {
         if ascii {
             return bytes.get(index).copied().map(char::from);
         }
-        if index < self.scalar {
+        if index < self.scalar / 2 {
             self.scalar = 0;
             self.byte = 0;
+        }
+        while index < self.scalar {
+            self.byte = previous_boundary(bytes, self.byte)?;
+            self.scalar -= 1;
         }
         let tail = bytes.get(self.byte..)?;
         // A parser often skips punctuation. Do not validate the whole
@@ -125,6 +130,16 @@ impl ScalarCursor {
         self.scalar = index;
         Some(ch)
     }
+}
+
+/// Where the character that ends before `byte` starts; `None` at the start.
+fn previous_boundary(bytes: &[u8], byte: usize) -> Option<usize> {
+    const CONTINUATION_MASK: u8 = 0b1100_0000;
+    const CONTINUATION: u8 = 0b1000_0000;
+    bytes
+        .get(..byte)?
+        .iter()
+        .rposition(|unit| unit & CONTINUATION_MASK != CONTINUATION)
 }
 
 fn scalar_prefix(bytes: &[u8]) -> Option<char> {
