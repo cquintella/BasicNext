@@ -91,6 +91,10 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).replace("\r\n", "\n")
 }
 
+fn text_of(output: &ProcessOutput) -> String {
+    text(&output.stderr)
+}
+
 fn assert_prints(outputs: Vec<(String, ProcessOutput)>, expected: &str) {
     for (how, output) in outputs {
         let stderr = text(&output.stderr);
@@ -268,6 +272,23 @@ CLASS Big EXTENDS Base\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n   
             "in\n",
             "Base.Go",
         ),
+        (
+            "function value",
+            format!(
+                "FUNCTION Big(k AS INTEGER) AS VOID\n{vector}END FUNCTION\n{start}    LET f AS FUNCTION(INTEGER) AS VOID = Big\n    f(1)\n{end}"
+            ),
+            "in\n",
+            "Big",
+        ),
+        (
+            "interface",
+            format!(
+                "INTERFACE Goes\n    FUNCTION Go() AS VOID\nEND INTERFACE
+CLASS Big IMPLEMENTS Goes\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION Go() AS VOID\n{vector}    END FUNCTION\nEND CLASS\n{start}    LET g AS Goes = NEW Big()\n    g.Go()\n{end}"
+            ),
+            "in\n",
+            "Goes.Go",
+        ),
     ]
 }
 
@@ -283,6 +304,88 @@ fn a_frame_that_does_not_fit_stops_wherever_it_is_entered_from() {
             callee,
         );
     }
+}
+
+/// The vectors of the caller count too: each frame fits alone, not both.
+#[test]
+fn a_frame_that_does_not_fit_below_its_caller_stops() {
+    let inner = "FUNCTION Inner(k AS INTEGER) AS INTEGER
+    LET w AS INTEGER[COUNT]
+    FOR i AS INTEGER = 0 TO LEN(w) - 1
+        w[i] = k
+    END FOR
+    RETURN w[0] + w[LEN(w) - 1]
+END FUNCTION
+
+FUNCTION Outer(k AS INTEGER) AS INTEGER
+    LET v AS INTEGER[COUNT]
+    FOR i AS INTEGER = 0 TO LEN(v) - 1
+        v[i] = k
+    END FOR
+    PRINT \"outer\"
+    RETURN CALL(k) + v[0] + v[LEN(v) - 1]
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT Outer(1)
+END FUNCTION
+";
+    let value = "    LET f AS FUNCTION(INTEGER) AS INTEGER = Inner\n    PRINT \"outer\"\n";
+    let named = inner.replace("CALL", "Inner");
+    let through_a_value = inner
+        .replace("    PRINT \"outer\"\n", value)
+        .replace("CALL", "f");
+    for text in [named, through_a_value] {
+        let large = Program::new("large-pair", &text.replace("COUNT", "15000000"));
+        assert_overflows(large.outputs(large.compiled(), None), "outer\n", "Inner");
+        let fits = Program::new("small-pair", &text.replace("COUNT", "7000000"));
+        assert_prints(fits.outputs(fits.compiled(), None), "outer\n4\n");
+    }
+}
+
+/// A call through a `FUNCTION` value checks the stack as one by name does.
+#[test]
+fn a_call_through_a_function_value_stops_in_every_mode() {
+    let text = "FUNCTION Again(n AS INTEGER) AS INTEGER
+    LET f AS FUNCTION(INTEGER) AS INTEGER = Again
+    IF n = 0 THEN
+        RETURN 0
+    END IF
+    RETURN f(n - 1) + 1
+END FUNCTION
+
+ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+    LET f AS FUNCTION(INTEGER) AS INTEGER = Again
+    RETURN f(n)
+END FUNCTION
+
+FUNCTION Try(n AS INTEGER) AS VOID
+    LET task AS Task OR Error = ASYNC(Work, n)
+    IF task IS Error THEN
+        RETURN
+    END IF
+    LET made AS INTEGER OR Error = AWAIT(task, 60000)
+    PRINT made IS Error
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Try(100)
+    Try(1000000000)
+    PRINT Again(100)
+    PRINT Again(1000000000)
+END FUNCTION
+";
+    let program = Program::new("function-value-recursion", text);
+    let outputs = program.outputs(program.every_mode(), Some(SMALL));
+    for (how, output) in &outputs {
+        let stderr = text_of(output);
+        assert_eq!(
+            stderr.matches("Calling Again would exhaust").count(),
+            2,
+            "{how}: {stderr}"
+        );
+    }
+    assert_overflows(outputs, "FALSE\nTRUE\n100\n", "Again");
 }
 
 #[test]

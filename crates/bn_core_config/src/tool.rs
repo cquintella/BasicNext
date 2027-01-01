@@ -49,12 +49,7 @@ impl ConfigDocument {
             return Err(ConfigErrorKind::Legacy(LEGACY_MODULE_PATH, MODULE_PATH));
         }
         // The keys of the registry belong to the program.
-        if root.iter().any(|(name, item)| {
-            name != REGISTRY
-                && item
-                    .as_table_like()
-                    .is_some_and(|table| table.contains_key(MODULE_PATH))
-        }) {
+        if (root.iter()).any(|(name, item)| name != REGISTRY && holds_module_path(item)) {
             return Err(ConfigErrorKind::TopLevel(MODULE_PATH));
         }
         let toolchain = table(root, TOOLCHAIN, TOOLCHAIN)?;
@@ -91,6 +86,26 @@ impl ConfigDocument {
             module_path: directories(Some(root), MODULE_PATH, MODULE_PATH)?,
         })
     }
+}
+
+/// Whether `module_path` is a key of `item`, a table or an array of tables, or of
+/// one inside it. The parser bounds the depth.
+fn holds_module_path(item: &Item) -> bool {
+    if let Some(table) = item.as_table_like() {
+        return table.contains_key(MODULE_PATH)
+            || table.iter().any(|(_, inner)| holds_module_path(inner));
+    }
+    if let Some(tables) = item.as_array_of_tables() {
+        return tables.iter().any(|table| {
+            table.contains_key(MODULE_PATH)
+                || table.iter().any(|(_, inner)| holds_module_path(inner))
+        });
+    }
+    item.as_array().is_some_and(|values| {
+        values
+            .iter()
+            .any(|value| holds_module_path(&Item::Value(value.clone())))
+    })
 }
 
 /// The nonempty string under `name`; `key` names it in an error.

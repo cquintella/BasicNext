@@ -43,6 +43,25 @@ fn bni_help_lists_only_interpreter_commands() {
     assert!(help.contains("--module-path"));
 }
 
+/// A server does not start without the policy it was asked for.
+#[test]
+fn a_server_refuses_a_config_option_that_selects_no_file() {
+    for server in ["dap", "lsp"] {
+        for options in [&["--config"][..], &["--config", "a", "--config", "b"]] {
+            let output = bni()
+                .arg(server)
+                .args(options)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run bni");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(2), "{server} {options:?}");
+            assert!(stderr.contains("--config"), "{server}: {stderr}");
+            assert!(output.stdout.is_empty(), "{server} {options:?}");
+        }
+    }
+}
+
 #[test]
 fn bni_version_matches_the_crate() {
     let output = bni().arg("--version").output().expect("run bni --version");

@@ -181,7 +181,7 @@ entry:
   store ptr %argv, ptr @.bn_argv
 {windows_binary_stdio}  %bn_policy_status = call i32 @bn_rt_policy_init(i32 1, i64 0)
   call void @bn_rt_policy_check(i32 %bn_policy_status)
-  %frame = call ptr @llvm.frameaddress.p0(i32 0)
+  %frame = call ptr @llvm.stacksave.p0()
   %over = call i32 @bn_rt_stack_check(ptr %frame, i64 0)
   %exhausted = icmp ne i32 %over, 0
   br i1 %exhausted, label %refused, label %fits

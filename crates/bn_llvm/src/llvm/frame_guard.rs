@@ -5,7 +5,7 @@
 
 //! The stack check of the functions no BN call enters (0.7.md, "Program
 //! stack"): `Start`, a task, a callback, a `DESTRUCTOR`, the initialiser of a
-//! class and the default of a `STRUCT`. A BN call checks the frame of its callee
+//! class, the default of a `STRUCT` and what a `FUNCTION` value names. A BN call checks the frame of its callee
 //! itself (`traps::emit_stack_check`); these are entered through a small
 //! function that makes the same check before the large frame exists.
 
@@ -27,6 +27,7 @@ pub(crate) fn is_guarded(function: &Function, runs: &RunEntries) -> bool {
         FunctionKind::Entry | FunctionKind::Destructor | FunctionKind::Init | FunctionKind::Default
     ) || runs.tasks.contains(&function.name)
         || runs.callbacks.contains(&function.name)
+        || runs.values.contains(&function.name)
 }
 
 /// The functions a BN call of `target` may run.
@@ -65,8 +66,8 @@ pub(crate) fn emit(
         crate::functions::emit_program_setup(text, module, policy);
     }
     let body = crate::names::llvm_function_symbol(&function.name);
-    let address = runtime_abi::frame_address().name;
-    text.assign("frame", I::call(T::Ptr, address, vec![(T::I32, O::int(0))]));
+    let pointer = runtime_abi::stack_pointer().name;
+    text.assign("frame", I::call(T::Ptr, pointer, Vec::new()));
     text.stack_check("over", O::reg("frame"), vec![body.clone()]);
     let exhausted = I::icmp(ICmpCond::Ne, T::I32, O::reg("over"), O::int(0));
     text.assign("exhausted", exhausted);

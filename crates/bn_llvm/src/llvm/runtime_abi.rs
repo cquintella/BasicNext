@@ -302,13 +302,13 @@ pub(crate) fn memmove() -> Intrinsic {
     }
 }
 
-/// `llvm.frameaddress.p0`: the current frame, for the stack check.
-pub(crate) fn frame_address() -> Intrinsic {
-    let params = vec![LlvmType::I32];
+/// `llvm.stacksave.p0`: the end of the stack in use, below the vectors of the
+/// current frame, for the stack check. (`llvm.frameaddress` is above them.)
+pub(crate) fn stack_pointer() -> Intrinsic {
     Intrinsic {
-        name: "llvm.frameaddress.p0",
+        name: "llvm.stacksave.p0",
         ret: LlvmType::Ptr,
-        params,
+        params: Vec::new(),
     }
 }
 

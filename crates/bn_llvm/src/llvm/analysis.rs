@@ -159,7 +159,7 @@ pub(crate) fn analyze_function<'a>(
                             || crate::analysis_calls::interface_call_targets(module, name).is_some()
                         {
                             uses_bn_rt = true;
-                            intrinsics.insert(crate::runtime_abi::frame_address());
+                            intrinsics.insert(crate::runtime_abi::stack_pointer());
                         }
                         if matches!(name.as_str(), "HOST.Random.Random" | "HOST.Random.Seed") {
                             uses_bn_rt = true;
@@ -689,8 +689,14 @@ pub(crate) fn analyze_function<'a>(
             }
             _ => false,
         });
+    let function_values = super::call_emission::function_values(function)
+        .into_iter()
+        .filter(|(_, name)| module.functions.iter().any(|known| known.name == *name))
+        .map(|(value, _)| value)
+        .collect();
     Ok(LoweringAnalysis {
         module,
+        function_values,
         values,
         symbols,
         functions,

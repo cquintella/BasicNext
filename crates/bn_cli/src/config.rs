@@ -2,7 +2,7 @@
 //! contributes to the common options; CLI flags override every value.
 
 use std::{
-    fs::File,
+    fs::OpenOptions,
     path::{Path, PathBuf},
 };
 
@@ -21,7 +21,11 @@ pub fn select_from_arguments(arguments: &[String]) {
 }
 
 /// The file `--config` names, before `--`.
-pub(crate) fn config_path_from_arguments(arguments: &[String]) -> Result<Option<PathBuf>, String> {
+///
+/// # Errors
+///
+/// The option has no value, or is there twice.
+pub fn config_path_from_arguments(arguments: &[String]) -> Result<Option<PathBuf>, String> {
     let mut config_path = None;
     let mut index = 0;
     while index < arguments.len() {
@@ -84,11 +88,17 @@ pub(crate) fn configured_settings(path: Option<&Path>) -> Result<ConfiguredSetti
 
 fn read_settings(path: &Path) -> Result<bn_core_config::ToolSettings, ConfigError> {
     let invalid = |kind| ConfigError::new(path.to_owned(), kind);
-    // Opening a FIFO would wait for its writer.
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return Err(invalid(ConfigErrorKind::Read));
-    }
-    let file = File::open(path).map_err(|_| invalid(ConfigErrorKind::Read))?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Opening a FIFO would wait for its writer; the kind of the open file, not
+    // of its path, then refuses it.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options
+        .open(path)
+        .ok()
+        .filter(|file| file.metadata().is_ok_and(|metadata| metadata.is_file()))
+        .ok_or_else(|| invalid(ConfigErrorKind::Read))?;
     ConfigDocument::read(file)
         .and_then(|document| document.tool_settings())
         .map_err(invalid)

@@ -111,6 +111,18 @@ fn unknown_misplaced_former_and_repeated_keys_are_refused() {
             ConfigErrorKind::TopLevel(MODULE_PATH),
         ),
         (
+            "[host.exec]\nmodule_path = []",
+            ConfigErrorKind::TopLevel(MODULE_PATH),
+        ),
+        (
+            "[[extra]]\nother = 1\n[[extra]]\nmodule_path = []",
+            ConfigErrorKind::TopLevel(MODULE_PATH),
+        ),
+        (
+            "extra = [1, { inner = { module_path = [] } }]",
+            ConfigErrorKind::TopLevel(MODULE_PATH),
+        ),
+        (
             "module-path = ['vendor']",
             ConfigErrorKind::Legacy(LEGACY_MODULE_PATH, MODULE_PATH),
         ),

@@ -79,7 +79,11 @@ pub(crate) fn lower_scalar_instruction(
                     .iter()
                     .any(|function| function.name == *name)
                 {
-                    let symbol = llvm_function_symbol(name);
+                    let symbol = if analysis.function_values.contains(destination) {
+                        crate::frame_guard::symbol(name)
+                    } else {
+                        llvm_function_symbol(name)
+                    };
                     let select = I::select(O::bool(true), T::Ptr, O::global(symbol), O::null());
                     text.assign(format!("v{}", destination.0), select);
                 }

@@ -76,6 +76,9 @@ pub(crate) struct LoweringAnalysis<'a> {
     values: HashMap<ValueId, Type>,
     symbols: HashMap<SymbolId, Type>,
     functions: HashMap<ValueId, &'a str>,
+    /// The constants of `functions` used as `FUNCTION` values, not only called by
+    /// their name.
+    function_values: HashSet<ValueId>,
     strings: Vec<(ValueId, String)>,
     input_count: usize,
     released_symbols: HashSet<SymbolId>,

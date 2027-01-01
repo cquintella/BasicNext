@@ -700,11 +700,7 @@ pub(crate) fn emit_stack_check(
     let frame = format!("stkframe{n}");
     text.assign(
         &frame,
-        I::call(
-            T::Ptr,
-            crate::runtime_abi::frame_address().name,
-            vec![(T::I32, O::int(0))],
-        ),
+        I::call(T::Ptr, crate::runtime_abi::stack_pointer().name, Vec::new()),
     );
     let check = format!("stkover{n}");
     text.stack_check(&check, O::reg(&frame), entered);
