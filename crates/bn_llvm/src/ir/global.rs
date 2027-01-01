@@ -72,6 +72,22 @@ impl LlvmGlobal {
         }
     }
 
+    /// A private constant whose address says nothing: LLVM may join it with an
+    /// equal one.
+    #[must_use]
+    pub(crate) fn private_constant(
+        name: impl Into<String>,
+        ty: LlvmType,
+        init: LlvmOperand,
+    ) -> Self {
+        Self {
+            linkage: Linkage::Private,
+            unnamed_addr: true,
+            constant: true,
+            ..Self::variable(name, ty, init)
+        }
+    }
+
     /// A private C string constant: `private [unnamed_addr] constant
     /// [N x i8] c"..."`, the bytes ending with their NUL.
     #[must_use]

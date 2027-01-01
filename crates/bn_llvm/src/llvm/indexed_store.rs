@@ -158,7 +158,7 @@ fn emit_element_store(
     } else if let Some(owner) = struct_owner(module, elem_ty) {
         let dest = format!("{prefix}elemptr{tag}");
         text.assign(dest.clone(), I::load(T::Ptr, slot));
-        vectors::emit_struct_replacement(
+        members::emit_struct_replacement(
             text,
             module,
             &owner,

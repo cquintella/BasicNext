@@ -9,7 +9,7 @@ use crate::names::value_reg as v;
 pub(crate) fn lower_value_emission(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
-    _function: &Function,
+    function: &Function,
     block_id: BlockId,
     instruction: &Instruction,
     analysis: &LoweringAnalysis<'_>,
@@ -132,7 +132,7 @@ pub(crate) fn lower_value_emission(
                 let rank = dimensions.len() - 1;
                 crate::dynamic_shapes::emit_same_rows(text, block_id, elements, rank, state);
             }
-            emit_vector(text, module, *destination, elements, ty, analysis);
+            emit_vector(text, module, function, *destination, elements, ty, analysis);
         }
         Instruction::Allocate {
             destination,

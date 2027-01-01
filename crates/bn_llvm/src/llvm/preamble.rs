@@ -62,6 +62,7 @@ pub(crate) fn emit_preamble(
             let global = string_global(&function.name, value.0);
             text.global(LlvmGlobal::string_literal(global, string, false));
         }
+        analysis.constant_literals.define(text, &function.name);
         intrinsics.extend(analysis.intrinsics.iter().cloned());
     }
     if uses_input {

@@ -80,6 +80,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     /// their name.
     function_values: HashSet<ValueId>,
     strings: Vec<(ValueId, String)>,
+    constant_literals: vector_literals::ConstantLiterals,
     input_count: usize,
     released_symbols: HashSet<SymbolId>,
     /// Calls whose STRUCT result is written into storage of this frame
@@ -666,10 +667,18 @@ use host_results::{
 #[path = "llvm/vectors.rs"]
 mod vectors;
 use vectors::{
-    emit_allocate, emit_free_vector_buffer, emit_is, emit_member, emit_optional_float_default,
-    emit_set_member, emit_store_object_class, emit_vector, emit_vector_index, emit_vector_length,
-    extract_optional_float,
+    emit_free_vector_buffer, emit_is, emit_optional_float_default, emit_vector_index,
+    emit_vector_length, extract_optional_float,
 };
+#[path = "llvm/vector_literals.rs"]
+mod vector_literals;
+use vector_literals::emit_vector;
+#[path = "llvm/allocation.rs"]
+mod allocation;
+use allocation::emit_allocate;
+#[path = "llvm/members.rs"]
+mod members;
+use members::{emit_member, emit_set_member, emit_store_object_class};
 #[path = "llvm/indexed_store.rs"]
 mod indexed_store;
 #[path = "llvm/struct_elements.rs"]

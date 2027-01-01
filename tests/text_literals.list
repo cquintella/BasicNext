@@ -1406,6 +1406,8 @@ crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.TCPStream
 crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPPacket
 crates/bn_llvm/src/llvm/layout.rs	identifier	HOST.Net.UDPSocket
 crates/bn_llvm/src/llvm/load_emission.rs	prose	binding was released
+crates/bn_llvm/src/llvm/members.rs	prose	binding was released
+crates/bn_llvm/src/llvm/members.rs	prose	validated scalar vector field element
 crates/bn_llvm/src/llvm/power_shift.rs	prose	integer LLVM type
 crates/bn_llvm/src/llvm/power_shift.rs	prose	validated float power type
 crates/bn_llvm/src/llvm/preamble.rs	prose	validated ASYNC return type
@@ -1564,9 +1566,7 @@ crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPListener
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPStream
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPPacket
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPSocket
-crates/bn_llvm/src/llvm/vectors.rs	prose	binding was released
-crates/bn_llvm/src/llvm/vectors.rs	prose	validated scalar vector field element
-crates/bn_llvm/src/llvm/vectors.rs	prose	validated vector type
+crates/bn_llvm/src/llvm/vector_literals.rs	prose	validated vector type
 crates/bn_lsp/src/lib.rs	prose	LSP I/O thread failed: {error:?}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize read failed: {error}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize response failed: {error}

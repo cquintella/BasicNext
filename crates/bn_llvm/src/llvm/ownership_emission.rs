@@ -318,7 +318,7 @@ pub(crate) fn lower_ownership_emission(
             let llvm_ty = llvm_type(ty).expect("validated field type");
             let value_op = coerce_to_type(text, module, *value, value_ty, ty);
             if let Some(owner) = struct_owner(module, ty) {
-                vectors::emit_struct_replacement(
+                members::emit_struct_replacement(
                     text, module, &owner, fieldptr, value_op, *previous, state,
                 );
             } else {
@@ -338,7 +338,7 @@ pub(crate) fn lower_ownership_emission(
                         previous.is_some(),
                     );
                 } else if matches!(ty, Type::Vector { .. }) {
-                    vectors::emit_vector_field_store(
+                    members::emit_vector_field_store(
                         text,
                         module,
                         fieldptr,

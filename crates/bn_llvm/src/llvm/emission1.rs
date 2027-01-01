@@ -37,6 +37,9 @@ pub(crate) fn lower_scalar_instruction(
         return Ok(());
     }
     match instruction {
+        // A constant of the program holds it with the other elements of its literal.
+        Instruction::Constant { destination, .. } | Instruction::Unary { destination, .. }
+            if analysis.constant_literals.holds(*destination) => {}
         Instruction::Constant {
             destination,
             value,
@@ -437,7 +440,7 @@ pub(crate) fn lower_scalar_instruction(
                 // (`functions.rs`); a store copies the value into it, so a loop
                 // never grows the stack.
                 let storage = format!("structslot{}", symbols[symbol]);
-                vectors::emit_struct_replacement(
+                members::emit_struct_replacement(
                     text,
                     module,
                     &owner,

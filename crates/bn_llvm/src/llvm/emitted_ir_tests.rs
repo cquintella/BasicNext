@@ -350,3 +350,69 @@ END FUNCTION
         "expected overflow fallback u64::MAX in copy witness:\n{rendered}"
     );
 }
+
+/// A program that prints an element of a literal of `count` integers.
+fn literal_of(count: usize) -> String {
+    let elements: Vec<String> = (0..count).map(|value| value.to_string()).collect();
+    format!(
+        "FUNCTION Start() AS VOID\n    LET v AS INTEGER[{count}] = [{}]\n    PRINT v[1]\nEND FUNCTION\n",
+        elements.join(", ")
+    )
+}
+
+/// An instruction for each element makes clang take minutes over a long
+/// literal: the elements are one constant, whatever their number.
+#[test]
+fn constant_literal_has_the_same_instructions_for_any_length() {
+    let instructions = |count: usize| {
+        let ir = verified_ir(&literal_of(count));
+        assert!(ir.contains("private unnamed_addr constant"), "{ir}");
+        ir.lines().filter(|line| line.starts_with("  ")).count()
+    };
+    assert_eq!(instructions(4), instructions(4000));
+}
+
+#[test]
+fn constant_literal_holds_each_scalar_as_its_element_type() {
+    let ir = verified_ir(
+        "FUNCTION Start() AS VOID
+    LET a AS INT16[2] = [11, -22]
+    LET b AS BYTE[2] = [255, 1]
+    LET c AS BOOLEAN[2] = [TRUE, FALSE]
+    LET d AS FLOAT32[2] = [1.5, -0.0]
+    LET e AS INTEGER[2][2] = [[1, 2], [3, 4]]
+    PRINT a, b, c, d, e
+END FUNCTION
+",
+    );
+    for constant in [
+        "constant [2 x i16] [i16 11, i16 -22]",
+        "constant [2 x i8] [i8 -1, i8 1]",
+        "constant [2 x i1] [i1 true, i1 false]",
+        "constant [2 x i32] [i32 1, i32 2]",
+        "constant [2 x i32] [i32 3, i32 4]",
+    ] {
+        assert!(ir.contains(constant), "{constant}:\n{ir}");
+    }
+    assert!(
+        ir.contains("constant [2 x float] [float 1.5, float -0.0]"),
+        "{ir}"
+    );
+}
+
+/// An element that runs code keeps its place among the others.
+#[test]
+fn constant_literal_leaves_a_computed_element_to_its_instructions() {
+    let ir = verified_ir(
+        "FUNCTION Two() AS INTEGER
+    RETURN 2
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    LET v AS INTEGER[3] = [1, Two(), 3]
+    PRINT v
+END FUNCTION
+",
+    );
+    assert!(!ir.contains("@.bn_literal_"), "{ir}");
+}
