@@ -285,6 +285,11 @@ pub(crate) fn validate_instruction(
                 .get(symbol)
                 .is_some_and(|container| match container {
                     Type::Vector { .. } => vector_store_supported(container, indices.len(), ty),
+                    _ if !crate::layout::general_vector_members(container, indices.len(), ty)
+                        .is_empty() =>
+                    {
+                        true
+                    }
                     _ => {
                         indices.len() == 1
                             && (is_native_pointer(container)
@@ -708,7 +713,7 @@ fn dynamic_copy_supported(module: &Module, ty: &Type) -> bool {
 
 /// Whether a store of `stored` through `count` indices into the vector
 /// `container` has a native form: an element, or a part of fewer dimensions.
-fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
+pub(crate) fn vector_store_supported(container: &Type, count: usize, stored: &Type) -> bool {
     let Type::Vector {
         element,
         dimensions,

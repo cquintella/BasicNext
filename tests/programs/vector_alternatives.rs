@@ -256,3 +256,157 @@ PRINT held",
         "VECTOR_LENGTH_MISMATCH",
     );
 }
+
+/// An element written through the test of an alternative is that of the
+/// binding, and not of the vector the alternative was made from.
+#[test]
+fn a_narrowed_element_is_written_at_any_dimension() {
+    prints(
+        "narrowed-element",
+        "",
+        "LET a AS INTEGER[2] = [1, 2]
+LET fixed AS INTEGER[2] OR NULL = a
+IF fixed IS INTEGER[2] THEN
+    fixed[0] = 99
+    PRINT fixed[0], fixed[1], a[0]
+END IF
+LET b AS INTEGER[m + 1] = [1, 2, 3]
+LET computed AS INTEGER[m + 1] OR NULL = b
+IF computed IS INTEGER[] THEN
+    computed[1] = 50
+    PRINT computed[1], b[1], LEN(computed)
+END IF
+LET c AS INTEGER[2][2] = [[1, 2], [3, 4]]
+LET rows AS INTEGER[2][2] OR STRING = c
+IF rows IS INTEGER[2][2] THEN
+    rows[1][0] = 7
+    rows[0] = [8, 9]
+    PRINT rows[1][0], rows[0][1], c[1][0]
+END IF
+LET grid AS INTEGER[m][2] OR STRING = c
+IF grid IS STRING THEN
+    PRINT grid
+ELSE
+    grid[1][1] = 60
+    grid[0] = [7, 8]
+    PRINT grid[1][1], grid[0][0], c[1][1]
+END IF",
+        "99 2 1\n50 2 3\n7 9 3\n60 7 4\n",
+    );
+}
+
+/// The object, the text and the `STRUCT` replaced end once.
+#[test]
+fn a_narrowed_element_releases_what_it_replaces() {
+    prints(
+        "narrowed-element-objects",
+        "CLASS Box
+    PUBLIC n AS INTEGER
+
+    PUBLIC FUNCTION CONSTRUCTOR(n AS INTEGER)
+        SELF.n = n
+    END FUNCTION
+
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT \"end\", SELF.n
+    END FUNCTION
+END CLASS
+
+STRUCT Pair
+    a AS INTEGER
+    s AS STRING
+END STRUCT
+
+",
+        "LET texts AS STRING[2] OR NULL = [\"a\", \"b\"]
+LET boxes AS Box[2] OR STRING = [NEW Box(1), NEW Box(2)]
+LET loose AS Box[m] OR NULL = [NEW Box(5), NEW Box(6)]
+LET made AS Pair[2] = [[1, \"p\"], [2, \"q\"]]
+LET one AS Pair = [5, \"c\"]
+LET pairs AS Pair[2] OR NULL = made
+IF texts IS STRING[2] THEN
+    texts[0] = \"x\" + texts[1]
+    PRINT texts[0], texts[1]
+END IF
+IF boxes IS Box[2] THEN
+    boxes[0] = NEW Box(3)
+    PRINT boxes[0].n
+END IF
+IF loose IS Box[] THEN
+    loose[1] = NEW Box(7)
+    PRINT loose[1].n
+END IF
+IF pairs IS Pair[2] THEN
+    pairs[1] = one
+    pairs[0].a = 9
+    PRINT pairs[0].a, pairs[1].a, pairs[1].s, made[0].a
+END IF
+boxes = \"\"
+loose = NULL
+PRINT \"done\"",
+        "xb b\nend 1\n3\nend 6\n7\n9 5 c 1\nend 3\nend 2\nend 5\nend 7\ndone\n",
+    );
+}
+
+/// The alternative may hold another vector: the one it holds is the one
+/// written, and its length is the bound.
+#[test]
+fn a_narrowed_element_is_checked_against_the_vector_held() {
+    prints(
+        "narrowed-element-lengths",
+        "",
+        "LET v AS INTEGER[2] OR STRING[3] = [1, 2]
+FOR i = 1 TO 2
+    IF v IS STRING[3] THEN
+        v[2] = \"z\"
+        PRINT v[2]
+    ELSE
+        v[1] = 20
+        PRINT v[1]
+    END IF
+    v = [\"a\", \"b\", \"c\"]
+END FOR",
+        "20\nz\n",
+    );
+    stops(
+        "narrowed-element-bound",
+        "LET v AS INTEGER[2] OR NULL = [1, 2]
+IF v IS INTEGER[2] THEN
+    v[m] = 1
+END IF",
+        "",
+        "INDEX_OUT_OF_BOUNDS",
+    );
+}
+
+/// A vector and a region in one alternative: the store goes to the one held.
+#[test]
+fn a_narrowed_element_of_a_vector_or_a_region_goes_to_the_one_held() {
+    prints(
+        "narrowed-element-region",
+        "",
+        "LET a AS INTEGER[2] = [1, 2]
+LET r AS POINTER TO INTEGER[] = NEW INTEGER[n]
+LET x AS INTEGER[2] OR POINTER TO INTEGER[] = a
+IF x IS INTEGER[2] THEN
+    x[0] = 4
+    PRINT x[0], a[0]
+END IF
+x = r
+IF x IS POINTER TO INTEGER[] THEN
+    x[2] = 8
+    PRINT x[2], r[2]
+END IF",
+        "4 1\n8 8\n",
+    );
+    stops(
+        "narrowed-element-empty",
+        "LET none AS INTEGER[m - 2] = []
+LET x AS INTEGER[m - 2] OR POINTER TO INTEGER[] = none
+IF x IS INTEGER[] THEN
+    x[0] = 1
+END IF",
+        "",
+        "INDEX_OUT_OF_BOUNDS",
+    );
+}

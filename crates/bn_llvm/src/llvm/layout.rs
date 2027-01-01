@@ -653,6 +653,28 @@ pub(crate) fn general_region_member<'a>(ty: &'a Type, element: &Type) -> Option<
         .flatten()
 }
 
+/// The vector members of a general alternative in which `count` indices reach
+/// an element, or a row, of type `stored`.
+pub(crate) fn general_vector_members<'a>(
+    ty: &'a Type,
+    count: usize,
+    stored: &Type,
+) -> Vec<&'a Type> {
+    let Type::Alternative(members) = ty else {
+        return Vec::new();
+    };
+    if AlternativeLayout::of(members) != Some(AlternativeLayout::General) {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .filter(|member| {
+            vector_member(member)
+                && crate::analysis_validate::vector_store_supported(member, count, stored)
+        })
+        .collect()
+}
+
 /// A class or interface instance member (a `ptr` to an object or boxed
 /// `HOST.NativeHandle`). Two of them in one alternative share the `OBJECT`
 /// code, so `general_members` rejects that; whether an imported name is a

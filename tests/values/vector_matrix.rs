@@ -29,22 +29,14 @@ use support::{
 /// does instead. A ratchet: remove a cell when it passes; never add one to make a
 /// test green.
 const KNOWN_BNI_FAILURES: KnownFailures = &[];
-const KNOWN_BNC_FAILURES: KnownFailures = &[
-    ("store-element / alternative", "TARGET_UNSUPPORTED_TYPE"),
-    ("store-row / alternative", "TARGET_UNSUPPORTED_TYPE"),
-];
-const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[
-    ("store-element / alternative", "TARGET_UNSUPPORTED_TYPE"),
-    ("store-row / alternative", "TARGET_UNSUPPORTED_TYPE"),
-];
+const KNOWN_BNC_FAILURES: KnownFailures = &[];
+const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[];
 
 const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
     ("element INT16 / alternative", "TYPE_MISMATCH"),
     ("element Point / alternative", "TYPE_MISMATCH"),
 ];
 
-const STORE_THROUGH_ALTERNATIVE: &str =
-    "bnc stores no element or row through a narrowed alternative";
 const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
 const LITERAL_IN_ALTERNATIVE: &str =
     "a literal takes its type from its elements in an alternative destination";
@@ -54,8 +46,6 @@ const COMPUTED_LENGTH_IN_SESSION: &str = "a session does not keep the computed l
 /// when any mode lists it). The test below refuses a ratchet entry without a
 /// reason and a reason without its entry.
 const KNOWN_REASONS: &[(&str, &str)] = &[
-    ("store-element / alternative", STORE_THROUGH_ALTERNATIVE),
-    ("store-row / alternative", STORE_THROUGH_ALTERNATIVE),
     ("destructure / session", DESTRUCTURED_NAMES),
     ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
     ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
@@ -364,10 +354,7 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
         .filter(|cell| {
             !matches!(
                 cell.name.as_str(),
-                "store-element / alternative"
-                    | "store-row / alternative"
-                    | "element INT16 / alternative"
-                    | "element Point / alternative"
+                "element INT16 / alternative" | "element Point / alternative"
             )
         })
         .partition(|cell| !cell.source.contains("STATIC"));

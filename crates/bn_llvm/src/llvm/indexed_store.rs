@@ -1,6 +1,6 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
-use crate::ir::{InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
+use crate::ir::{ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O, LlvmType as T};
 use crate::layout::vector_ty;
 
 #[allow(clippy::too_many_arguments)]
@@ -19,7 +19,10 @@ pub(crate) fn emit_pointer_set_index(
     context: &'static str,
     state: &mut EmissionState,
 ) {
-    let place = O::reg(format!("s{symbol_slot}"));
+    let slot = O::reg(format!("s{symbol_slot}"));
+    let place = vector_place(text, slot_ty, 1, elem_ty, slot.clone());
+    // A pair taken out of an alternative is no longer one.
+    let slot_ty = slot_ty.filter(|_| place == slot);
     emit_region_place_set_index(
         text, module, block_id, &place, slot_ty, index, index_ty, value, value_ty, elem_ty,
         previous, context, state,
@@ -267,4 +270,56 @@ fn emit_fat_pointer_store(
         state,
     );
     state.needs_numeric_overflow_trap = true;
+}
+
+/// Where an indexed store of `stored` through `count` indices finds the fat
+/// pointer of a binding at `slot`. A binding of an alternative keeps the whole
+/// alternative: when a member is a vector, the pair is taken out of it, with
+/// length 0 unless the value holds a member that takes the store, so the
+/// bounds check stops a store into the payload of another one.
+pub(crate) fn vector_place(
+    text: &mut crate::ir::LlvmModule,
+    slot_ty: Option<&Type>,
+    count: usize,
+    stored: &Type,
+    slot: O,
+) -> O {
+    let mut vectors = slot_ty
+        .map(|ty| crate::layout::general_vector_members(ty, count, stored))
+        .unwrap_or_default();
+    let Some(first) = vectors.first().copied() else {
+        return slot;
+    };
+    let region = slot_ty
+        .filter(|_| count == 1)
+        .and_then(|ty| crate::layout::general_region_member(ty, stored));
+    vectors.extend(region);
+    let name = format!("narrowed{}", text.fresh_tag());
+    let reg = |suffix: &str| format!("{name}_{suffix}");
+    let general = crate::general_alternative::layout();
+    text.assign(reg("whole"), I::load(general.clone(), slot));
+    let whole = O::reg(reg("whole"));
+    crate::general_alternative::extract(text, &reg("held"), &whole, first);
+    text.assign(reg("tag"), I::extract(general, whole, 0));
+    let mut length = O::int(0);
+    for (index, member) in vectors.into_iter().enumerate() {
+        let is_member = reg(&format!("is{index}"));
+        let chosen = reg(&format!("length{index}"));
+        let tag = crate::general_alternative::tag(member);
+        text.assign(
+            &is_member,
+            I::icmp(ICmpCond::Eq, T::I32, O::reg(reg("tag")), tag),
+        );
+        let held = O::reg(reg("held_veclen"));
+        text.assign(&chosen, I::select(O::reg(is_member), T::I32, held, length));
+        length = O::reg(chosen);
+    }
+    text.assign(
+        reg("pair"),
+        I::insert(vector_ty(), O::reg(reg("held")), T::I32, length, 1),
+    );
+    let place = reg("place");
+    text.entry_alloca(&place, vector_ty());
+    text.emit(I::store(vector_ty(), O::reg(reg("pair")), O::reg(&place)));
+    O::reg(place)
 }

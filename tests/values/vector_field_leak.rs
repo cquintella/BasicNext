@@ -246,3 +246,77 @@ END FUNCTION
         ],
     );
 }
+
+/// A store through the test of an alternative ends what it replaces, in the
+/// storage of the local that holds the alternative.
+#[test]
+fn a_store_through_an_alternative_ends_what_it_replaces() {
+    let narrowed = |name: &str, body: &str, each: &str| Cell {
+        name: name.to_owned(),
+        source: format!(
+            "{DECLARATIONS}
+FUNCTION Use(n AS INTEGER) AS VOID
+{body}END FUNCTION
+
+FUNCTION Start() AS VOID
+    FOR i AS INTEGER = 1 TO 3
+        Use(2)
+    END FOR
+END FUNCTION
+"
+        ),
+        expected: each.repeat(3),
+    };
+    check(
+        "vector-narrowed-store",
+        &[
+            narrowed(
+                "STRING[2] OR NULL",
+                "    LET v AS STRING[2] OR NULL = [\"a\" + STR(n), \"b\"]
+    IF v IS STRING[2] THEN
+        v[0] = \"c\" + STR(n)
+        v[0] = v[0] + \"d\"
+        PRINT v[0]
+    END IF
+",
+                "c2d\n",
+            ),
+            narrowed(
+                "Tag[n] OR NULL",
+                "    LET v AS Tag[n] OR NULL = [NEW Tag(1), NEW Tag(2)]
+    IF v IS Tag[] THEN
+        v[1] = NEW Tag(3)
+    END IF
+    PRINT \"out\"
+",
+                "end 2\nout\nend 1\nend 3\n",
+            ),
+            narrowed(
+                "Named[2] OR STRING",
+                "    LET made AS Named[2]
+    LET one AS Named = [[5, 6], \"n\" + STR(n)]
+    LET v AS Named[2] OR STRING = made
+    IF v IS Named[2] THEN
+        v[1] = one
+        v[1] = one
+        PRINT v[1].name, v[1].items[1]
+    END IF
+",
+                "n2 6\n",
+            ),
+            narrowed(
+                "INTEGER[n][2] OR STRING",
+                "    LET v AS INTEGER[n][2] OR STRING = [[1, 2], [3, 4]]
+    IF v IS STRING THEN
+        PRINT v
+    ELSE
+        v[1] = [7, 8]
+        v[1][0] = 9
+        PRINT v[1][0], v[1][1]
+    END IF
+",
+                "9 8\n",
+            ),
+        ],
+    );
+}
