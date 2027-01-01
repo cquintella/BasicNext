@@ -1,8 +1,7 @@
-//! Discovery of the external compiler toolchain: clang and `libbn_rt.a`,
-//! from `BN_*` environment variables, the toolchain configuration file and
-//! PATH.
+//! Discovery of the external compiler toolchain: the default `clang` and
+//! `libbn_rt.a`, from `BN_*` environment variables and the archive directories.
 
-use std::{env, fs, path::PathBuf};
+use std::{env, path::PathBuf};
 
 #[cfg(test)]
 pub(crate) use bn_cli::static_library::find_static_lib_in_roots;
@@ -15,9 +14,8 @@ const WORKSPACE_CRATE_DIR: Option<&str> = Some(env!("CARGO_MANIFEST_DIR"));
 #[cfg(not(debug_assertions))]
 const WORKSPACE_CRATE_DIR: Option<&str> = None;
 
-pub(crate) fn configured_clang() -> Result<String, String> {
-    Ok(toolchain_value("clang")?.unwrap_or_else(|| "clang".into()))
-}
+/// The `clang` command when the configuration names none.
+pub(crate) const DEFAULT_CLANG: &str = "clang";
 
 pub(crate) fn configured_bn_rt_lib(prefer_release: bool) -> Result<PathBuf, String> {
     if let Ok(path) = env::var("BN_RT_LIB") {
@@ -89,36 +87,4 @@ pub(crate) fn configured_library_archive(
             archive, &setting, &searched,
         )),
     }
-}
-
-pub(crate) fn toolchain_value(key: &str) -> Result<Option<String>, String> {
-    let Ok(config) = fs::read_to_string("config.toml") else {
-        return Ok(None);
-    };
-    let prefix = format!("{key} = ");
-    let mut in_toolchain = false;
-    for line in config.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if line.starts_with('[') && line.ends_with(']') {
-            in_toolchain = line == "[toolchain]";
-            continue;
-        }
-        if !in_toolchain {
-            continue;
-        }
-        let Some(value) = line.strip_prefix(&prefix) else {
-            continue;
-        };
-        let Some(value) = value
-            .strip_prefix('"')
-            .and_then(|value| value.strip_suffix('"'))
-        else {
-            return Err(format!("toolchain.{key} must be a quoted command"));
-        };
-        if value.is_empty() {
-            return Err(format!("toolchain.{key} must not be empty"));
-        }
-        return Ok(Some(value.into()));
-    }
-    Ok(None)
 }

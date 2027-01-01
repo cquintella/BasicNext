@@ -94,6 +94,7 @@ fn protocol(name: &str, result: Result<ExitCode, String>) -> ExitCode {
 #[must_use]
 pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols) -> ExitCode {
     crate::libraries::compose(protocols.libraries);
+    bn_cli::config::select_from_arguments(&arguments);
     bn_interp::spawn_program_thread("bni", move || command(version, arguments, protocols))
         .map_or_else(
             |error| {

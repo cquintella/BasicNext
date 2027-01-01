@@ -4,8 +4,10 @@
 //! adapter opens, locks and replaces the file under its own policy.
 
 mod library_dirs;
+mod tool;
 
 pub use library_dirs::LibraryDirectories;
+pub use tool::ToolSettings;
 
 use std::{io::Read, path::PathBuf};
 
@@ -104,6 +106,26 @@ impl Default for HostConfig {
     }
 }
 
+/// The file of `--config`, which prevails over `BN_HOST_CONFIG`.
+static OPTION_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Selects `path` for the whole process, as `--config` does. The first call
+/// decides: a tool makes it once, before it starts a thread.
+pub fn select_file(path: PathBuf) {
+    OPTION_FILE.get_or_init(|| path);
+}
+
+/// The configuration file in use: that of `--config`, or else the one a
+/// nonempty `BN_HOST_CONFIG` names. No directory is searched.
+#[must_use]
+pub fn selected_file() -> Option<PathBuf> {
+    OPTION_FILE.get().cloned().or_else(|| {
+        std::env::var_os(bn_catalog::text("config", "host_config.selector"))
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
+}
+
 /// Why a configuration document was refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigErrorKind {
@@ -113,9 +135,13 @@ pub enum ConfigErrorKind {
     Field(&'static str),
     /// A nonempty legacy input and the setting that replaces it.
     Legacy(&'static str, &'static str),
+    /// A key without meaning in the table named.
+    Unknown(&'static str),
+    /// A key that must come before every table.
+    TopLevel(&'static str),
 }
 
-/// A selected HOST configuration that could not be loaded.
+/// A selected configuration that could not be loaded.
 #[derive(Debug)]
 pub struct ConfigError {
     path: PathBuf,
@@ -146,6 +172,12 @@ impl std::fmt::Display for ConfigError {
             ConfigErrorKind::Syntax => bn_catalog::text("config", "host_config.syntax").to_owned(),
             ConfigErrorKind::Field(key) => {
                 bn_catalog::fill("config", "host_config.field", &[("key", &key)])
+            }
+            ConfigErrorKind::Unknown(table) => {
+                bn_catalog::fill("config", "host_config.unknown", &[("key", &table)])
+            }
+            ConfigErrorKind::TopLevel(key) => {
+                bn_catalog::fill("config", "host_config.top_level", &[("key", &key)])
             }
             ConfigErrorKind::Legacy(input, replacement) => {
                 let message = bn_catalog::fill(

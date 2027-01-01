@@ -23,7 +23,7 @@ use bn_cli::{
 
 use crate::{
     options::BuildOptions,
-    toolchain::{configured_bn_rt_lib, configured_clang, missing_library_archive_message},
+    toolchain::{DEFAULT_CLANG, configured_bn_rt_lib, missing_library_archive_message},
 };
 
 /// Flags for every native executable. On Windows the emitted IR carries no
@@ -292,17 +292,8 @@ pub(crate) fn emit_build_output(
         eprintln!("error: cannot write temporary LLVM IR: {error}");
         return tool_error();
     }
-    let clang = match configured_clang() {
-        Ok(clang) => clang,
-        Err(message) => {
-            eprintln!(
-                "{}",
-                tool_diagnostic(DiagId::CONFIG_INVALID, message, &options.diagnostic_catalog)
-            );
-            return tool_error();
-        }
-    };
-    let failed_tool = "clang";
+    let clang = options.clang.as_deref().unwrap_or(DEFAULT_CLANG);
+    let failed_tool = clang;
     // `-g` keeps the debug sections the module metadata describes; on macOS
     // it also makes clang run dsymutil, which writes `<output>.dSYM`.
     let debug_flag = build_options.debug.then_some("-g");

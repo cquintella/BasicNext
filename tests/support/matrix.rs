@@ -329,7 +329,7 @@ const WITHOUT_LEAK_DETECTION: &str = "detect_leaks=0";
 const WITH_LEAK_DETECTION: &str = "detect_leaks=1";
 
 /// Builds every cell natively with `AddressSanitizer` (through the
-/// `[toolchain]` clang of `bnc`'s `config.toml`) and runs it. Returns one
+/// `[toolchain]` clang of `bnc`'s `bnconfig.toml`) and runs it. Returns one
 /// line per cell that does not build, reports a sanitizer error (a double
 /// release, a use after release, a read out of bounds) or prints other than
 /// its expected output. Leak detection stays off: what a `STATIC` holds
@@ -363,11 +363,12 @@ pub fn sanitizing_clang(directory: &TestDir) -> std::path::PathBuf {
 fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> Vec<String> {
     let directory = TestDir::new(label).expect("create test directory");
     let wrapper = sanitizing_clang(&directory);
+    let config = directory.join("bnconfig.toml");
     std::fs::write(
-        directory.join("config.toml"),
+        &config,
         format!("[toolchain]\nclang = \"{}\"\n", wrapper.display()),
     )
-    .expect("write config.toml");
+    .expect("write bnconfig.toml");
     let mut failures = Vec::new();
     for (index, cell) in cells.iter().enumerate() {
         let path = directory.join(format!("cell{index}.bn"));
@@ -375,7 +376,8 @@ fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> V
         let artifact = directory.join(format!("asan{index}"));
         let mut built = run(
             bnc()
-                .current_dir(directory.path())
+                .arg("--config")
+                .arg(&config)
                 .arg(&path)
                 .arg("-o")
                 .arg(&artifact),

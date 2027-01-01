@@ -7,7 +7,6 @@
 
 use super::{
     DiagId, DiagnosticSpec, DiagnosticValue, HashSet, Label, LabelStyle, OnceLock, Path, Severity,
-    parse_config_string, strip_config_comment,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -262,51 +261,6 @@ impl Catalog {
             help,
         })
     }
-}
-
-/// Reads `[diagnostics].dir` from the supported strict config subset.
-///
-/// # Errors
-///
-/// Returns an error for malformed, duplicate or unknown diagnostics settings.
-pub fn diagnostic_directory_from_config(
-    text: &str,
-    config_path: &Path,
-) -> Result<Option<std::path::PathBuf>, String> {
-    let mut section = "";
-    let mut directory = None;
-    for raw in text.lines() {
-        let line = strip_config_comment(raw)?.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('[') && line.ends_with(']') {
-            section = &line[1..line.len() - 1];
-            continue;
-        }
-        if section != "diagnostics" {
-            continue;
-        }
-        let (key, value) = line
-            .split_once('=')
-            .ok_or_else(|| format!("malformed diagnostics configuration: {line}"))?;
-        if key.trim() != "dir" {
-            return Err(format!("unknown diagnostics key: {}", key.trim()));
-        }
-        if directory.is_some() {
-            return Err("duplicate diagnostics configuration key: dir".into());
-        }
-        let path = std::path::PathBuf::from(parse_config_string(value.trim())?);
-        directory = Some(if path.is_absolute() {
-            path
-        } else {
-            config_path
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .join(path)
-        });
-    }
-    Ok(directory)
 }
 
 pub(crate) fn validate_catalog_entry(entry: &CatalogEntry) -> Result<(), String> {

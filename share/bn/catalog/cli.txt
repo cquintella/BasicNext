@@ -88,11 +88,6 @@ bnr.query.dataframe_preview = IF _ IS {alias}.DataFrame THEN\nLET {local}rowCoun
 
 # Interactive sessions (ide-tooling.md, "Interactive sessions").
 session.released = {name} was released: its type was defined again
-config.module_path.legacy = config.toml: {legacy} is no longer read; rename the key to {key}
-config.module_path.top_level = {key} must be declared at the top level
-config.module_path.once = {key} must be declared once at the top level
-config.module_path.array = {key} expects an array of paths
-config.module_path.quoted = {key} entries must be quoted strings
 
 # `bni dap-console <channel>`, the program terminal of a debug session
 # (ide-tooling.md).
@@ -100,3 +95,4 @@ msg.dap_console_usage = usage: bni dap-console <channel>
 msg.dap_console_malformed = the channel file is not a port line then a secret line
 msg.dap_console_failed = cannot reach the debug session through {channel}: {error}
 log.diagnostic_position = code={code} source={source} line={line} column={column}
+config.refused = CONFIG_INVALID: {error}

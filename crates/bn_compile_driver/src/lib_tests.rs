@@ -1,7 +1,6 @@
 //! Unit tests of the compilation driver: build-only option extension
 //! (`--opt`, `--target`), clang default and native link arguments.
 use crate::options::{BuildOptions, Optimization, Target};
-use crate::toolchain::configured_clang;
 
 fn build_options(arguments: &[&str]) -> Result<BuildOptions, String> {
     let mut build = BuildOptions::default();
@@ -35,11 +34,6 @@ fn optimization_option_has_explicit_levels_and_default() {
     );
     assert!(build_options(&["--target", "wasm32", "file.bn"]).is_err());
     assert!(build_options(&["--opt", "4", "file.bn"]).is_err());
-}
-
-#[test]
-fn compiler_configuration_selects_clang() {
-    assert_eq!(configured_clang().expect("read configuration"), "clang");
 }
 
 #[test]

@@ -536,7 +536,7 @@ fn concurrent_tasks_destroy_every_object_once_on_both_backends() {
 
 /// Native memory safety of the ARC operations: every
 /// cell both backends run, and the concurrent tasks, built with
-/// `AddressSanitizer` through the `[toolchain]` clang of `bnc`'s `config.toml`,
+/// `AddressSanitizer` through the `[toolchain]` clang of `bnc`'s `bnconfig.toml`,
 /// print the expected output with no sanitizer report (no double release, no
 /// use after release). Leak detection stays off: an object a `STATIC` holds
 /// lives until the process ends, by the language rules; leaks the toolchain

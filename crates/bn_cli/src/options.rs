@@ -70,6 +70,8 @@ pub struct Options {
     pub log_level: LogLevel,
     pub log_file: Option<String>,
     pub no_log: bool,
+    /// The `clang` command the configuration names.
+    pub clang: Option<String>,
 }
 
 /// Driver-supplied parser for flags the common set does not know.
@@ -130,7 +132,9 @@ pub fn parse_options_with_mode(
 ) -> Result<Options, String> {
     let arguments = arguments.collect::<Vec<_>>();
     let config_path = config_path_from_arguments(&arguments)?;
-    let configured = configured_settings(config_path.as_deref())?;
+    let config_path = config_path.or_else(bn_core_config::selected_file);
+    let configured = configured_settings(config_path.as_deref())
+        .map_err(|error| bn_catalog::fill("cli", "config.refused", &[("error", &error)]))?;
     let mut warning_policy = configured.warning_policy;
     let diagnostic_catalog = Catalog::selected(configured.diagnostics_dir.as_deref())
         .map_err(|error| format!("CONFIG_INVALID: cannot load diagnostic catalog: {error}"))?;
@@ -298,6 +302,7 @@ pub fn parse_options_with_mode(
         log_level,
         log_file,
         no_log,
+        clang: configured.clang,
     })
 }
 

@@ -51,7 +51,7 @@ fn archive_defining(scratch: &Scratch, name: &str, symbols: &[&str]) -> PathBuf 
         text.push_str("(void) { return 0; }\n");
     }
     std::fs::write(&source, text).expect("C source");
-    let clang = crate::toolchain::configured_clang().expect("clang");
+    let clang = crate::toolchain::DEFAULT_CLANG;
     let compiled = std::process::Command::new(clang)
         .arg("-c")
         .arg(&source)

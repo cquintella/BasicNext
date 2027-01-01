@@ -454,7 +454,7 @@ fn selected_config_applies_relative_diagnostic_overlay() {
     let messages = root.join("messages");
     fs::create_dir_all(&messages).expect("diagnostic overlay directory");
     fs::write(
-        root.join("config.toml"),
+        root.join("bnconfig.toml"),
         "[diagnostics]\ndir = \"messages\"\n",
     )
     .expect("diagnostic config");
@@ -467,7 +467,7 @@ fn selected_config_applies_relative_diagnostic_overlay() {
         .args([
             "check",
             "--config",
-            root.join("config.toml").to_str().expect("config path"),
+            root.join("bnconfig.toml").to_str().expect("config path"),
             // An E0100 case; the overlay keeps the pre-0.6.2 template with
             // {$context}, which the schema still accepts.
             "tests/grammar/invalid/top-level-assignment.bn",
@@ -485,7 +485,7 @@ fn malformed_diagnostic_overlay_is_an_eager_stable_tool_error() {
     let messages = root.join("messages");
     fs::create_dir_all(&messages).expect("diagnostic overlay directory");
     fs::write(
-        root.join("config.toml"),
+        root.join("bnconfig.toml"),
         "[diagnostics]\ndir = \"messages\"\n",
     )
     .expect("diagnostic config");
@@ -495,7 +495,7 @@ fn malformed_diagnostic_overlay_is_an_eager_stable_tool_error() {
         .args([
             "check",
             "--config",
-            root.join("config.toml").to_str().expect("config path"),
+            root.join("bnconfig.toml").to_str().expect("config path"),
             "examples/hello.bn",
         ])
         .output()
@@ -512,7 +512,7 @@ fn missing_diagnostic_overlay_is_an_eager_stable_tool_error() {
     let root = std::env::temp_dir().join(format!("bn-diag-missing-{}", std::process::id()));
     fs::create_dir_all(&root).expect("diagnostic config directory");
     fs::write(
-        root.join("config.toml"),
+        root.join("bnconfig.toml"),
         "[diagnostics]\ndir = \"missing\"\n",
     )
     .expect("diagnostic config");
@@ -520,7 +520,7 @@ fn missing_diagnostic_overlay_is_an_eager_stable_tool_error() {
         .args([
             "check",
             "--config",
-            root.join("config.toml").to_str().expect("config path"),
+            root.join("bnconfig.toml").to_str().expect("config path"),
             "examples/hello.bn",
         ])
         .output()
