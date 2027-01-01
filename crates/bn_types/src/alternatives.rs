@@ -150,9 +150,10 @@ pub fn has_same_element_vectors(members: &[Type]) -> bool {
 }
 
 /// The member of `to` that a vector of type `from` is stored as (0.7.md,
-/// "Testing a vector"): the one with its dimensions, or else the one whose
-/// computed dimensions take it, with the fewest of them. `None` when `from` is
-/// no vector, or no member takes it.
+/// "Testing a vector"): the one with its dimensions, or else, of those
+/// whose computed dimensions take it, the one that writes as a literal the first
+/// dimension in which they differ. `None` when `from` is no vector, or no member
+/// takes it.
 #[must_use]
 pub fn member_taking<'a>(from: &Type, to: &'a [Type]) -> Option<&'a Type> {
     let Type::Vector {
@@ -174,12 +175,7 @@ pub fn member_taking<'a>(from: &Type, to: &'a [Type]) -> Option<&'a Type> {
             };
             dimensions_accept(dimensions, held).then(|| {
                 let runtime: Vec<bool> = dimensions.iter().map(|one| one.is_runtime()).collect();
-                let loose = runtime
-                    .iter()
-                    .zip(held)
-                    .filter(|(runtime, held)| **runtime && !held.is_runtime())
-                    .count();
-                ((element != declared, loose, runtime), member)
+                ((element != declared, runtime), member)
             })
         })
         .min_by(|(left, _), (right, _)| left.cmp(right))

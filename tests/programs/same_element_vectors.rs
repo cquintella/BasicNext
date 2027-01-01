@@ -429,3 +429,27 @@ fn a_vector_that_no_member_takes_is_refused() {
         refuses(label, &program(body), "TYPE_MISMATCH");
     }
 }
+
+#[test]
+fn the_first_dimension_that_differs_decides_between_two_members() {
+    prints(
+        "same-element-first-dimension",
+        "",
+        "LET rows AS INTEGER[2][3] = [[1, 2, 3], [4, 5, 6]]
+LET a AS INTEGER[2][n] OR INTEGER[m][3] = rows
+LET b AS INTEGER[m][3] OR INTEGER[2][n] = rows
+PRINT a IS INTEGER[][3], b IS INTEGER[][3], a, b
+LET computed AS INTEGER[m][3] = rows
+a = computed
+b = computed
+PRINT a IS INTEGER[][3], b IS INTEGER[][3], a, b
+LET cube AS INTEGER[2][3][1] = [[[1], [2], [3]], [[4], [5], [6]]]
+LET one AS INTEGER = 1
+LET c AS INTEGER[2][n][one] OR INTEGER[m][3][1] = cube
+LET d AS INTEGER[m][3][1] OR INTEGER[2][n][one] = cube
+PRINT c IS INTEGER[][3][1], d IS INTEGER[][3][1], c, d",
+        "FALSE FALSE [[1, 2, 3], [4, 5, 6]] [[1, 2, 3], [4, 5, 6]]\n\
+         TRUE TRUE [[1, 2, 3], [4, 5, 6]] [[1, 2, 3], [4, 5, 6]]\n\
+         FALSE FALSE [[[1], [2], [3]], [[4], [5], [6]]] [[[1], [2], [3]], [[4], [5], [6]]]\n",
+    );
+}
