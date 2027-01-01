@@ -14,6 +14,7 @@
 #   $PREFIX/share/bn/modules/bn/*.bn            standard library modules
 #   $PREFIX/share/bn/diagnostics/en-US/*.ftl    diagnostics catalog (optional;
 #                                               an identical catalog is embedded)
+#   $PREFIX/share/bn/licenses/*.txt              licenses of the packages inside them
 #   $PREFIX/share/man/man1/{bni,bnc,bnr}.1      Unix manual pages
 #
 # With the standard libraries (BNMath, BNWeb and the others), which have
@@ -326,6 +327,7 @@ prepare_bnstd() {
     | awk -v record="$BNSTD_RECORD" '$0 != record' | LC_ALL=C sort > "$dir/found"
   cmp -s "$dir/listed" "$dir/found" || { echo "the files of $asset differ from its list"; return 1; }
   places="^(share/bn/modules/bn|share/bn/lib|lib/$os-$arch)/[A-Za-z0-9_]+\.(bn|binding|a|so|dylib)$"
+  places="$places|^share/bn/licenses/[A-Za-z0-9_-]+\.txt$"
   while IFS= read -r path; do
     own="$repo_root/modules/bn/$(basename "${path%.*}")"
     [[ "$path" =~ $places && -f "$dir/files/$path" && ! -L "$dir/files/$path" \
@@ -635,6 +637,14 @@ while IFS= read -r -d '' f; do
   record "$dest"
 done < <(find "$repo_root/share/bn/diagnostics" -type f -print0 2>/dev/null)
 
+# The licenses of the packages whose code the programs contain.
+for text in "$repo_root/share/bn/licenses/"*.txt; do
+  [[ -f "$text" ]] || continue
+  $SUDO install -d "$PREFIX/share/bn/licenses"
+  $SUDO install -m 0644 "$text" "$PREFIX/share/bn/licenses/$(basename "$text")"
+  record "$PREFIX/share/bn/licenses/$(basename "$text")"
+done
+
 # Man pages (whichever this tree has: bni.1/bnc.1/bnr.1 in 0.6, bn.1 in 0.5). They
 # live in man/ from 0.6.2 and in docs/man/ in older release tarballs.
 for page in bni bnc bnr bn; do
@@ -715,7 +725,7 @@ EOS
   done <<<"$rev_list"
   printf 'rm -f %q\n' "$INSTALLED_MANIFEST"
   printf 'for d in'
-  printf ' %q' "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn/lib" \
+  printf ' %q' "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn/lib" "$PREFIX/share/bn/licenses" \
     "$PREFIX/share/bn" "$mandir" "$PREFIX/lib/"{macos,linux}-{x86_64,aarch64}
   printf '; do\n'
   cat <<'EOS'

@@ -793,6 +793,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &[],
     ),
     rust(
+        "DISTRIBUTION-LICENSES",
+        "tests/gates/distribution.rs",
+        "distribution_carries_the_license_of_every_locked_package",
+        GATES_TARGET,
+        "license texts of Cargo.lock",
+        NONE,
+        &[],
+    ),
+    rust(
         "LEDGER-GATES",
         "tests/gates/migration_ledger.rs",
         "migrated_gate_tests_and_grammar_fixtures_match_the_ledger",

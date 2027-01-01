@@ -53,3 +53,49 @@ fn distribution_builds_only_existing_workspace_packages() {
         }
     }
 }
+
+/// Every `<name> <version>` that a registry serves to `lock`.
+fn registry_packages(lock: &str) -> BTreeSet<String> {
+    let value = |block: &str, field: &str| {
+        block
+            .lines()
+            .find_map(|line| line.strip_prefix(field)?.strip_prefix(" = \""))
+            .map(|rest| rest.trim_end_matches('"').to_owned())
+    };
+    lock.split("[[package]]")
+        .filter(|block| block.contains("\nsource = \"registry+"))
+        .filter_map(|block| {
+            Some(format!(
+                "{} {}",
+                value(block, "name")?,
+                value(block, "version")?
+            ))
+        })
+        .collect()
+}
+
+/// The installers and the release carry the license texts of the packages
+/// compiled into the programs; an update of `Cargo.lock` updates the file.
+#[test]
+fn distribution_carries_the_license_of_every_locked_package() {
+    let root = &crate::support::gate_root();
+    let locked =
+        registry_packages(&fs::read_to_string(root.join("Cargo.lock")).expect("read Cargo.lock"));
+    assert!(locked.len() > 50, "the scan of Cargo.lock found too few");
+    let texts = fs::read_to_string(root.join("share/bn/licenses/rust-crates.txt"))
+        .expect("read the license texts");
+    // The names of the packages stand between a line of `=` and a line of `-`.
+    let listed: BTreeSet<String> = texts
+        .split(&format!("\n{}\n", "=".repeat(80)))
+        .skip(1)
+        .filter_map(|section| section.split_once(&format!("\n{}\n", "-".repeat(80))))
+        .flat_map(|(names, _)| names.lines())
+        .filter_map(|line| line.strip_prefix("* "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        listed, locked,
+        "gate rule DISTRIBUTION-LICENSES: run scripts/third-party-licenses.sh --kept licenses \
+         Cargo.lock share/bn/licenses/rust-crates.txt"
+    );
+}

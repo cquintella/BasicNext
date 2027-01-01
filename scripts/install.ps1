@@ -17,6 +17,7 @@
         <Prefix>\share\bn\modules\bn\*.bn         standard library modules
         <Prefix>\share\bn\diagnostics\en-US\*.ftl diagnostics catalog (optional;
                                                   an identical catalog is embedded)
+        <Prefix>\share\bn\licenses\*.txt           licenses of the packages inside them
 
     With the standard libraries (BNMath, BNWeb and the others), which have
     releases of their own:
@@ -314,6 +315,7 @@ function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
         Where-Object { $_ -cne $BnstdRecord })
     if (Compare-Object -CaseSensitive $listed $found) { throw "the files of $asset differ from its list" }
     $places = "^(share/bn/modules/bn|share/bn/lib|lib/$BnstdTarget)/[A-Za-z0-9_]+\.(bn|binding|lib|dll)$"
+    $places = "$places|^share/bn/licenses/[A-Za-z0-9_-]+\.txt$"
     foreach ($path in $listed) {
         $own = Join-Path $repoRoot ('modules\bn\' + [IO.Path]::GetFileNameWithoutExtension($path))
         if ($path -cnotmatch $places -or (Test-Path -LiteralPath "$own.bn") -or
@@ -553,6 +555,15 @@ Get-ChildItem $diagSrc -Recurse -File -ErrorAction SilentlyContinue | ForEach-Ob
     Record-Installed $dest
 }
 
+# The licenses of the packages whose code the programs contain.
+$licenseDir = Join-Path $Prefix 'share\bn\licenses'
+Get-ChildItem (Join-Path $repoRoot 'share\bn\licenses') -Filter '*.txt' -File -ErrorAction SilentlyContinue | ForEach-Object {
+    New-Item -ItemType Directory -Force -Path $licenseDir | Out-Null
+    $dest = Join-Path $licenseDir $_.Name
+    Copy-Item $_.FullName $dest -Force
+    Record-Installed $dest
+}
+
 if ($BnstdPackage) { Install-BnstdPackage $BnstdPackage }
 
 Write-Log "==> Installed:"
@@ -622,6 +633,7 @@ foreach ($d in @(
         (Join-Path $Prefix 'share\bn\modules'),
         $diagDir,
         (Join-Path $Prefix 'share\bn\lib'),
+        (Join-Path $Prefix 'share\bn\licenses'),
         (Join-Path $Prefix 'share\bn'),
         (Join-Path $Prefix "lib\$BnstdTarget")
     )) {

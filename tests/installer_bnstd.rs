@@ -40,6 +40,9 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const EXE: &str = std::env::consts::EXE_SUFFIX;
 const ARCHIVE: &str = "vendor_sum";
 const RECORD: &str = "share/bn/bnstd.release";
+/// The texts that the licenses of the code inside the libraries ask for.
+const LICENSE: &str = "share/bn/licenses/bnstd-rust-crates.txt";
+const CORE_LICENSE: &str = "share/bn/licenses/rust-crates.txt";
 const MODULE_SOURCE: &str = "EXPORT CLASS Sum\n    PUBLIC STATIC FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER\n    END FUNCTION\nEND CLASS\n";
 const BINDING_SOURCE: &str =
     "binding\t2\nabi\t0\narchive\tvendor_sum\nsymbol\tSum.Pair\tvendor_sum_pair\n";
@@ -99,6 +102,9 @@ impl Setup {
         fs::create_dir_all(directory.join("checkout/scripts")).expect("the scripts");
         fs::create_dir_all(directory.join("checkout/crates/bni")).expect("the layout's mark");
         fs::write(directory.join("checkout/Cargo.toml"), "").expect("the checkout's mark");
+        let license = directory.join("checkout").join(CORE_LICENSE);
+        fs::create_dir_all(license.parent().expect("a folder")).expect("the licenses");
+        fs::write(license, "The license of another crate.\n").expect("a license");
         for script in ["install.sh", "install.ps1"] {
             let from = workspace_root().join("scripts").join(script);
             fs::copy(from, directory.join("checkout/scripts").join(script)).expect("copy a script");
@@ -144,6 +150,9 @@ impl Setup {
         fs::copy(&object, shared.join(shared_lib_name(ARCHIVE))).expect("the shared object");
         let archive = archives.join(static_lib_name(ARCHIVE));
         compile_static_provider(&header, &code, &source, &work, &archive);
+        let license = self.path("package").join(LICENSE);
+        fs::create_dir_all(license.parent().expect("a folder")).expect("the licenses");
+        fs::write(license, "The license of a crate.\n").expect("a license");
     }
 
     /// Writes the record of the files in the package, built with `core`, then the
@@ -263,7 +272,7 @@ impl Setup {
     fn installed(&self) -> (bool, BTreeSet<String>) {
         let found = files(&self.path("prefix"));
         let package = files(&self.path("package"));
-        let language = found.contains(&format!("bin/bni{EXE}"));
+        let language = found.contains(&format!("bin/bni{EXE}")) && found.contains(CORE_LICENSE);
         (language, found.intersection(&package).cloned().collect())
     }
 

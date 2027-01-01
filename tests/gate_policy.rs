@@ -481,6 +481,19 @@ const TREE_RULES: &[GateSpec] = &[
         unavailable: Unavailable::Steps(&[Step::Remove("scripts/install.sh")]),
     },
     GateSpec {
+        id: "DISTRIBUTION-LICENSES",
+        owner: gates("distribution::distribution_carries_the_license_of_every_locked_package"),
+        violation: &[Step::Replace(
+            "share/bn/licenses/rust-crates.txt",
+            "\n* ar_archive_writer 0.5.5\n",
+            "\n* gate-probe 1.0.0\n",
+        )],
+        component: "gate-probe 1.0.0",
+        member: Member::FixedScope("src/lib.rs", "pub fn probe() {}\n"),
+        stale: Stale::Registration,
+        unavailable: Unavailable::Steps(&[Step::Remove("share/bn/licenses/rust-crates.txt")]),
+    },
+    GateSpec {
         id: "LEDGER-GATES",
         owner: gates("migration_ledger::migrated_gate_tests_and_grammar_fixtures_match_the_ledger"),
         violation: &[Step::Write(

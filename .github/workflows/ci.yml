@@ -355,6 +355,7 @@ jobs:
         run: |
           set -euo pipefail
           cp man/bni.1 man/bnc.1 man/bnr.1 dist/
+          cp share/bn/licenses/rust-crates.txt dist/THIRD-PARTY-LICENSES.txt
           cd dist
           sha256sum * > SHA256SUMS
           cat SHA256SUMS
