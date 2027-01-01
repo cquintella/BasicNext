@@ -32,6 +32,7 @@ pub mod timezone;
 
 /// Parses a numeric prefix from `text`, matching Basic Next `VAL` semantics.
 /// Leading whitespace is trimmed. Trailing characters after the numeric prefix are ignored.
+/// The prefix is an optional sign, digits, then an optional `.` and digits.
 /// Returns `0.0` if no valid numeric prefix exists or if parsing fails.
 #[must_use]
 pub fn parse_val(text: &str) -> f64 {
@@ -42,14 +43,14 @@ pub fn parse_val(text: &str) -> f64 {
     while bytes.get(end).is_some_and(u8::is_ascii_digit) {
         end += 1;
     }
+    if end == digits {
+        return 0.0;
+    }
     if bytes.get(end) == Some(&b'.') {
         end += 1;
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
             end += 1;
         }
-    }
-    if end == digits || (end == digits + 1 && bytes.get(digits) == Some(&b'.')) {
-        return 0.0;
     }
     text[..end].parse().unwrap_or(0.0)
 }

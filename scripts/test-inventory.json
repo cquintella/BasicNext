@@ -436,6 +436,7 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bn::test/core_text::val_leading_digit_is_required_before_a_fraction",
     "bn::test/values::vector_large_fixed::vector_large_fixed_stack_overflow_of_a_held_object_names_the_release",
     "bn::test/values::vector_large_fixed::vector_large_fixed_stack_overflow_names_the_line_of_the_call",
     "bn_llvm::lib/bn_llvm::emitted_ir_tests::constant_literal_leaves_a_computed_element_to_its_instructions",
