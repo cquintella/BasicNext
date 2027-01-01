@@ -109,7 +109,7 @@ pub(crate) fn defers(module: &Module, class: &str) -> bool {
 }
 
 /// Defines the steps the module's field releases name.
-pub(crate) fn define_steps(text: &mut LlvmModule) {
+pub(crate) fn define_steps(text: &mut LlvmModule, module: &Module) {
     let referenced = text.referenced_globals();
     for step in STEPS {
         let symbol = step.symbol();
@@ -122,7 +122,7 @@ pub(crate) fn define_steps(text: &mut LlvmModule) {
         } else {
             crate::ir::write_declarations(text, &[&ARC_RELEASE, &TRAP_REPORT_FAILURE, &EXIT]);
             if step == Step::Object {
-                crate::arc_runtime::object_step(symbol)
+                crate::arc_runtime::object_step(symbol, crate::frame_guard::has_destructors(module))
             } else {
                 crate::arc_runtime::library_step(symbol)
             }

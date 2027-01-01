@@ -157,6 +157,7 @@ pub(crate) fn lower_call_instruction(
         } else {
             None
         };
+        crate::frame_guard::enter_value_call(text, state);
         lower_indirect_call(text, *destination, *callee, arguments, analysis);
         if let Some(previous) = previous {
             crate::traps::leave_library_call(text, &previous);

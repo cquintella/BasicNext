@@ -122,15 +122,15 @@ fn emit_arc_count(
         Ownership::Release => arc_runtime::RELEASE,
     };
     let (line, column) = site(state);
-    text.emit(LlvmInst::call(
-        LlvmType::Void,
-        glue,
-        vec![
-            (Ptr, operand.clone()),
-            (I32, LlvmOperand::int(line)),
-            (I32, LlvmOperand::int(column)),
-        ],
-    ));
+    let mut arguments = vec![
+        (Ptr, operand.clone()),
+        (I32, LlvmOperand::int(line)),
+        (I32, LlvmOperand::int(column)),
+    ];
+    if op == Ownership::Release {
+        arguments.push((Ptr, crate::frame_guard::release_site(state)));
+    }
+    text.emit(LlvmInst::call(LlvmType::Void, glue, arguments));
 }
 
 /// A library destructor reached by a release can report the location of

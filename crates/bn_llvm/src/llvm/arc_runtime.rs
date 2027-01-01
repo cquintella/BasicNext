@@ -232,13 +232,37 @@ fn retain() -> LlvmFunction {
 
 /// The name `release` gives the position its queued releases start at.
 const WAITS_FROM: &str = "from";
+/// The parameter with the location of the release.
+const SITE: &str = "site";
 
-fn release() -> LlvmFunction {
+/// `void bn_arc_release(ptr object, i32 line, i32 column, ptr site)`. `sited`: the
+/// program has a `DESTRUCTOR`, whose guarded entry reads `site`; those that run
+/// from the queue read it too, for this release started them.
+fn release(sited: bool) -> LlvmFunction {
+    use super::frame_guard::{RELEASE_SITE, set_entry_site, set_site};
     let mut function = on_object(RELEASE, |function| {
+        function.params.push((LlvmType::Ptr, SITE.into()));
         count_release(function);
         let destroy = function.add_block("destroy");
+        if sited {
+            destroy.push(set_entry_site(reg(SITE)));
+        }
         destroy.push_assign(WAITS_FROM, call_destroy());
-        drain_waiting(function, "done");
+        if !sited {
+            drain_waiting(function, "done");
+            return;
+        }
+        destroy.push(set_entry_site(LlvmOperand::null()));
+        drain_around(
+            function,
+            "done",
+            |drain| {
+                let outer = LlvmInst::load(LlvmType::Ptr, LlvmOperand::global(RELEASE_SITE));
+                drain.push_assign("outer", outer);
+                drain.push(set_site(RELEASE_SITE, reg(SITE)));
+            },
+            |drain| drain.push(set_site(RELEASE_SITE, reg("outer"))),
+        );
     });
     invariant_block(&mut function);
     function
@@ -246,12 +270,22 @@ fn release() -> LlvmFunction {
 
 /// `void symbol(ptr payload, i32 line, i32 column)`: one reference to an
 /// object or a region fewer, from the release queue. What the object held
-/// waits in the same queue, whose loop called this step.
-pub(crate) fn object_step(symbol: &str) -> LlvmFunction {
+/// waits in the same queue, whose loop called this step. `sited`: as in
+/// `release`.
+pub(crate) fn object_step(symbol: &str, sited: bool) -> LlvmFunction {
+    use super::frame_guard::{RELEASE_SITE, set_entry_site};
     let mut function = on_object(symbol, |function| {
         count_release(function);
         let destroy = function.add_block("destroy");
+        if sited {
+            let site = LlvmInst::load(LlvmType::Ptr, LlvmOperand::global(RELEASE_SITE));
+            destroy.push_assign(SITE, site);
+            destroy.push(set_entry_site(reg(SITE)));
+        }
         destroy.push_assign(WAITS_FROM, call_destroy());
+        if sited {
+            destroy.push(set_entry_site(LlvmOperand::null()));
+        }
         destroy.terminate(LlvmInst::Br {
             dest: "done".into(),
         });
@@ -260,7 +294,6 @@ pub(crate) fn object_step(symbol: &str) -> LlvmFunction {
     function
 }
 
-/// As [`object_step`], for a library object, by its core id: its library
 /// destroys it, and nothing it held waits.
 pub(crate) fn library_step(symbol: &str) -> LlvmFunction {
     let mut function = crate::deferred_release::step_header(symbol);
@@ -310,6 +343,16 @@ fn call_destroy() -> LlvmInst {
 /// Ends the current block of `function`: releases what waits from `%from` on,
 /// unless it is negative (nothing waits), and goes to `next`.
 pub(crate) fn drain_waiting(function: &mut LlvmFunction, next: &str) {
+    drain_around(function, next, |_| {}, |_| {});
+}
+
+/// As [`drain_waiting`], with `before` and `after` around the drain.
+fn drain_around(
+    function: &mut LlvmFunction,
+    next: &str,
+    before: impl FnOnce(&mut BasicBlock),
+    after: impl FnOnce(&mut BasicBlock),
+) {
     let block = function.current_block_mut().expect("open block");
     block.push_assign(
         "waits",
@@ -326,7 +369,9 @@ pub(crate) fn drain_waiting(function: &mut LlvmFunction, next: &str) {
         false_dest: next.into(),
     });
     let drain = function.add_block("drain");
+    before(drain);
     drain.push(RELEASE_DRAIN.call([reg(WAITS_FROM)]));
+    after(drain);
     drain.terminate(LlvmInst::Br { dest: next.into() });
 }
 
@@ -703,7 +748,7 @@ pub(crate) fn emit_glue(
     crate::ir::write_declarations(text, ARC_DECLARATIONS);
     for function in [
         retain(),
-        release(),
+        release(super::frame_guard::has_destructors(module)),
         destroy(string_regions),
         weak_id(),
         weak_read(),

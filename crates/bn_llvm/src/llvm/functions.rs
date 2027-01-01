@@ -304,6 +304,7 @@ pub(crate) fn emit_function(
         has_library_destructors: module.functions.iter().any(|function| {
             function.kind == FunctionKind::Destructor && module.is_library_body(function)
         }),
+        has_destructors: crate::frame_guard::has_destructors(module),
         return_llvm: if is_start {
             T::I32
         } else {

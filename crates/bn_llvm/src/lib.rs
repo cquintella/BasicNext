@@ -126,6 +126,8 @@ struct EmissionState {
     /// reported at the program's call (`traps::enter_library_call`).
     library_body: Option<String>,
     has_library_destructors: bool,
+    /// The program has a `DESTRUCTOR` of its own (`frame_guard::release_site`).
+    has_destructors: bool,
     /// The function releases the fields of an object: what it releases waits
     /// (`deferred_release`).
     defers_releases: bool,
@@ -163,6 +165,7 @@ impl EmissionState {
         Self {
             library_body: None,
             has_library_destructors: false,
+            has_destructors: false,
             defers_releases: false,
             print_count: 0,
             input_cleanup_count: 0,
@@ -361,20 +364,14 @@ pub fn lower_validated_module_with_link_metadata(
             debug.is_some(),
         )?;
         if frame_guard::is_guarded(function, &runs) {
-            frame_guard::emit(
-                &mut text,
-                module,
-                function,
-                analysis,
-                policy,
-                !runs.is_empty(),
-            );
+            frame_guard::emit(&mut text, module, function, analysis, policy, &runs);
         }
     }
     text.resolve_frames();
-    deferred_release::define_steps(&mut text);
+    deferred_release::define_steps(&mut text, module);
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
+    frame_guard::define_sites(&mut text);
     define_trap_globals(&mut text, render);
     let referenced = text.referenced_globals();
     if policy.dynamic_libraries {
