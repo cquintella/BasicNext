@@ -170,16 +170,16 @@ fn a_binding_matching_zero_tests_fails() {
 fn a_rule_test_binding_needs_a_rule_test() {
     let shell = GATE_INVENTORY
         .iter()
-        .find(|row| row.id == "SHARED-CORES-ARC")
+        .find(|row| row.id == "SHARED-CORES-DISPATCH")
         .copied()
-        .expect("the SHARED-CORES-ARC row");
+        .expect("the SHARED-CORES-DISPATCH row");
     let findings = EvidenceCheck::new(&workspace_root(), Completeness::Reported)
         .findings(&[GateRow {
             evidence: &[(CaseId::C1, Binding::RuleTest)],
             ..shell
         }])
         .expect("read the evidence files");
-    assert_only(&findings, "SHARED-CORES-ARC C1: no rule test");
+    assert_only(&findings, "SHARED-CORES-DISPATCH C1: no rule test");
 }
 
 #[test]

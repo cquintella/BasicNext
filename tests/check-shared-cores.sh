@@ -107,27 +107,8 @@ if ((${#fs_check_dirs[@]} > 0)); then
   done < "$scan"
 fi
 
-# (f) ARC has one mechanism (proposal arc-shared-core-0.6.5): strong counts,
-# liveness, and weak references live in bn_rt::arc (C ABI in arc_abi). No
-# other source keeps a strong count, a weak-reference table, or a second
-# core; the backends only apply the IR's operations through it.
-allowed_arc='^crates/bn_rt/src/arc(_abi)?\.rs$'
-rg_files 'strong_count|strong \+=|strong -=|weak_(register|unregister|invalidate)|bn_arc_weak_(objects|locations)|struct ArcCore|fn bn_rt_arc_' "${scan_dirs[@]}" --type rust -g '!*_tests.rs' -g '!**/tests.rs' -g '!crates/*/tests/**' -g '!libraries/*/tests/**' > "$scan" || exit 2
-while IFS= read -r file; do
-  file=${file//\\/\/}
-  [[ $file =~ $allowed_arc ]] || gate_reject SHARED-CORES-ARC "check-shared-cores: ARC mechanism outside bn_rt::arc: $file"
-done < "$scan"
-
-# (g) HOST.Env has one environment reader: a source that
-# implements a HOST.Env operation reads the environment only through
-# bn_host_env; it never calls `env::var` or `var_os` itself.
-allowed_env_reader='^crates/bn_host_env/src/lib\.rs$'
-rg_files 'HOST\.Env\.' "${scan_dirs[@]}" --type rust -g '!*_tests.rs' -g '!**/tests.rs' -g '!crates/*/tests/**' -g '!libraries/*/tests/**' > "$scan" || exit 2
-while IFS= read -r file; do
-  file=${file//\\/\/}
-  [[ $file =~ $allowed_env_reader ]] && continue
-  rg -q 'var_os\(|env::var\(' "$file" && gate_reject SHARED-CORES-HOST-ENV "check-shared-cores: HOST.Env reads the environment outside bn_host_env: $file"
-done < "$scan"
+# The ARC mechanism and the reader of HOST.Env have their owners in OWNERS of
+# bn_duplication_gate, whose gates judge every repository that has libraries.
 
 # (h) BNDispatch queue worker pool and pending queue state live only in
 # bn_core_dispatch.

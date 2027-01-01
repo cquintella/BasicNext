@@ -25,8 +25,8 @@ use support::workspace_root;
 
 const SHARED_CORES: &str = "tests/check-shared-cores.sh";
 const SHARED_CORES_INPUTS: &[&str] = &["src", "crates", "libraries", "tests/bn_rt_modules.list"];
-const PLANTED: &str = "crates/bn_interp/src/planted_heap.rs";
-const SECOND_ARC: &str = "struct Slot { strong_count: usize }\n";
+const PLANTED: &str = "crates/bn_interp/src/planted_queue.rs";
+const SECOND_QUEUE: &str = "struct QueueInner { worker_handles: Vec<()> }\n";
 
 #[test]
 fn one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart() {
@@ -42,13 +42,13 @@ fn one_checker_tells_clean_violating_unavailable_and_restored_inputs_apart() {
     );
 
     let change = tree
-        .change(PLANTED, Some(SECOND_ARC))
-        .expect("plant a second ARC mechanism");
+        .change(PLANTED, Some(SECOND_QUEUE))
+        .expect("plant a second worker pool");
     match checker.run(tree.root()).expect("run on the violating copy") {
         Verdict::Rejected(rejections) => {
             assert_eq!(rejections.len(), 1, "{rejections:#?}");
             let Rejection { rule, message } = &rejections[0];
-            assert_eq!(rule, "SHARED-CORES-ARC");
+            assert_eq!(rule, "SHARED-CORES-DISPATCH");
             assert!(message.ends_with(PLANTED), "{message}");
         }
         other => panic!("expected a rejection, got {other:?}"),
@@ -86,7 +86,7 @@ fn a_nonzero_exit_without_a_rule_and_a_rule_with_a_zero_exit_are_checker_failure
         Verdict::CheckerFailure { .. }
     ));
     assert!(matches!(
-        Verdict::classify(Some(0), "gate rule SHARED-CORES-ARC: masked\n"),
+        Verdict::classify(Some(0), "gate rule SHARED-CORES-DISPATCH: masked\n"),
         Verdict::CheckerFailure { .. }
     ));
     assert!(matches!(

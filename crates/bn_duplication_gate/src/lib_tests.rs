@@ -157,6 +157,76 @@ fn an_owner_that_lost_its_marks_is_reported() {
 }
 
 #[test]
+fn a_second_count_of_object_references_is_found() {
+    let core = source("bn_rt", "arc.rs", "pub struct ArcCore { strong: u64 }\n");
+    for (krate, file, copy) in [
+        (
+            "bn_interp",
+            "heap.rs",
+            "struct Slot { strong_count: usize }\n",
+        ),
+        (
+            "bn_llvm",
+            "arc.rs",
+            "const WEAK: &str = \"@bn_arc_weak_objects\";\n",
+        ),
+        (
+            "bn_data",
+            "frame.rs",
+            "fn bump(slot: &mut Slot) { slot.strong += 1; }\n",
+        ),
+        ("bn_rt", "heap.rs", "struct Slot { strong_count: usize }\n"),
+        ("bn_rt", "other_arc.rs", "struct ArcCore;\n"),
+    ] {
+        assert_eq!(
+            kinds(&[core.clone(), source(krate, file, copy)]),
+            [(
+                "owner",
+                format!("object reference counts: crates/{krate}/src/{file}")
+            )]
+        );
+    }
+    let rust_arc = "fn held(a: &Arc<u8>) -> bool { Arc::strong_count(a) > 1 }\n";
+    assert!(kinds(&[core, source("bn_data", "frame.rs", rust_arc)]).is_empty());
+}
+
+#[test]
+fn a_second_reader_of_the_host_environment_is_found() {
+    let core = source(
+        "bn_host_env",
+        "lib.rs",
+        "fn get(name: &str) { std::env::var_os(name); }\n",
+    );
+    for (krate, file, copy) in [
+        (
+            "bn_rt",
+            "env.rs",
+            "// HOST.Env.Get\nfn get(name: &str) { std::env::var_os(name); }\n",
+        ),
+        (
+            "bn_web",
+            "env.rs",
+            "const OPERATION: &str = \"HOST.Env.Has\";\nfn has(n: &str) -> bool { std::env::var(n).is_ok() }\n",
+        ),
+        (
+            "bn_host_env",
+            "second.rs",
+            "// HOST.Env.Get\nfn all() { std::env::vars_os(); }\n",
+        ),
+    ] {
+        assert_eq!(
+            kinds(&[core.clone(), source(krate, file, copy)]),
+            [(
+                "owner",
+                format!("HOST.Env reader: crates/{krate}/src/{file}")
+            )]
+        );
+    }
+    let own_setting = "fn home() { std::env::var_os(\"HOME\"); }\n";
+    assert!(kinds(&[core, source("bn_web", "roots.rs", own_setting)]).is_empty());
+}
+
+#[test]
 fn every_owner_names_marks() {
     for owner in OWNERS {
         assert!(

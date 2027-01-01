@@ -108,13 +108,13 @@ fn a_removed_rule_with_a_surviving_row_fails_with_its_id() {
     let script = "tests/check-shared-cores.sh";
     let original = edit(&copy, script, |text| {
         text.lines()
-            .filter(|line| !line.contains("gate_reject SHARED-CORES-ARC "))
+            .filter(|line| !line.contains("gate_reject SHARED-CORES-DISPATCH "))
             .collect::<Vec<_>>()
             .join("\n")
     });
     assert_only(
         &findings_in(copy.path()).expect("discover the edited copy"),
-        "SHARED-CORES-ARC",
+        "SHARED-CORES-DISPATCH",
     );
     fs::write(copy.join(script), original).expect("restore input");
     assert_eq!(

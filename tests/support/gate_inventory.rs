@@ -278,8 +278,6 @@ const fn rust(
 }
 
 const SHARED_CORES_CASES: &[&str] = &[
-    "the_shared_cores_gate_rejects_a_second_arc_mechanism",
-    "the_shared_cores_gate_rejects_a_second_env_reader",
     "the_shared_cores_gate_lets_process_control_prepare_a_command_only",
     "the_shared_cores_gate_rejects_a_second_dispatch_worker_pool",
     "the_shared_cores_gate_rejects_duplicated_civil_calendar_arithmetic",
@@ -360,24 +358,6 @@ pub const GATE_INVENTORY: &[GateRow] = &[
     .with_evidence(ARCH_EVIDENCE),
     shell(
         "SHARED-CORES-FS-POLICY",
-        SHARED_CORES,
-        SHARED_CORES_SCOPE,
-        NONE,
-        SHARED_CORES_DRIVER,
-        &[],
-    )
-    .with_evidence(ARCH_EVIDENCE),
-    shell(
-        "SHARED-CORES-ARC",
-        SHARED_CORES,
-        SHARED_CORES_SCOPE,
-        NONE,
-        SHARED_CORES_DRIVER,
-        &[],
-    )
-    .with_evidence(ARCH_EVIDENCE),
-    shell(
-        "SHARED-CORES-HOST-ENV",
         SHARED_CORES,
         SHARED_CORES_SCOPE,
         NONE,
