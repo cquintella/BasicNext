@@ -98,9 +98,10 @@ fn a_client_that_does_not_read_holds_the_next_thread() {
 }
 
 /// `Start` writes to a console nobody reads: it is in no wait and comes to no
-/// statement while `Turning` holds the program. One `PRINT` writes more than the
-/// buffers of any system hold, so `Start` stays in it whatever the speed of the
-/// machine; with short lines, each pause gave it time for a few of them only.
+/// statement while `Turning` holds the program. Each `PRINT` writes more than the
+/// buffers of any system hold, so `Start` stays in one of the first two whatever
+/// the speed of the machine (Windows takes one write of any size into an empty
+/// buffer); with short lines, each pause gave it time for a few of them only.
 #[test]
 fn a_thread_that_comes_to_no_statement_shows_its_stack_alone() {
     let source = "FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
@@ -116,7 +117,9 @@ FUNCTION Start() AS VOID
     FOR doubled AS INTEGER = 1 TO 20
         line = line + line
     END FOR
-    PRINT line
+    WHILE TRUE
+        PRINT line
+    END WHILE
 END FUNCTION
 ";
     let directory = TestDirectory::new("dap-limits-stop");
