@@ -128,6 +128,7 @@ pub(crate) fn analyze_with_modules_mode(
         constructor_fields: HashSet::new(),
         completing_targets: HashSet::new(),
         waiting_classes: HashSet::new(),
+        literal_trials: None,
     };
     analyzer.declare_imported_hierarchy(imported_class_model, current_module);
     analyzer.declare_globals(program)?;

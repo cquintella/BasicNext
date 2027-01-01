@@ -29,9 +29,6 @@ pub struct Element {
     /// expected text.
     expr: &'static str,
     expected: &'static str,
-    /// A bracket literal of this element is refused in an alternative
-    /// destination; the cell initializes from a variable instead.
-    literal_in_alt: bool,
 }
 
 impl Element {
@@ -47,7 +44,6 @@ impl Element {
             store_print: String::new(),
             zero_print: String::new(),
             row_store_print: String::new(),
-            literal_in_alt: self.literal_in_alt,
             dim_prelude: String::new(),
         }
     }
@@ -66,7 +62,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "11",
-        literal_in_alt: true,
     },
     Element {
         name: "INT16",
@@ -76,7 +71,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "11",
-        literal_in_alt: true,
     },
     Element {
         name: "FLOAT",
@@ -86,7 +80,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "1.5",
-        literal_in_alt: true,
     },
     Element {
         name: "BOOLEAN",
@@ -96,7 +89,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "TRUE",
-        literal_in_alt: true,
     },
     Element {
         name: "STRING",
@@ -106,7 +98,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "a",
-        literal_in_alt: true,
     },
     Element {
         name: "Base",
@@ -116,7 +107,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: CLASSES,
         expr: "{}.n",
         expected: "1",
-        literal_in_alt: true,
     },
     Element {
         name: "Derived",
@@ -126,7 +116,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: CLASSES,
         expr: "{}.n",
         expected: "1",
-        literal_in_alt: true,
     },
     Element {
         name: "Point",
@@ -136,7 +125,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: STRUCTS,
         expr: "{}.x",
         expected: "1",
-        literal_in_alt: true,
     },
     Element {
         name: "Bag",
@@ -146,7 +134,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: STRUCTS,
         expr: "{}.items[1]",
         expected: "2",
-        literal_in_alt: false,
     },
     Element {
         name: "DATE",
@@ -156,7 +143,6 @@ pub const ELEMENTS: &[Element] = &[
         decls: "",
         expr: "{}",
         expected: "2026-12-28",
-        literal_in_alt: true,
     },
 ];
 
@@ -176,7 +162,6 @@ struct Spec {
     store_print: String,
     zero_print: String,
     row_store_print: String,
-    literal_in_alt: bool,
     /// Statements that bind computed dimensions before the declaration.
     dim_prelude: String,
 }
@@ -205,7 +190,6 @@ impl Spec {
             store_print: "[99, 22]".to_owned(),
             zero_print: "[0, 0]".to_owned(),
             row_store_print: String::new(),
-            literal_in_alt: true,
             dim_prelude: String::new(),
         }
     }
@@ -222,7 +206,6 @@ impl Spec {
             store_print: String::new(),
             zero_print: "[[0, 0], [0, 0]]".to_owned(),
             row_store_print: "[[9, 10], [3, 4]]".to_owned(),
-            literal_in_alt: true,
             dim_prelude: String::new(),
         }
     }
@@ -315,11 +298,7 @@ fn place_code(spec: &Spec, place: &str, with_init: bool) -> Option<PlaceCode> {
         }
         "alternative" => {
             let prelude = if with_init {
-                if spec.literal_in_alt {
-                    format!("LET m AS {ty} OR NULL = {init}")
-                } else {
-                    format!("LET a0 AS {ty} = {init}\nLET m AS {ty} OR NULL = a0")
-                }
+                format!("LET m AS {ty} OR NULL = {init}")
             } else {
                 format!("LET m AS {ty} OR NULL")
             };
@@ -809,7 +788,6 @@ fn int_spec(kind: &str, dims: &[usize]) -> Spec {
         store_print: render(&store_values, dims),
         zero_print: render(&zeros, dims),
         row_store_print: render(&row_values, dims),
-        literal_in_alt: true,
         dim_prelude,
     }
 }

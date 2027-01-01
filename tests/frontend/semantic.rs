@@ -277,6 +277,7 @@ fn semantic_fixtures_are_rejected() {
         "tests/grammar/invalid/float-binding-integer-variable.bn",
         "tests/grammar/invalid/as-string-from-alternative.bn",
         "tests/grammar/invalid/literal-ambiguous-numeric-alternative.bn",
+        "tests/grammar/invalid/bracket-literal-ambiguous-alternative.bn",
         "tests/grammar/invalid/alternative-duplicate-member.bn",
         "tests/grammar/invalid/alternative-narrowing-without-is.bn",
         "tests/grammar/invalid/invalid-alternative-cast.bn",

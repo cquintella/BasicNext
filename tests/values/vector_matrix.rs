@@ -32,23 +32,14 @@ const KNOWN_BNI_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[];
 
-const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
-    ("element INT16 / alternative", "TYPE_MISMATCH"),
-    ("element Point / alternative", "TYPE_MISMATCH"),
-];
+const KNOWN_ELEMENT_FAILURES: KnownFailures = &[];
 
 const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
-const LITERAL_IN_ALTERNATIVE: &str =
-    "a literal takes its type from its elements in an alternative destination";
 
 /// Why each known failure of the matrix is there (a cell is one known failure
 /// when any mode lists it). The test below refuses a ratchet entry without a
 /// reason and a reason without its entry.
-const KNOWN_REASONS: &[(&str, &str)] = &[
-    ("destructure / session", DESTRUCTURED_NAMES),
-    ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
-    ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
-];
+const KNOWN_REASONS: &[(&str, &str)] = &[("destructure / session", DESTRUCTURED_NAMES)];
 
 /// Session cells: `bnr` input lines and the exact standard output.
 const SESSION_CELLS: &[(&str, &str, &str)] = &[
@@ -334,12 +325,6 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
     ));
     let (no_statics, statics): (Vec<Cell>, Vec<Cell>) = cells
         .into_iter()
-        .filter(|cell| {
-            !matches!(
-                cell.name.as_str(),
-                "element INT16 / alternative" | "element Point / alternative"
-            )
-        })
         .partition(|cell| !cell.source.contains("STATIC"));
     let failures = sanitizer_failures(&statics, "vector-asan");
     assert!(failures.is_empty(), "{}", failures.join("\n"));

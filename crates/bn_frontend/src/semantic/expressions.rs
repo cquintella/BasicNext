@@ -24,6 +24,11 @@ impl ExpressionTyping for Analyzer {
         {
             return self.struct_literal_as(expression, values, expected, &fields, locals);
         }
+        if let (ExpressionKind::Vector { values }, Type::Alternative(members)) =
+            (&expression.kind, expected)
+        {
+            return self.literal_in_alternative(expression, values, members, locals);
+        }
         if matches!(&expression.kind, ExpressionKind::Vector { values } if values.is_empty())
             && let Type::Vector {
                 element,

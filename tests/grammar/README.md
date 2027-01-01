@@ -31,6 +31,7 @@ production of the grammar except those it lists with a reason.
 | `valid/integer-literal-float-binding.bn` | Accept and run | 0.6.2 C2: decimal, hexadecimal, binary and negative integer literals initialize `FLOAT` / `FLOAT32` bindings. |
 | `valid/negative-local-constants.bn` | Accept and run | 0.6.2 C1: inferred local `CONST` from `-1`, `-2.5`, `-0xFF`. |
 | `valid/literal-into-numeric-alternative.bn` | Accept and run | A numeric literal in an alternative type takes its default type, else the only alternative of its class. |
+| `valid/bracket-literal-into-alternative.bn` | Accept and run | A vector or `STRUCT` literal in an alternative type takes the alternative it is, else the only one that accepts it. |
 | `valid/build-float-compare-nan.bn` | Accept and run | IEEE 754 comparisons with `NAN` at run time on both backends (`<>` is `TRUE`). |
 | `valid/build-print-general-alternatives.bn` | Accept and run | `PRINT` of a general alternative (`INTEGER OR STRING OR BOOLEAN [OR NULL]`) repeated in one function and through a parameter; the native lowering uses a fresh value id per extracted member. |
 | `valid/alternative-widening.bn` | Accept and run | An alternative widens to one that contains all its members (`LET`, argument, return, field, reassignment); `IS` keeps answering for the alternative held. |
@@ -92,6 +93,7 @@ production of the grammar except those it lists with a reason.
 | `invalid/inexact-integer-literal-float.bn` | Reject (semantic) | `9007199254740993` (`2^53 + 1`) does not take the type of a `FLOAT` operand. |
 | `invalid/gcd-uint64-argument.bn` | Reject (semantic) | A `UINT64` argument to `BNMath.Gcd` may not fit `INT64`. |
 | `invalid/literal-ambiguous-numeric-alternative.bn` | Reject (semantic) | A literal in `INT8 OR INT16` has no default-type or single same-class alternative. |
+| `invalid/bracket-literal-ambiguous-alternative.bn` | Reject (semantic) | `INT16[2] OR INT64[2] = [1, 2]`: both accept the literal and it is neither. |
 | `invalid/vector-literal-unrelated-element.bn` | Reject (semantic) | A vector literal element not assignable to the declared element type is `TYPE_MISMATCH` naming that element. |
 | `invalid/alternative-duplicate-member.bn` | Reject (semantic) | `INTEGER OR INT32` repeats a member after alias resolution. |
 | `invalid/async-parameter-user-class-named-queue.bn` | Reject (semantic) | A user class named `Queue` is not a dispatch handle, so it is not a valid `ASYNC` parameter: the module decides, not the name. |

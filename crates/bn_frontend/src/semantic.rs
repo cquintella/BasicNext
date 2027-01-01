@@ -455,6 +455,8 @@ struct Analyzer {
     constructor_fields: HashSet<Span>,
     completing_targets: HashSet<ExprId>,
     waiting_classes: HashSet<String>,
+    /// Set while a bracket literal is typed in an alternative.
+    literal_trials: Option<alternative_literals::LiteralTrials>,
 }
 
 #[derive(Clone, Debug)]
@@ -760,6 +762,7 @@ mod member_types;
 #[path = "semantic/member_visibility.rs"]
 mod member_visibility;
 pub(crate) use member_visibility::MemberVisibility;
+mod alternative_literals;
 #[path = "semantic/narrowing.rs"]
 mod narrowing;
 #[path = "semantic/recording.rs"]
