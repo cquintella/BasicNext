@@ -100,7 +100,7 @@ pub const OWNERS: &[Owner] = &[
     },
     Owner {
         concern: "host table slots",
-        owners: &["bn_abi", "bn_provider_abi"],
+        owners: &["bn_abi_layout", "bn_provider_abi"],
         marks: &["host_table_has_slot("],
     },
 ];

@@ -7,7 +7,9 @@
 
 use std::ffi::{CString, c_char};
 
-use crate::{BN_TEXT_UNTERMINATED, MAX_REPORT_TEXT_BYTES};
+use crate::{
+    BN_TEXT_UNTERMINATED, HOST_STRING_MAX_BYTES, HOST_TRANSFER_MAX_BYTES, MAX_REPORT_TEXT_BYTES,
+};
 
 /// Copies `text`. A null pointer is an empty string. No terminator inside
 /// [`MAX_REPORT_TEXT_BYTES`] is [`BN_TEXT_UNTERMINATED`], and nothing past
@@ -147,12 +149,6 @@ pub unsafe fn bounded_static_str(text: *const c_char) -> Option<&'static str> {
     }
     None
 }
-
-/// The most bytes one console or file write accepts.
-pub const HOST_TRANSFER_MAX_BYTES: usize = 1024 * 1024;
-
-/// The most bytes one host-owned `STRING` allocation accepts across `bn_host_v1`.
-pub const HOST_STRING_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// The `count` bytes at `bytes`. A zero count is empty and does not read.
 ///

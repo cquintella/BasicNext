@@ -14,7 +14,7 @@ use std::time::Duration;
 use super::support::{TestDir, bnc, bni, prerequisites, run, workspace_root};
 
 const LINE: &str = "abi-c\n";
-const HEADER_MARK: &str = "/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */";
+const HEADER_MARK: &str = "/* Generated from crates/bn_abi_layout/src/lib.rs. Do not edit. */";
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 
 const MODULE: &str = "\
