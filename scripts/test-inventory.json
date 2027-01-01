@@ -1849,7 +1849,7 @@
     "bn::test/values::vector_large_fixed::a_frame_that_does_not_fit_stops_wherever_it_is_entered_from",
     "bn::test/values::vector_large_fixed::a_large_fixed_vector_runs_in_a_task",
     "bn::test/values::vector_large_fixed::a_large_fixed_vector_runs_on_the_stack_of_the_program",
-    "bn::test/values::vector_differential::a_planted_use_after_release_is_found"
+    "bn::test/values::vector_differential::a_planted_use_after_release_is_stopped_by_the_runtime_with_its_seed"
   ],
   "matrices": [
     {

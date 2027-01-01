@@ -21,6 +21,7 @@ pub mod native_provider;
 pub mod prerequisites;
 mod unique_directory;
 pub mod vector_cells;
+pub mod vector_dimension_cells;
 
 static UNIQUE_ID: AtomicU64 = AtomicU64::new(0);
 

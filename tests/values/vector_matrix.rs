@@ -234,7 +234,10 @@ fn elements_in_every_place_match_the_rules_on_three_modes() {
 #[test]
 fn dimensions_ranks_and_lengths_are_covered_for_every_operation() {
     let directory = TestDir::new("vector-dimensions").expect("create test directory");
-    let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
+    let cells = selected(
+        support::vector_dimension_cells::dimension_cells(),
+        "BN_VECTOR_CELL",
+    );
     assert!(cells.len() >= 40, "the cover has {} cells", cells.len());
     run_three_mode_matrix(&cells, &directory, &[], &[], &[]);
 }
@@ -335,7 +338,10 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
 #[cfg(unix)]
 #[test]
 fn address_sanitizer_finds_no_fault_in_the_dimension_cells() {
-    let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
+    let cells = selected(
+        support::vector_dimension_cells::dimension_cells(),
+        "BN_VECTOR_CELL",
+    );
     let failures = leak_failures(&cells, "vector-dimension-leaks");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

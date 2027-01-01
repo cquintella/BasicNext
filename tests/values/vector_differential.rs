@@ -362,7 +362,7 @@ fn random_vector_programs_match_the_model_on_both_backends() {
 /// `AddressSanitizer` sees.
 #[cfg(unix)]
 #[test]
-fn a_planted_use_after_release_is_found() {
+fn a_planted_use_after_release_is_stopped_by_the_runtime_with_its_seed() {
     let planted = Cell {
         name: "seed planted-use-after-release".to_owned(),
         source: "CLASS Box\n    PUBLIC n AS INTEGER = 7\n    PUBLIC FUNCTION CONSTRUCTOR()\n    END FUNCTION\n    PUBLIC FUNCTION DESTRUCTOR()\n        PRINT \"free\"\n    END FUNCTION\nEND CLASS\n\nFUNCTION Start() AS VOID\n    LET b AS Box = NEW Box()\n    RELEASE b\n    PRINT b.n\nEND FUNCTION\n".to_owned(),
