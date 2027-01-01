@@ -114,3 +114,47 @@ fn local_classes_may_have_the_name_of_a_host_type() {
     writeln!(program, "FUNCTION Start() AS VOID\n{body}END FUNCTION").expect("text");
     support::assert_all_print("host-names", &program, &expected);
 }
+
+/// The built-in functions that are not reserved words, each with the type of
+/// its argument and one value of it.
+const BUILTINS: [(&str, &str, &str); 6] = [
+    ("ASC", "STRING", "\"A\""),
+    ("CHAR", "INTEGER", "66"),
+    ("VAL", "STRING", "\"1\""),
+    ("STR", "INTEGER", "7"),
+    ("TYPEOF", "INTEGER", "7"),
+    ("RequireLive", "BOOLEAN", "FALSE"),
+];
+
+#[test]
+fn a_local_named_as_builtin_is_what_its_call_runs() {
+    let mut program = String::new();
+    let mut body = String::new();
+    let mut expected = String::new();
+    for (index, (name, ty, argument)) in BUILTINS.iter().enumerate() {
+        write!(
+            program,
+            "FUNCTION Mine{index}(x AS {ty}) AS INTEGER\n    RETURN {index}\nEND FUNCTION\n\n\
+             FUNCTION Parameter{index}({name} AS FUNCTION({ty}) AS INTEGER) AS INTEGER\n    \
+             LET kept AS FUNCTION({ty}) AS INTEGER = {name}\n    \
+             RETURN {name}({argument}) * 10 + kept({argument})\nEND FUNCTION\n\n"
+        )
+        .expect("text");
+        write!(
+            body,
+            "    PRINT Parameter{index}(Mine{index})\n    IF TRUE THEN\n        \
+             LET {name} AS FUNCTION({ty}) AS INTEGER = Mine{index}\n        \
+             PRINT {name}({argument})\n    END IF\n"
+        )
+        .expect("text");
+        write!(expected, "{}\n{index}\n", index * 11).expect("text");
+    }
+    write!(
+        program,
+        "FUNCTION Start() AS VOID\n{body}    RequireLive(TRUE)\n    \
+         PRINT STR(7), TYPEOF(7), ASC(\"A\"), CHAR(66), VAL(\"1\")\nEND FUNCTION\n"
+    )
+    .expect("text");
+    expected.push_str("7 INT32 65 B 1.0\n");
+    support::assert_all_print("local-builtin-names", &program, &expected);
+}

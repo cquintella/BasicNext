@@ -432,8 +432,7 @@ impl Builder<'_> {
                             ty,
                             span: expression.span,
                         }
-                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "TYPEOF")
-                    {
+                    } else if self.calls_builtin(callee, "TYPEOF") {
                         let [argument] = arguments.as_slice() else {
                             return Err(ir_error("TYPEOF has invalid operands", expression.span));
                         };
@@ -445,8 +444,7 @@ impl Builder<'_> {
                             ty,
                             span: expression.span,
                         }
-                    } else if matches!(callee.kind, ExpressionKind::Name { ref name } if name == "STR")
-                    {
+                    } else if self.calls_builtin(callee, "STR") {
                         let [argument] = arguments.as_slice() else {
                             return Err(ir_error(
                                 bn_catalog::text("frontend", "msg.str_invalid_operands"),

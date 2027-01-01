@@ -209,7 +209,9 @@ impl Analyzer {
                 let ty = self.expression(operand, locals)?;
                 self.sizeof_type(&ty, operand.span)
             }
-            ExpressionKind::Name { name } if name == bn_ir::names::REQUIRE_LIVE => {
+            ExpressionKind::Name { name }
+                if name == bn_ir::names::REQUIRE_LIVE && !locals.contains_key(name) =>
+            {
                 Err(type_mismatch(
                     bn_catalog::text("frontend", "msg.require_live_direct"),
                     display(&bn_ir::names::require_live_signature()),

@@ -272,6 +272,12 @@ impl<'a> Builder<'a> {
             .is_some_and(|symbol| !symbol.module_level)
     }
 
+    /// True when `callee` is the built-in function `name`, not a local of that name.
+    pub(super) fn calls_builtin(&self, callee: &Expression, name: &str) -> bool {
+        matches!(&callee.kind, ExpressionKind::Name { name: written } if written == name)
+            && !self.names_local(callee)
+    }
+
     pub(super) fn expression_symbol(
         &mut self,
         expression: &Expression,
@@ -435,6 +441,7 @@ impl<'a> Builder<'a> {
                 name.as_str(),
                 "ASC" | "CHAR" | "VAL" | bn_ir::names::REQUIRE_LIVE
             )
+            && !self.names_local(callee)
         {
             let values = self.operands(arguments, false)?;
             let function = if name == bn_ir::names::REQUIRE_LIVE {
