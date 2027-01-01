@@ -34,12 +34,10 @@ const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[];
 
 const KNOWN_ELEMENT_FAILURES: KnownFailures = &[];
 
-const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
-
 /// Why each known failure of the matrix is there (a cell is one known failure
 /// when any mode lists it). The test below refuses a ratchet entry without a
 /// reason and a reason without its entry.
-const KNOWN_REASONS: &[(&str, &str)] = &[("destructure / session", DESTRUCTURED_NAMES)];
+const KNOWN_REASONS: &[(&str, &str)] = &[];
 
 /// Session cells: `bnr` input lines and the exact standard output.
 const SESSION_CELLS: &[(&str, &str, &str)] = &[
@@ -160,7 +158,7 @@ const SESSION_CELLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const KNOWN_SESSION_FAILURES: KnownFailures = &[("destructure / session", "NAME_NOT_FOUND")];
+const KNOWN_SESSION_FAILURES: KnownFailures = &[];
 
 #[test]
 fn every_known_failure_states_its_reason() {

@@ -864,3 +864,75 @@ w[Pick()]
     assert_eq!((code, stderr.as_str()), (0, ""));
     assert_eq!(stdout, "picked\n[3, 4] : INT32[2]\n");
 }
+
+/// Each name of a destructuring `LET` stays for the later turns as the name
+/// of any other `LET` (ide-tooling.md, "Carried bindings").
+#[test]
+fn a_destructuring_let_carries_each_of_its_names() {
+    let input = "STRUCT Site
+    name AS STRING
+    port AS INTEGER
+END STRUCT
+LET n AS INTEGER = 2
+LET v AS INTEGER[2] = [1, 2]
+LET [a, b] = v
+a = a + 10
+PRINT \"vector\", a, b, v
+LET long AS INT64[2] = [1, 2]
+LET [wide AS INT64, other AS INT64 OR NULL] = long
+PRINT \"typed\", wide, other IS INT64
+LET s AS Site = [\"host\", 80]
+LET [port, name] = s
+PRINT \"struct\", name, port
+LET grid AS INTEGER[n][n] = [[1, 2], [3, 4]]
+LET [top, bottom] = grid
+n = 9
+top[0] = 7
+PRINT \"rows\", top, LEN(bottom), grid
+LET p AS POINTER TO INTEGER[2] = NEW INTEGER[2]
+LET [p0, p1] = p
+PRINT \"region\", p0, p1
+LET [a, extra] = [5, 6]
+PRINT \"again\", a, b, extra
+LET b AS STRING = \"text\"
+PRINT \"replaced\", a, b
+:bindings
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert!(!stderr.contains("error["), "{stderr}");
+    for expected in [
+        "vector 11 2 [1, 2]\n",
+        "typed 1 TRUE\n",
+        "struct host 80\n",
+        "rows [7, 2] 2 [[1, 2], [3, 4]]\n",
+        "region 0 0\n",
+        "again 5 2 6\n",
+        "replaced 5 text\n",
+        "LET wide AS INT64 [ALIVE]",
+        "LET bottom AS INT32[] [ALIVE]",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+}
+
+/// A name local to a block of the turn is not carried, and one that a turn
+/// that fails would define leaves the earlier one.
+#[test]
+fn a_destructuring_let_in_a_block_or_a_failed_turn_carries_nothing() {
+    let input = "LET v AS INTEGER[2] = [1, 2]
+LET [kept, other] = v
+IF TRUE THEN
+    LET [inner, second] = v
+    PRINT \"inside\", inner + second
+END IF
+PRINT inner
+LET [kept, other] = [1, 2, 3]
+PRINT \"still\", kept, other
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
+    assert!(stderr.contains("error[NAME_NOT_FOUND]"), "{stderr}");
+    assert!(stderr.contains("error[TYPE_MISMATCH]"), "{stderr}");
+    assert!(stdout.contains("inside 3\n"), "{stdout}");
+    assert!(stdout.contains("still 1 2\n"), "{stdout}");
+}

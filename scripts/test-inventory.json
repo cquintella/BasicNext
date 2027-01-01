@@ -436,6 +436,8 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bnr::test/integration::a_destructuring_let_in_a_block_or_a_failed_turn_carries_nothing",
+    "bnr::test/integration::a_destructuring_let_carries_each_of_its_names",
     "bn::test/programs::literal_in_alternative::literal_in_alternative_nested_is_checked_in_bounded_time",
     "bn::test/programs::literal_in_alternative::literal_in_alternative_is_refused_when_no_member_or_two_accept_it",
     "bn::test/programs::literal_in_alternative::literal_in_alternative_prefers_the_type_it_has_with_no_destination",
