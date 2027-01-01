@@ -13,3 +13,23 @@ fn seeks_across_widths_nul_and_end_of_text() {
         assert_eq!(cursor.read(text.as_bytes(), index), text.chars().nth(index));
     }
 }
+
+#[test]
+fn a_cursor_survives_its_word() {
+    for text in ["a😀中é\0b", "plain"] {
+        let mut word = ScalarCursor::UNREAD;
+        assert!(ScalarCursor::from_word(word, text.len()).is_none());
+        for index in [3, 1, 4, 0, 2] {
+            let mut cursor = ScalarCursor::from_word(word, text.len()).unwrap_or_default();
+            assert_eq!(cursor.read(text.as_bytes(), index), text.chars().nth(index));
+            word = cursor.to_word();
+            assert_eq!(ScalarCursor::word_is_ascii(word), text.is_ascii());
+        }
+    }
+    let past = ScalarCursor {
+        scalar: 1 << 31,
+        byte: 1 << 31,
+        ascii: Some((1 << 32, false)),
+    };
+    assert_eq!(past.to_word(), ScalarCursor::UNREAD);
+}
