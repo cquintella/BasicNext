@@ -497,7 +497,7 @@ pub extern "C" fn bn_rt_core_async_submit(
     argument_count: u32,
     out_task: *mut u64,
 ) -> i32 {
-    crate::ffi_boundary_abi::guarded(STATUS_TASK_FAILED, || {
+    crate::ffi_boundary_abi::guarded_or_report(STATUS_TASK_FAILED, || {
         const OPERATION: &str = "ASYNC";
         crate::console::forward_task_output_at_exit();
         let guard = ContextGuard {

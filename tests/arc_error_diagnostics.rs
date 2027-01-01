@@ -869,3 +869,68 @@ fn a_receiver_lent_by_its_destructor_cannot_be_kept() {
         );
     }
 }
+
+/// A release leaves its place for the `DESTRUCTOR` it runs. One of a library
+/// takes it too, or a callback that the library runs would be reported there.
+#[test]
+fn a_library_destructor_keeps_no_place_of_the_release() {
+    let library = "\
+EXPORT CLASS Closing
+    PUBLIC FUNCTION CONSTRUCTOR()
+        LET opened AS BOOLEAN = TRUE
+        PRINT \"open\", opened
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT \"close\"
+    END FUNCTION
+END CLASS
+";
+    let program = "\
+IMPORT BNAbiShapes AS S
+
+CLASS Own
+    PUBLIC FUNCTION CONSTRUCTOR()
+        PRINT \"own\"
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        PRINT \"end\"
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET closing AS S.Closing = NEW S.Closing()
+    RELEASE closing
+    LET own AS Own = NEW Own()
+    RELEASE own
+END FUNCTION
+";
+    let directory =
+        setup_shapes_program_with_extra("arc-diag-library-destructor", program, library, "");
+    assert_both_backends_succeed(&directory, "open TRUE\nclose\nown\nend\n");
+    let emitted = run(
+        bnc()
+            .args(["--emit", "llvm"])
+            .arg(directory.join("main.bn"))
+            .current_dir(directory.path()),
+        None,
+        TOOL_TIMEOUT,
+    )
+    .expect("emit the LLVM IR");
+    let ir = String::from_utf8_lossy(&emitted.stdout);
+    let guards: Vec<&str> = ir
+        .split("\ndefine ")
+        .filter(|function| {
+            function
+                .lines()
+                .next()
+                .is_some_and(|line| line.contains("DESTRUCTOR.guarded"))
+        })
+        .collect();
+    assert_eq!(guards.len(), 2, "{ir}");
+    for guard in guards {
+        assert!(
+            guard.contains("store ptr null, ptr @.bn_entry_site"),
+            "{guard}"
+        );
+    }
+}

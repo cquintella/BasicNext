@@ -76,11 +76,11 @@ pub(crate) fn define_sites(text: &mut crate::ir::LlvmModule) {
     }
 }
 
-/// Whether `function` is entered from a place of the program that
-/// [`ENTRY_SITE`] names.
-fn takes_entry_site(module: &Module, function: &Function, runs: &RunEntries) -> bool {
-    !module.is_library_body(function)
-        && (function.kind == FunctionKind::Destructor || runs.values.contains(&function.name))
+/// Whether a call may leave its place in [`ENTRY_SITE`] for `function`, which
+/// then clears it: a member of a library too, or a callback that it runs would
+/// take the place for its own.
+fn entered_from_a_site(function: &Function, runs: &RunEntries) -> bool {
+    function.kind == FunctionKind::Destructor || runs.values.contains(&function.name)
 }
 
 /// The function to call instead of `name` where no BN call checks the stack.
@@ -119,7 +119,8 @@ pub(crate) fn emit(
     runs: &RunEntries,
 ) {
     let contains_runs = !runs.is_empty();
-    let sited = takes_entry_site(module, function, runs);
+    let entered = entered_from_a_site(function, runs);
+    let sited = entered && !module.is_library_body(function);
     let is_start = function.kind == FunctionKind::Entry;
     let guard = symbol(&function.name);
     let header = if is_start {
@@ -134,11 +135,10 @@ pub(crate) fn emit(
     if is_start {
         crate::functions::emit_program_setup(text, module, policy);
     }
-    if runs.values.contains(&function.name) && !sited {
-        text.emit(set_entry_site(O::null()));
-    }
     if sited {
         text.assign("site", I::load(T::Ptr, O::global(ENTRY_SITE)));
+    }
+    if entered {
         text.emit(set_entry_site(O::null()));
     }
     let body = crate::names::llvm_function_symbol(&function.name);
