@@ -13,10 +13,17 @@
 //! after that. A borrowed value (a `Load`, a field, a parameter) is never
 //! consumed. `STOP` ends the process, so values still owned there are not a
 //! leak.
+//!
+//! What is stored inside its place has no count: [`object_storage`] says when a
+//! value of it may still be returned.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use bn_types::Type;
+
+#[path = "object_storage.rs"]
+mod object_storage;
+use object_storage::{ObjectStorage, Reads, declared_structs};
 
 use super::operands::{instruction_defines, instruction_type, instruction_uses};
 use crate::ownership::{ModuleOwnership, is_arc_type as canonical_is_arc_type};
@@ -45,6 +52,8 @@ fn counts_only_string_buffers(types: &ArcTypes<'_>, ty: &Type) -> bool {
 pub(super) struct ArcTypes<'a> {
     module: &'a Module,
     ownership: ModuleOwnership<'a>,
+    /// The names of the declared `STRUCT`s.
+    structs: HashSet<&'a str>,
 }
 
 impl<'a> ArcTypes<'a> {
@@ -52,6 +61,7 @@ impl<'a> ArcTypes<'a> {
         Self {
             module,
             ownership: ModuleOwnership::new(module),
+            structs: declared_structs(module),
         }
     }
 }
@@ -238,12 +248,13 @@ const CONSUMED_VALUE_USE: &str = "an owned value is used after it was consumed";
 /// compare deterministically).
 type Owned = BTreeSet<u32>;
 
-/// The state on entry to a block: the owned values alive, and the values
-/// already consumed (none may be read again).
+/// The state on entry to a block: the owned values alive, the values already
+/// consumed (none may be read again), and those read from an object.
 #[derive(Clone, Default)]
 struct State {
     owned: Owned,
     consumed: BTreeSet<u32>,
+    reads: Reads,
 }
 
 /// The type of every value `function` defines.
@@ -263,6 +274,7 @@ pub fn defined_value_types(function: &Function) -> HashMap<ValueId, Type> {
 
 fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Diagnostic> {
     let value_types = defined_value_types(function);
+    let storage = ObjectStorage::new(&types.structs, function, &value_types);
     // The first block of an id, as a scan would find it (ids are checked
     // dense later, by `validate`).
     let mut positions: HashMap<u32, usize> = HashMap::new();
@@ -281,8 +293,10 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
         let State {
             mut owned,
             consumed: consumed_values,
+            reads,
         } = check_instructions(
             types,
+            &storage,
             function,
             &block.instructions,
             &value_types,
@@ -291,6 +305,12 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
         check_terminator_use(&block.terminator, &consumed_values, function)?;
         match &block.terminator {
             Terminator::Return { value } => {
+                if value.is_some_and(|value| reads.has_ended(value)) {
+                    return Err(invalid_ir(
+                        bn_catalog::text("frontend", "ir.returned_storage_ended"),
+                        function.span,
+                    ));
+                }
                 if let Some(value) = value
                     && value_types
                         .get(value)
@@ -314,6 +334,7 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
                 let state = State {
                     owned,
                     consumed: consumed_values,
+                    reads,
                 };
                 merge(
                     &mut entry_state,
@@ -331,6 +352,7 @@ fn validate_function(types: &ArcTypes<'_>, function: &Function) -> Result<(), Di
                 let state = State {
                     owned,
                     consumed: consumed_values,
+                    reads,
                 };
                 merge(
                     &mut entry_state,
@@ -411,6 +433,7 @@ fn weak_store_captures_previous(
 /// Applies one block's instructions to the ownership `state`.
 fn check_instructions(
     types: &ArcTypes<'_>,
+    storage: &ObjectStorage,
     function: &Function,
     instructions: &[Instruction],
     value_types: &HashMap<ValueId, Type>,
@@ -419,6 +442,7 @@ fn check_instructions(
     let State {
         mut owned,
         consumed: mut consumed_values,
+        mut reads,
     } = state;
     for instruction in instructions {
         let span = instruction.span();
@@ -459,6 +483,7 @@ fn check_instructions(
             }
             consumed_values.insert(value.0);
         }
+        storage.apply(instruction, value_types, &mut reads);
         if let Some(value) = instruction_defines(instruction) {
             // A loop can execute this definition again after its previous
             // iteration's value was consumed.
@@ -471,6 +496,7 @@ fn check_instructions(
     Ok(State {
         owned,
         consumed: consumed_values,
+        reads,
     })
 }
 
@@ -492,7 +518,8 @@ fn merge(
         Some(existing) => {
             let previous_len = existing.consumed.len();
             existing.consumed.extend(state.consumed.iter().copied());
-            if existing.consumed.len() != previous_len {
+            let reads_grew = existing.reads.join(&state.reads);
+            if reads_grew || existing.consumed.len() != previous_len {
                 pending.push_back(target);
             }
             Ok(())

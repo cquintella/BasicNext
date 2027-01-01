@@ -17,13 +17,13 @@
 //! change a value read from one.
 
 use super::declared_vectors::holds_computed_vector;
-use super::ownership::may_hold_object;
 use super::places::Place;
 use super::{
     AssignPlace, Builder, Diagnostic, Expression, ExpressionKind, ExpressionLowering, ForHeader,
     Instruction, Span, Statement, Type, ValueId, expression_type, is_namespace_type,
 };
 use crate::ast::Block;
+use bn_ir::ownership::may_hold_object;
 use bn_types::literals::{NumericClass, numeric_alternative};
 
 impl Builder<'_> {

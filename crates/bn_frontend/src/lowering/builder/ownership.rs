@@ -14,6 +14,7 @@
 
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use bn_ir::ownership::may_hold_object;
 
 impl Builder<'_> {
     /// Whether values of `ty` carry strong references, so ownership
@@ -442,18 +443,4 @@ impl Builder<'_> {
 /// The first value of `values` other than `keep`.
 fn position_except(values: &[(ValueId, Span)], keep: Option<ValueId>) -> Option<usize> {
     values.iter().position(|(value, _)| Some(*value) != keep)
-}
-
-/// Whether a counted value of `ty` is an object or may hold one: not a
-/// `STRING`, an `Error`, a `Task`, or a `HOST` handle.
-pub(super) fn may_hold_object(ty: &Type) -> bool {
-    match ty {
-        Type::String => false,
-        Type::Named(name) => {
-            name != "Error" && name != "Task" && !bn_ir::names::is_counted_host_handle(name)
-        }
-        Type::Vector { element, .. } => may_hold_object(element),
-        Type::Alternative(members) => members.iter().any(may_hold_object),
-        _ => true,
-    }
 }

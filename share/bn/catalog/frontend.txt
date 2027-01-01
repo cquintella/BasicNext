@@ -162,6 +162,7 @@ ir.weak_static_index = weak static field cannot be indexed
 ir.weak_static_type = weak static field must have a class or interface reference type
 ir.weak_static_name = weak static class and field names cannot be empty
 ir.weak_store_previous = a weak store cannot capture a previous owned value
+ir.returned_storage_ended = a returned vector or STRUCT is read from an object that ended before the return
 ir.async_result_type = asynchronous function result must be VOID, INT32, FLOAT64, STRING or BOOLEAN, optionally OR Error
 ir.parameter_type = a parameter is used with a type its declaration does not have
 ir.await_handle = dispatch await requires a Task or a Ticket
