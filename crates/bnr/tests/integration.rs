@@ -749,3 +749,18 @@ PRINT v
     assert!(stderr.contains("error[TYPE_MISMATCH]"), "{stderr}");
     assert!(stdout.contains("[1, 2]\n"), "{stdout}");
 }
+
+/// The preview of a vector shows the value after what its expression printed.
+#[test]
+fn a_previewed_value_keeps_what_its_expression_printed() {
+    let input = "LET w AS INTEGER[2][2] = [[1, 2], [3, 4]]
+FUNCTION Pick() AS INTEGER
+    PRINT \"picked\"
+    RETURN 1
+END FUNCTION
+w[Pick()]
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    assert_eq!(stdout, "picked\n[3, 4] : INT32[2]\n");
+}

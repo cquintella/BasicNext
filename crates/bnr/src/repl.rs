@@ -318,19 +318,19 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                 }
                                 let _ = rl.add_history_entry(&submission);
                                 update_context(&repl_context, &session);
+                                // A preview replaces the value only, never
+                                // what the turn printed.
+                                if !stdout.is_empty() && !session.is_live() {
+                                    print!("{stdout}");
+                                }
                                 if let Some(preview) = structured_preview {
                                     if let Some(ty) = result_type {
                                         println!("{preview} : {ty}");
                                     } else {
                                         println!("{preview}");
                                     }
-                                } else {
-                                    if !stdout.is_empty() && !session.is_live() {
-                                        print!("{stdout}");
-                                    }
-                                    if let (Some(val), Some(ty)) = (result_value, result_type) {
-                                        println!("{val} : {ty}");
-                                    }
+                                } else if let (Some(val), Some(ty)) = (result_value, result_type) {
+                                    println!("{val} : {ty}");
                                 }
                             }
                             ExecutionOutcome::Failure { stdout, diagnostic } => {
@@ -428,17 +428,15 @@ fn report_piped_turn(outcome: ExecutionOutcome, out: &mut dyn Write, err: &mut d
             for notice in &notices {
                 let _ = writeln!(err, "{notice}");
             }
+            let _ = write!(out, "{stdout}");
             if let Some(preview) = structured_preview {
                 if let Some(ty) = result_type {
                     let _ = writeln!(out, "{preview} : {ty}");
                 } else {
                     let _ = writeln!(out, "{preview}");
                 }
-            } else {
-                let _ = write!(out, "{stdout}");
-                if let (Some(val), Some(ty)) = (result_value, result_type) {
-                    let _ = writeln!(out, "{val} : {ty}");
-                }
+            } else if let (Some(val), Some(ty)) = (result_value, result_type) {
+                let _ = writeln!(out, "{val} : {ty}");
             }
             false
         }
