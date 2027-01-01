@@ -90,7 +90,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             },
         ) => {
             (expected_dimensions == actual_dimensions
-                || open_dimensions(expected_dimensions, actual_dimensions))
+                || bn_types::dimensions_accept(expected_dimensions, actual_dimensions))
                 && compatible(expected, actual)
         }
         (
@@ -101,7 +101,7 @@ pub(crate) fn compatible(expected: &Type, actual: &Type) -> bool {
             Type::Pointer {
                 element: actual, ..
             },
-        ) if open_dimensions(expected_dimensions, &[bn_types::RUNTIME_DIMENSION])
+        ) if bn_types::dimensions_accept(expected_dimensions, &[bn_types::Dimension::Open])
             && compatible(expected, actual) =>
         {
             true
@@ -271,12 +271,7 @@ pub fn display(ty: &Type) -> String {
             dimensions
                 .iter()
                 .fold(String::new(), |mut name, dimension| {
-                    use std::fmt::Write;
-                    if *dimension == bn_types::RUNTIME_DIMENSION {
-                        name.push_str("[]");
-                    } else {
-                        let _ = write!(name, "[{dimension}]");
-                    }
+                    name.push_str(&dimension.spelled());
                     name
                 })
         ),
@@ -322,8 +317,7 @@ pub(crate) fn typeof_name(ty: &Type) -> String {
             dimensions
                 .iter()
                 .fold(String::new(), |mut name, dimension| {
-                    use std::fmt::Write;
-                    let _ = write!(name, "[{dimension}]");
+                    name.push_str(&dimension.spelled());
                     name
                 })
         ),

@@ -808,14 +808,14 @@ fn vector_dimensions_are_exact_and_empty_literals_use_context() {
         symbol_type(&model, "matrix"),
         &Type::Vector {
             element: Box::new(Type::Integer(IntegerType::Int32)),
-            dimensions: vec![2, 3],
+            dimensions: vec![bn_types::Dimension::Fixed(2), bn_types::Dimension::Fixed(3)],
         }
     );
     assert_eq!(
         symbol_type(&model, "empty"),
         &Type::Vector {
             element: Box::new(Type::Integer(IntegerType::Int32)),
-            dimensions: vec![0],
+            dimensions: vec![bn_types::Dimension::Fixed(0)],
         }
     );
     assert!(

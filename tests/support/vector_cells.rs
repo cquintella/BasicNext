@@ -678,6 +678,33 @@ pub fn element_cells() -> Vec<Cell> {
     cells
 }
 
+/// Every element type in a vector of computed length: alone and in an
+/// alternative, whole values and elements are replaced, and the vector that
+/// was copied keeps its own.
+pub fn computed_cells() -> Vec<Cell> {
+    let mut cells = Vec::new();
+    for element in ELEMENTS {
+        let Element {
+            ty, init, other, ..
+        } = element;
+        let (first, value) = element.observe("first[0]");
+        let (whole, _) = element.observe("v[0]");
+        let body = format!(
+            "LET n AS INTEGER = 2\nLET first AS {ty}[n] = {init}\nLET v AS {ty}[n] = {other}\nv = first\nPRINT LEN(v), {whole}\nv[0] = v[1]\nPRINT {first}"
+        );
+        let expected = format!("2 {value}\n{value}");
+        let name = format!("computed {} / alone", element.name);
+        cells.push(cell(name, element.decls, "", &body, &expected));
+        let body = format!(
+            "LET n AS INTEGER = 2\nLET first AS {ty}[n] = {init}\nLET given AS {ty}[n] = {other}\nLET v AS {ty}[n] OR NULL = given\nv = NULL\nv = first\nIF v IS {ty}[] THEN\n    PRINT LEN(v), {whole}\n    v[0] = v[1]\nEND IF\nPRINT {first}, v IS NULL"
+        );
+        let expected = format!("2 {value}\n{value} FALSE");
+        let name = format!("computed {} / alternative", element.name);
+        cells.push(cell(name, element.decls, "", &body, &expected));
+    }
+    cells
+}
+
 fn product(dims: &[usize]) -> usize {
     dims.iter().product()
 }

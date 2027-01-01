@@ -2,6 +2,7 @@
 
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use bn_types::Dimension;
 
 /// Whether `expression` has brackets for `rank` dimensions, and below them only
 /// those of `records`.
@@ -21,8 +22,9 @@ fn brackets_fit(expression: &Expression, rank: usize, records: bool) -> bool {
 }
 
 /// The type of a literal of `count` elements, or of `count` `rows`.
-fn literal_type(element: Type, count: usize, rows: Option<Vec<u64>>) -> Type {
-    let mut dimensions = vec![u64::try_from(count).expect("usize fits u64")];
+fn literal_type(element: Type, count: usize, rows: Option<Vec<Dimension>>) -> Type {
+    let length = u64::try_from(count).expect("usize fits u64");
+    let mut dimensions = vec![Dimension::Fixed(length)];
     dimensions.extend(rows.unwrap_or_default());
     Type::Vector {
         element: Box::new(element),
@@ -41,7 +43,11 @@ fn not_rectangular(span: Span) -> Diagnostic {
 
 /// The dimensions of the rows `rows` and of one more, `row`. One that either
 /// computes is known only when the program runs, which compares the rows.
-fn joined_rows(rows: Option<Vec<u64>>, row: &Type, span: Span) -> Result<Vec<u64>, Diagnostic> {
+fn joined_rows(
+    rows: Option<Vec<Dimension>>,
+    row: &Type,
+    span: Span,
+) -> Result<Vec<Dimension>, Diagnostic> {
     let Type::Vector { dimensions, .. } = row else {
         return Err(not_rectangular(span));
     };
@@ -56,8 +62,8 @@ fn joined_rows(rows: Option<Vec<u64>>, row: &Type, span: Span) -> Result<Vec<u64
         .map(|(one, other)| {
             if one == other {
                 Ok(*one)
-            } else if [one, other].contains(&&bn_types::RUNTIME_DIMENSION) {
-                Ok(bn_types::RUNTIME_DIMENSION)
+            } else if one.is_runtime() || other.is_runtime() {
+                Ok(Dimension::Computed)
             } else {
                 Err(not_rectangular(span))
             }
@@ -85,7 +91,7 @@ impl Analyzer {
         expression: &Expression,
         values: &[Expression],
         element: &Type,
-        dimensions: &[u64],
+        dimensions: &[Dimension],
         locals: &HashMap<String, Symbol>,
     ) -> Result<Type, Diagnostic> {
         let rest = dimensions.get(1..).unwrap_or_default();
@@ -97,7 +103,7 @@ impl Analyzer {
                 dimensions: rest.to_vec(),
             }
         };
-        let mut rows: Option<Vec<u64>> = None;
+        let mut rows: Option<Vec<Dimension>> = None;
         for value in values {
             // An element is an assignment to the element type, so a `STRUCT`
             // element may be a bracket literal (0.7.md, "STRUCT literals").
@@ -130,7 +136,7 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
     ) -> Result<Type, Diagnostic> {
         let mut first: Option<Type> = None;
-        let mut rows: Option<Vec<u64>> = None;
+        let mut rows: Option<Vec<Dimension>> = None;
         for value in values {
             let actual = self.expression(value, locals)?;
             let row = matches!(actual, Type::Vector { .. });

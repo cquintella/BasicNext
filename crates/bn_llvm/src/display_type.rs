@@ -53,12 +53,7 @@ pub(super) fn display_type(ty: &Type) -> String {
             dimensions
                 .iter()
                 .fold(String::new(), |mut name, dimension| {
-                    use std::fmt::Write as _;
-                    if *dimension == bn_types::RUNTIME_DIMENSION {
-                        name.push_str("[]");
-                    } else {
-                        let _ = write!(name, "[{dimension}]");
-                    }
+                    name.push_str(&dimension.spelled());
                     name
                 })
         ),

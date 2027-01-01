@@ -220,15 +220,12 @@ pub(crate) fn emit_ownership(
         // A vector of more than one dimension is stored as rows: its data
         // holds one `{ ptr, i32 }` row per first index, each walked as the
         // vector of the remaining dimensions, never as objects.
-        let (count, item) = match dimensions.split_first() {
-            Some((rows, rest)) if !rest.is_empty() => (
-                *rows,
-                Type::Vector {
-                    element: element.clone(),
-                    dimensions: rest.to_vec(),
-                },
-            ),
-            _ => (dimensions.iter().product::<u64>(), (**element).clone()),
+        let item = match dimensions.split_first() {
+            Some((_, rest)) if !rest.is_empty() => Type::Vector {
+                element: element.clone(),
+                dimensions: rest.to_vec(),
+            },
+            _ => (**element).clone(),
         };
         let element = &item;
         let tag = fresh(state, "vecarc");
@@ -243,7 +240,11 @@ pub(crate) fn emit_ownership(
         let data = LlvmOperand::reg(format!("{tag}_data"));
         // A vector whose length is known only at run time (a local `LET v AS
         // T[n]`, one dimension) carries it in field 1 of `{ ptr, i32 }`.
-        let count = if super::vectors::is_dynamic_vector(ty) {
+        let rows = dimensions.first().and_then(|length| length.fixed());
+        let fixed = rows.filter(|_| !super::vectors::is_dynamic_vector(ty));
+        let count = if let Some(rows) = fixed {
+            LlvmOperand::int(i64::try_from(rows).expect("vector length fits i64"))
+        } else {
             text.assign(
                 format!("{tag}_len32"),
                 LlvmInst::extract(llvm(ty), operand.clone(), 1),
@@ -258,8 +259,6 @@ pub(crate) fn emit_ownership(
                 ),
             );
             LlvmOperand::reg(format!("{tag}_len"))
-        } else {
-            LlvmOperand::int(i64::try_from(count).expect("vector length fits i64"))
         };
         let walk = format!("{tag}_walk");
         super::counted_loop::emit_loop_to(text, state, &walk, &count, |text, state, at| {

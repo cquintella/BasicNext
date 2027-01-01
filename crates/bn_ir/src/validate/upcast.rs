@@ -62,14 +62,7 @@ fn call_types_compatible_inner(module: Option<&Module>, actual: &Type, expected:
         },
     ) = (actual, expected)
         && call_types_compatible_inner(module, actual_element, expected_element)
-        && actual_dimensions.len() == expected_dimensions.len()
-        && actual_dimensions.iter().zip(expected_dimensions).all(
-            |(actual_dimension, expected_dimension)| {
-                actual_dimension == expected_dimension
-                    || *actual_dimension == bn_types::RUNTIME_DIMENSION
-                    || *expected_dimension == bn_types::RUNTIME_DIMENSION
-            },
-        )
+        && bn_types::dimensions_accept(expected_dimensions, actual_dimensions)
     {
         return true;
     }
@@ -124,14 +117,7 @@ pub(crate) fn upcast_compatible(module: &Module, actual: &Type, expected: &Type)
             },
         ) if (types_compatible(actual_element, expected_element)
             || upcast_compatible(module, actual_element, expected_element))
-            && actual_dimensions.len() == expected_dimensions.len()
-            && actual_dimensions.iter().zip(expected_dimensions).all(
-                |(actual_dimension, expected_dimension)| {
-                    actual_dimension == expected_dimension
-                        || *actual_dimension == bn_types::RUNTIME_DIMENSION
-                        || *expected_dimension == bn_types::RUNTIME_DIMENSION
-                },
-            )
+            && bn_types::dimensions_accept(expected_dimensions, actual_dimensions)
     )
 }
 
@@ -248,14 +234,7 @@ pub(crate) fn types_compatible(actual: &Type, expected: &Type) -> bool {
                     dimensions: expected_dimensions,
                 }
             ) if types_compatible(actual_element, expected_element)
-                && actual_dimensions.len() == expected_dimensions.len()
-                && actual_dimensions.iter().zip(expected_dimensions).all(
-                    |(actual_dimension, expected_dimension)| {
-                        actual_dimension == expected_dimension
-                            || *actual_dimension == bn_types::RUNTIME_DIMENSION
-                            || *expected_dimension == bn_types::RUNTIME_DIMENSION
-                    }
-                )
+                && bn_types::dimensions_accept(expected_dimensions, actual_dimensions)
         )
         || function_types_compatible(actual, expected)
         || matches!(

@@ -9,6 +9,7 @@
 
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use bn_types::Dimension;
 use bn_types::alternatives::member_code;
 
 /// A vector type of a declaration, and the values of its computed dimensions.
@@ -29,7 +30,7 @@ pub(super) fn declared_vectors(ty: &Type, computed: &[ValueId]) -> Vec<DeclaredV
             ty: member.clone(),
             computed: dimensions(member)
                 .iter()
-                .filter(|dimension| **dimension == bn_types::RUNTIME_DIMENSION)
+                .filter(|dimension| dimension.is_runtime())
                 .filter_map(|_| computed.next())
                 .collect(),
         })
@@ -48,7 +49,7 @@ fn members(ty: &Type) -> &[Type] {
     }
 }
 
-fn dimensions(ty: &Type) -> &[u64] {
+fn dimensions(ty: &Type) -> &[Dimension] {
     match ty {
         Type::Vector { dimensions, .. } => dimensions,
         _ => &[],
@@ -92,13 +93,13 @@ impl Builder<'_> {
         let lengths: Vec<ValueId> = dimensions(&declared.ty)
             .iter()
             .map(|dimension| {
-                if *dimension == bn_types::RUNTIME_DIMENSION {
+                let Some(length) = dimension.fixed() else {
                     return computed
                         .next()
                         .expect("a value for each computed dimension");
-                }
+                };
                 self.constant(
-                    Constant::Integer(dimension.to_string()),
+                    Constant::Integer(length.to_string()),
                     Type::Integer(crate::types::IntegerType::Int32),
                     span,
                 )

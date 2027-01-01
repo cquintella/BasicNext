@@ -18,7 +18,9 @@ use crate::ir::{
 use crate::layout::{AlternativeLayout, handle_result_ty, vector_ty};
 #[path = "nested_vectors.rs"]
 mod nested_vectors;
-pub(crate) use nested_vectors::{NEST_ELEMENTS_FIELD, Nest, emit_vector_length, nest};
+pub(crate) use nested_vectors::{
+    NEST_ELEMENTS_FIELD, Nest, emit_vector_length, literal_length, nest,
+};
 #[path = "is_emission.rs"]
 mod is_emission;
 pub(crate) use is_emission::emit_is;
@@ -83,7 +85,7 @@ pub(crate) fn emit_vector(
         }
     };
     let elem = llvm_type(&stored_type).expect("validated vector element");
-    let len = u32::try_from(dimensions[0]).unwrap_or(0);
+    let len = literal_length(dimensions);
     let array = T::Array(len as usize, Box::new(elem.clone()));
     let dest = destination.0;
     let data = O::reg(format!("vecdata{dest}"));
@@ -725,9 +727,9 @@ pub(crate) fn extract_optional_float(
     );
 }
 
-/// Whether `ty` is a dynamically sized vector (`bn_types::RUNTIME_DIMENSION` dimension).
+/// Whether a dimension of the vector `ty` is known only when the program runs.
 pub(crate) fn is_dynamic_vector(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
+    matches!(ty, Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions))
 }
 
 /// The storage of a fixed vector and its outermost count: `[count x element]`
@@ -743,10 +745,9 @@ pub(crate) fn fixed_vector_array(ty: &Type) -> Option<(T, u64)> {
     let [count] = dimensions.as_slice() else {
         return nest(ty).map(|nest| (nest.storage(), nest.count()));
     };
-    let length = usize::try_from(*count)
-        .ok()
-        .filter(|_| *count != bn_types::RUNTIME_DIMENSION)?;
-    Some((T::Array(length, Box::new(llvm_type(element)?)), *count))
+    let count = count.fixed()?;
+    let length = usize::try_from(count).ok()?;
+    Some((T::Array(length, Box::new(llvm_type(element)?)), count))
 }
 
 /// Copies the elements of the fixed vector `ty` from `source` to the

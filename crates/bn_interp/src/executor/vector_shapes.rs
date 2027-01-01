@@ -104,7 +104,7 @@ pub(super) fn check_rows(ty: &Type, rows: &[Value], span: Span) -> Result<(), Di
     let Some((first, others)) = rows.split_first() else {
         return Ok(());
     };
-    if !below.contains(&bn_types::RUNTIME_DIMENSION) {
+    if !bn_types::has_runtime_dimension(below) {
         return Ok(());
     }
     let declared = lengths(first, below.len());
@@ -163,7 +163,7 @@ pub(super) fn check_replaced(
         return Ok(());
     };
     // `Null`: the binding was released, and holds no vector to compare.
-    if !dimensions.contains(&bn_types::RUNTIME_DIMENSION) || !matches!(replaced, Value::Vector(_)) {
+    if !bn_types::has_runtime_dimension(dimensions) || !matches!(replaced, Value::Vector(_)) {
         return Ok(());
     }
     let lengths = lengths(replaced, dimensions.len());

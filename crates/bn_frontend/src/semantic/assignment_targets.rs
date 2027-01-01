@@ -6,7 +6,7 @@ use super::*;
 /// What to write to change the value of a parameter, which is constant.
 fn parameter_help(name: &str, ty: &Type) -> String {
     // No local has an open length, so there is no declaration to copy it with.
-    if matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
+    if matches!(ty, Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions))
     {
         return bn_catalog::fill("frontend", "msg.open_parameter_help", &[("name", &name)]);
     }

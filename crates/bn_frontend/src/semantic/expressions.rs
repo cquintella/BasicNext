@@ -3,6 +3,7 @@
 #![allow(clippy::wildcard_imports)]
 use super::*;
 use crate::diagnostic::DiagId;
+use bn_types::Dimension;
 
 impl ExpressionTyping for Analyzer {
     fn expression_as(
@@ -34,10 +35,9 @@ impl ExpressionTyping for Analyzer {
             let dimensions = dimensions
                 .iter()
                 .enumerate()
-                .map(|(level, dimension)| match *dimension {
-                    _ if level == 0 => 0,
-                    bn_types::RUNTIME_DIMENSION => 0,
-                    length => length,
+                .map(|(level, dimension)| {
+                    let below = dimension.fixed().filter(|_| level > 0);
+                    Dimension::Fixed(below.unwrap_or(0))
                 })
                 .collect();
             let literal = Type::Vector {

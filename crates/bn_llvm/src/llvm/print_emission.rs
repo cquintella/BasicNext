@@ -784,7 +784,7 @@ fn lower_print_vector(
     module: &Module,
     value: ValueId,
     element: &Type,
-    dimensions: &[u64],
+    dimensions: &[bn_types::Dimension],
     state: &mut EmissionState,
 ) {
     let reg = LlvmOperand::reg;

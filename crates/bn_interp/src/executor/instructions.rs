@@ -113,11 +113,10 @@ impl Executor<'_, '_> {
                 {
                     let mut dynamics = dynamic_dimensions.iter();
                     for dimension in declared {
-                        if *dimension == bn_types::RUNTIME_DIMENSION {
-                            evaluated.push(evaluate(dynamics.next().copied())?);
-                        } else {
-                            evaluated.push(super::overflow::vector_length(*dimension, *span)?);
-                        }
+                        evaluated.push(match dimension.fixed() {
+                            Some(length) => super::overflow::vector_length(length, *span)?,
+                            None => evaluate(dynamics.next().copied())?,
+                        });
                     }
                 } else {
                     evaluated = dimensions.to_vec();

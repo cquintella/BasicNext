@@ -69,8 +69,8 @@ pub(crate) fn lower_dynamic_default(
         .iter()
         .enumerate()
         .map(|(level, dimension)| {
-            if *dimension != bn_types::RUNTIME_DIMENSION {
-                return O::uint(*dimension);
+            if let Some(length) = dimension.fixed() {
+                return O::uint(length);
             }
             let id = computed.next().expect("validated computed dimensions");
             emit_length(

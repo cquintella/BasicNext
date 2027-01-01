@@ -60,7 +60,7 @@ pub(crate) fn elements<'a>(module: &Module, ty: &'a Type) -> Option<Elements<'a>
     Some(Elements {
         ty,
         vector,
-        count: dimensions.iter().product(),
+        count: bn_types::dimension_product(dimensions)?,
         words: layout::class_instance_bytes(module, &owner).div_ceil(WORD_BYTES),
         owner,
     })
@@ -240,7 +240,7 @@ impl Elements<'_> {
     pub(crate) fn emit_store(
         &self,
         text: &mut LlvmModule,
-        nest: &vectors::Nest<'_>,
+        nest: &vectors::Nest,
         target: O,
         source: O,
     ) {

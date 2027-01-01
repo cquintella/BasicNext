@@ -240,7 +240,7 @@ pub(crate) fn bn_rt_call_supported(
             // Native listeners hold one socket: a set of one endpoint.
             arguments.len() == 2
                 && arguments.first().and_then(|value| values.get(value)).is_some_and(
-                    |ty| matches!(ty, Type::Vector { dimensions, .. } if dimensions.as_slice() == [1]),
+                    |ty| matches!(ty, Type::Vector { dimensions, .. } if dimensions.as_slice() == [bn_types::Dimension::Fixed(1)]),
                 )
                 && arguments
                     .get(1)

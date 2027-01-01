@@ -251,6 +251,13 @@ fn dimensions_ranks_and_lengths_are_covered_for_every_operation() {
 }
 
 #[test]
+fn elements_in_vectors_of_computed_length_match_the_rules_on_three_modes() {
+    let directory = TestDir::new("vector-computed").expect("create test directory");
+    let cells = selected(support::vector_cells::computed_cells(), "BN_VECTOR_CELL");
+    run_three_mode_matrix(&cells, &directory, &[], &[], &[]);
+}
+
+#[test]
 fn session_turn_cells_match_the_rules_in_bnr() {
     let cells = session_cells();
     let timeout = Duration::from_secs(60);
@@ -347,6 +354,15 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
 fn address_sanitizer_finds_no_fault_in_the_dimension_cells() {
     let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
     let failures = leak_failures(&cells, "vector-dimension-leaks");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Nor do the cells that replace the elements of such a vector, of any type.
+#[cfg(unix)]
+#[test]
+fn address_sanitizer_finds_no_fault_in_the_computed_cells() {
+    let cells = selected(support::vector_cells::computed_cells(), "BN_VECTOR_CELL");
+    let failures = leak_failures(&cells, "vector-computed-leaks");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

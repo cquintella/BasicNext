@@ -131,7 +131,7 @@ pub fn carried_type_text(
             else {
                 return Some(source_type_text(member, graph));
             };
-            if !dimensions.contains(&bn_types::RUNTIME_DIMENSION) {
+            if !bn_types::has_runtime_dimension(dimensions) {
                 return Some(source_type_text(member, graph));
             }
             carried = true;
@@ -139,7 +139,7 @@ pub fn carried_type_text(
             for (written, length) in dimensions.iter().zip(evaluated.next()?) {
                 text.push('[');
                 text.push_str(&length.to_string());
-                if *written == bn_types::RUNTIME_DIMENSION {
+                if written.is_runtime() {
                     text.push_str(" + 0");
                 }
                 text.push(']');

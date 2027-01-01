@@ -74,7 +74,7 @@ fn upcast_compatible_reaches_classes_but_widens_no_number() {
     module.class_model.add_base("Dog", "Animal");
     let vector = |element: Type| Type::Vector {
         element: Box::new(element),
-        dimensions: vec![2],
+        dimensions: vec![bn_types::Dimension::Fixed(2)],
     };
     let dog = Type::Named("Dog".into());
     let animal = Type::Named("Animal".into());
@@ -298,4 +298,29 @@ fn return_accepts_an_upcast_and_rejects_an_unrelated_class() {
     module.functions = with("Car");
     let diagnostic = crate::validate(&module).expect_err("unrelated class returned");
     assert_eq!(diagnostic.code, "INVALID_IR");
+}
+
+/// A length known only when the program runs is no proof of the one a type
+/// states, at any boundary of the IR.
+#[test]
+fn a_computed_dimension_is_refused_where_a_written_one_is_declared() {
+    use bn_types::Dimension::{Computed, Fixed, Open};
+    let module = make_test_module();
+    let vector = |dimensions: &[bn_types::Dimension]| Type::Vector {
+        element: Box::new(Type::String),
+        dimensions: dimensions.to_vec(),
+    };
+    for unknown in [Computed, Open] {
+        for (actual, expected) in [
+            (vector(&[unknown]), vector(&[Fixed(2)])),
+            (vector(&[Fixed(2), unknown]), vector(&[Fixed(2), Fixed(3)])),
+        ] {
+            assert!(!upcast_compatible(&module, &actual, &expected));
+            assert!(!assignment_types_compatible(&actual, &expected));
+            assert!(!call_types_compatible(&actual, &expected));
+            assert!(upcast_compatible(&module, &expected, &actual));
+            assert!(assignment_types_compatible(&expected, &actual));
+            assert!(call_types_compatible(&expected, &actual));
+        }
+    }
 }

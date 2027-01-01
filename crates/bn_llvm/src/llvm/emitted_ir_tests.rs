@@ -337,7 +337,7 @@ END FUNCTION
         .get_mut("Labels")
         .expect("Labels layout");
     if let bn_types::Type::Vector { dimensions, .. } = &mut layout.fields[0].ty {
-        *dimensions = vec![u64::MAX];
+        *dimensions = vec![bn_types::Dimension::Fixed(u64::MAX)];
     } else {
         panic!("expected vector field in Labels");
     }

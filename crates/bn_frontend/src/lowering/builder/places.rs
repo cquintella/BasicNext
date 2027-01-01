@@ -573,5 +573,5 @@ impl Builder<'_> {
 
 /// Whether a dimension of `ty` is known only when the program runs.
 pub(super) fn is_computed_vector(ty: &Type) -> bool {
-    matches!(ty, Type::Vector { dimensions, .. } if dimensions.contains(&bn_types::RUNTIME_DIMENSION))
+    matches!(ty, Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions))
 }

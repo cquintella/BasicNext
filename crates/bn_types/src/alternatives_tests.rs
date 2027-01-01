@@ -44,7 +44,7 @@ fn every_distinct_member_kind_has_its_own_code() {
 fn vectors_and_pointers_carry_their_element() {
     let vector = |element: Type| Type::Vector {
         element: Box::new(element),
-        dimensions: vec![u64::MAX],
+        dimensions: vec![crate::Dimension::Open],
     };
     let ints = vector(Type::Integer(IntegerType::Int32));
     let strings = vector(Type::String);

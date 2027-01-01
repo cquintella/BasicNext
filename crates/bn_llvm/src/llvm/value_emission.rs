@@ -127,7 +127,7 @@ pub(crate) fn lower_value_emission(
         } => {
             block_state.constants.remove(destination);
             if let Type::Vector { dimensions, .. } = ty
-                && dimensions[1..].contains(&bn_types::RUNTIME_DIMENSION)
+                && bn_types::has_runtime_dimension(&dimensions[1..])
             {
                 let rank = dimensions.len() - 1;
                 crate::dynamic_shapes::emit_same_rows(text, block_id, elements, rank, state);

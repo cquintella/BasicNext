@@ -19,7 +19,7 @@ use bn_frontend::{LAST_VALUE, SessionAccumulator, SubmissionKind};
 use bn_interp::session::InteractiveSession;
 use bn_ir::SymbolId;
 use bn_source::{Position, Revision, SourceFile, SourceId, Span};
-use bn_types::{RUNTIME_DIMENSION, Type};
+use bn_types::Type;
 use bn_value::Value;
 
 /// Result of a successfully executed interactive turn.
@@ -292,17 +292,15 @@ fn held_dimensions(ty: &Type, value: &Value) -> Vec<Vec<usize>> {
     members
         .iter()
         .filter_map(|member| match member {
-            Type::Vector { dimensions, .. } if dimensions.contains(&RUNTIME_DIMENSION) => {
+            Type::Vector { dimensions, .. } if bn_types::has_runtime_dimension(dimensions) => {
                 let mut row = Some(value);
                 Some(
                     dimensions
                         .iter()
                         .map(|written| {
                             let Some(Value::Vector(elements)) = row else {
-                                return match *written {
-                                    RUNTIME_DIMENSION => 0,
-                                    length => usize::try_from(length).unwrap_or(0),
-                                };
+                                let length = written.fixed().unwrap_or(0);
+                                return usize::try_from(length).unwrap_or(0);
                             };
                             row = elements.first();
                             elements.len()

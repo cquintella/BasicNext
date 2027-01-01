@@ -365,7 +365,7 @@ pub(crate) fn emit_function(
                     if struct_owner(module, &stored_type).is_none()
                         && let Some(elem) = llvm_type(&stored_type)
                     {
-                        let len = u32::try_from(dimensions[0]).unwrap_or(0);
+                        let len = vectors::literal_length(dimensions);
                         let array = T::Array(len as usize, Box::new(elem));
                         text.assign(format!("vecdata{}", destination.0), I::alloca(array));
                     }

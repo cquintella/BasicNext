@@ -214,7 +214,7 @@ impl SemanticModel {
                 dimensions,
             } => self
                 .size_of(element)
-                .and_then(|element| dimension_product(dimensions)?.checked_mul(element)),
+                .and_then(|element| bn_types::dimension_product(dimensions)?.checked_mul(element)),
             _ => None,
         }
     }

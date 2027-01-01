@@ -73,7 +73,7 @@ fn nested_default(dimensions: [u64; 2]) -> bn_ir::Module {
             destination: bn_ir::ValueId(0),
             ty: bn_types::Type::Vector {
                 element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
-                dimensions: dimensions.to_vec(),
+                dimensions: dimensions.map(bn_types::Dimension::Fixed).to_vec(),
             },
             dimensions: dimensions
                 .map(|d| usize::try_from(d).expect("dimension fits"))
@@ -106,7 +106,7 @@ fn vector_default_with_string_element_is_supported_before_emit() {
                 destination: bn_ir::ValueId(0),
                 ty: bn_types::Type::Vector {
                     element: Box::new(bn_types::Type::String),
-                    dimensions: vec![2],
+                    dimensions: vec![bn_types::Dimension::Fixed(2)],
                 },
                 dimensions: vec![2].into(),
                 dynamic_dimensions: Vec::new().into(),
@@ -135,7 +135,7 @@ fn vector_default_with_oversized_dimension_is_rejected_before_emit() {
             destination: bn_ir::ValueId(0),
             ty: bn_types::Type::Vector {
                 element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
-                dimensions: vec![type_dimension],
+                dimensions: vec![bn_types::Dimension::Fixed(type_dimension)],
             },
             dimensions: vec![oversized].into(),
             dynamic_dimensions: Vec::new().into(),
@@ -196,7 +196,7 @@ fn index_result_must_match_the_indexed_element_type() {
                 values: vec![bn_ir::ValueId(0)],
                 ty: bn_types::Type::Vector {
                     element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
-                    dimensions: vec![1],
+                    dimensions: vec![bn_types::Dimension::Fixed(1)],
                 },
                 span: span(),
             },
@@ -995,7 +995,7 @@ fn validator_rejects_non_integer_indices_and_mismatched_vector_elements() {
                 values: vec![bn_ir::ValueId(0)],
                 ty: bn_types::Type::Vector {
                     element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
-                    dimensions: vec![1],
+                    dimensions: vec![bn_types::Dimension::Fixed(1)],
                 },
                 span: span(),
             },
@@ -1022,7 +1022,7 @@ fn validator_rejects_a_vector_with_the_wrong_shape() {
                 values: vec![bn_ir::ValueId(0)],
                 ty: bn_types::Type::Vector {
                     element: Box::new(bn_types::Type::Integer(bn_types::IntegerType::Int32)),
-                    dimensions: vec![2],
+                    dimensions: vec![bn_types::Dimension::Fixed(2)],
                 },
                 span: span(),
             },

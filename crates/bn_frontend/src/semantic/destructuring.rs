@@ -116,7 +116,7 @@ impl Analyzer {
                 } else {
                     (**element).clone()
                 };
-                let length = (*first != bn_types::RUNTIME_DIMENSION).then_some(*first);
+                let length = first.fixed();
                 Ok((row, length))
             }
             Type::Pointer { element, length } => match length {

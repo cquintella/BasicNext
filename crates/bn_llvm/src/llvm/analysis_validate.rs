@@ -221,7 +221,9 @@ pub(crate) fn validate_instruction(
                 && matches!(
                     ty,
                     Type::Vector { dimensions, .. }
-                        if dimensions.first().is_some_and(|length| u32::try_from(*length).is_ok())
+                        if dimensions.first().is_some_and(|length| {
+                            length.fixed().is_some_and(|length| u32::try_from(length).is_ok())
+                        })
                 )
                 && elements
                     .iter()
