@@ -29,7 +29,7 @@ pub mod semantic;
 pub mod session;
 mod stack;
 pub use session::{
-    ClassifiedToken, ClassifiedTokenKind, PreparedSubmission, SessionAccumulator,
+    ClassifiedToken, ClassifiedTokenKind, LAST_VALUE, PreparedSubmission, SessionAccumulator,
     SubmissionCompleteness, SubmissionKind, classify_submission,
 };
 mod tested_names;

@@ -33,7 +33,7 @@ impl Builder<'_> {
                 ..
             } => {
                 let ty = type_at(self.model, *span)?;
-                if *supplied {
+                if *supplied && initializer.is_none() {
                     // The session holds the value: the turn stores nothing. The
                     // binding still owns it for `RELEASE`; the session entry's
                     // outer scope is never released at the end of the turn.
@@ -68,7 +68,12 @@ impl Builder<'_> {
                     .first()
                     .is_some_and(|atom| atom.name == "WEAK");
                 let computed = self.computed_dimensions(type_ref)?;
-                let declared = declared_vectors(&ty, &computed);
+                // The value of a turn's expression has the lengths it has.
+                let declared = if *supplied {
+                    Vec::new()
+                } else {
+                    declared_vectors(&ty, &computed)
+                };
                 for (symbol, initializer, binding_span) in bindings {
                     let initialized = initializer.is_some();
                     let mut value = if let Some(initializer) = initializer {

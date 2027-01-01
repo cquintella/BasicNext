@@ -51,7 +51,12 @@ impl Analyzer {
                     span,
                     ..
                 } => {
-                    self.validate_type_reference(type_ref, false)?;
+                    if *supplied && initializer.is_some() {
+                        // The type of the expression, as the session writes it.
+                        validate_type_reference(type_ref)?;
+                    } else {
+                        self.validate_type_reference(type_ref, false)?;
+                    }
                     let ty = self.resolve_reference(type_ref);
                     for atom in &type_ref.alternatives {
                         for dimension in &atom.dimensions {

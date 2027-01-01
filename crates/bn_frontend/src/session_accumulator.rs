@@ -46,6 +46,9 @@ pub struct PreparedSubmission {
 /// The in-memory file a session program is synthesized as.
 const SESSION_FILE: &str = "session.bn";
 
+/// The name a session binds to the value of an expression turn.
+pub const LAST_VALUE: &str = "_";
+
 /// State of variable and symbol bindings across turns in an interactive session.
 #[derive(Debug, Default)]
 pub struct SessionAccumulator {
@@ -333,7 +336,7 @@ impl SessionAccumulator {
                                 final_body.push_str(trimmed);
                                 final_body.push_str(")\n");
                             } else if !uses_underscore {
-                                push_variable_decl(&mut final_body, "_", &ty);
+                                push_variable_decl(&mut final_body, LAST_VALUE, &ty);
                                 final_body.pop();
                                 final_body.push_str(" = (");
                                 final_body.push_str(trimmed);
@@ -350,11 +353,15 @@ impl SessionAccumulator {
                                 self.synthesize_program_excluding(Some("_"), "", &final_body)
                             };
 
-                            if let Ok(mut prepared_final) = self.prepare_synthetic(
+                            self.frontend_session
+                                .set_result((!uses_underscore).then_some(LAST_VALUE));
+                            let prepared_final = self.prepare_synthetic(
                                 synthetic_final,
                                 SubmissionKind::Expression,
                                 None,
-                            ) {
+                            );
+                            self.frontend_session.set_result(None);
+                            if let Ok(mut prepared_final) = prepared_final {
                                 prepared_final.result_expression = Some(expr);
                                 return Ok(prepared_final);
                             }

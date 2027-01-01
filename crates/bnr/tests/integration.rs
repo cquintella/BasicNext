@@ -750,6 +750,81 @@ PRINT v
     assert!(stdout.contains("[1, 2]\n"), "{stdout}");
 }
 
+/// `_` holds the value of an expression turn when its type is a vector of
+/// computed length, alone, as a row, in a literal or in an alternative.
+#[test]
+fn the_last_value_may_be_a_vector_of_computed_length() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+LET w AS INTEGER[n][n + 1] = [[1, 2, 3], [4, 5, 6]]
+LET a AS STRING[n] OR NULL = [\"a\", \"b\"]
+LET none AS STRING[n] OR NULL = NULL
+LET zero AS INTEGER[n - 2]
+v
+PRINT \"v\", _, LEN(_)
+_[0] = 9
+_
+PRINT \"copy\", _, v
+w
+PRINT \"w\", _, LEN(_[1])
+w[1]
+PRINT \"row\", _
+[v, v]
+PRINT \"rows\", _
+a
+PRINT \"a\", _, _ IS NULL
+none
+PRINT \"none\", _, _ IS NULL
+zero
+PRINT \"zero\", _, LEN(_)
+5
+PRINT \"scalar\", _
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr, "");
+    assert_eq!(code, 0);
+    for expected in [
+        "v [1, 2] 2\n",
+        "copy [9, 2] [1, 2]\n",
+        "w [[1, 2, 3], [4, 5, 6]] 3\n",
+        "row [4, 5, 6]\n",
+        "rows [[1, 2], [1, 2]]\n",
+        "a [a, b] FALSE\n",
+        "none NULL TRUE\n",
+        "zero [] 0\n",
+        "scalar 5\n",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+}
+
+/// The expression runs once, and only the session may bind a vector without a
+/// length: the same `LET` typed in a turn is refused.
+#[test]
+fn the_last_value_is_evaluated_once_and_opens_no_declaration() {
+    let input = "LET n AS INTEGER = 2
+LET w AS INTEGER[n][n] = [[1, 2], [3, 4]]
+FUNCTION Pick() AS INTEGER
+    PRINT \"picked\"
+    RETURN 1
+END FUNCTION
+w[Pick()]
+PRINT \"last\", _
+LET _ AS INTEGER[] = w[0]
+LET x AS INTEGER[] = w[0]
+PRINT \"last\", _
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stdout.matches("picked\n").count(), 1, "{stdout}");
+    assert_eq!(stdout.matches("last [3, 4]\n").count(), 2, "{stdout}");
+    assert_eq!(
+        stderr.matches("error[INVALID_VECTOR_TYPE]").count(),
+        2,
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches("error[").count(), 2, "{stderr}");
+}
+
 /// The preview of a vector shows the value after what its expression printed.
 #[test]
 fn a_previewed_value_keeps_what_its_expression_printed() {
