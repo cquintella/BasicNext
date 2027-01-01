@@ -459,7 +459,7 @@ pub(crate) struct Executor<'a, 'debug> {
     /// it keeps its own location (see `call_named_resolved`).
     pub(crate) stop_in_program: bool,
     pub(crate) session_bindings: HashMap<SymbolId, Value>,
-    pub(crate) session_captured_symbols: Option<HashMap<SymbolId, Value>>,
+    pub(crate) session_captured: Option<session::Captured>,
     pub(crate) cancel_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Handles owned by an isolated native provider and borrowed for the
     /// duration of one callback invocation (no host ARC slot or destructor).
@@ -520,7 +520,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             library_call: None,
             stop_in_program: false,
             session_bindings: HashMap::new(),
-            session_captured_symbols: None,
+            session_captured: None,
             cancel_flag: None,
         }
     }

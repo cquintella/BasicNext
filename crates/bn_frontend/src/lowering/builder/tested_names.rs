@@ -43,7 +43,7 @@ impl Builder<'_> {
         let mut stored = value;
         let counted = self.is_arc(&ty);
         if holds_computed_vector(&ty) {
-            stored = self.checked_copy(value, &ty, &[], tested.span);
+            stored = self.checked_copy(value, &ty, &[], None, tested.span);
         } else if counted {
             stored = self.owned_value(value, tested.span);
         }

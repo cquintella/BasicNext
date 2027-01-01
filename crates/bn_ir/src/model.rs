@@ -700,6 +700,9 @@ pub enum Instruction {
         /// these dimensions: any other content of `vector` has none to compare.
         member: Option<u32>,
         dimensions: Box<[ValueId]>,
+        /// The local these dimensions are declared for, in its declaration; a
+        /// session carries them to its later turns.
+        declares: Option<SymbolId>,
         span: Span,
     },
     EnsureClass {

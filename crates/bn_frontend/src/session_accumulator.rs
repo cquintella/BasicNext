@@ -55,6 +55,9 @@ pub struct SessionAccumulator {
     constants: Vec<String>,
     declarations: Vec<String>,
     variables: BTreeMap<String, String>,
+    /// How a later turn declares a variable with vectors of computed
+    /// dimensions; `variables` keeps the type as it is shown.
+    evaluated_types: BTreeMap<String, String>,
     history: Vec<String>,
     turn: usize,
     /// The names the turn being compiled defines: their earlier definitions
@@ -131,6 +134,7 @@ impl SessionAccumulator {
         self.constants.clear();
         self.declarations.clear();
         self.variables.clear();
+        self.evaluated_types.clear();
         self.constant_variables.clear();
         self.entry_lines.clear();
         self.last_entry_body = None;
@@ -185,9 +189,19 @@ impl SessionAccumulator {
         }
     }
 
+    /// Records how later turns declare `name`, whose turn evaluated the
+    /// dimensions of its vectors; `None` for a type without computed ones.
+    pub fn set_evaluated_type(&mut self, name: &str, declared: Option<String>) {
+        match declared {
+            Some(declared) => self.evaluated_types.insert(name.to_owned(), declared),
+            None => self.evaluated_types.remove(name),
+        };
+    }
+
     /// Removes a variable from the accumulated session symbols.
     pub fn remove_variable(&mut self, name: &str) {
         self.variables.remove(name);
+        self.evaluated_types.remove(name);
         self.constant_variables.remove(name);
     }
 
@@ -412,6 +426,7 @@ impl SessionAccumulator {
         push_start_header(&mut buffer);
         for (name, ty) in &self.variables {
             if Some(name.as_str()) != excluded && !self.redefined.contains(name) {
+                let ty = self.evaluated_types.get(name).unwrap_or(ty);
                 push_variable_decl(&mut buffer, name, ty);
             }
         }

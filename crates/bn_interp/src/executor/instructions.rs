@@ -75,9 +75,9 @@ impl Executor<'_, '_> {
                     ));
                 }
                 if self.call_depth == 0
-                    && let Some(captured) = &mut self.session_captured_symbols
+                    && let Some(captured) = &mut self.session_captured
                 {
-                    captured.remove(symbol);
+                    captured.symbols.remove(symbol);
                 }
             }
             Instruction::Constant {
@@ -210,9 +210,9 @@ impl Executor<'_, '_> {
                 {
                     let (val, kind) = (*i, *ik);
                     if self.call_depth == 0
-                        && let Some(captured) = &mut self.session_captured_symbols
+                        && let Some(captured) = &mut self.session_captured
                     {
-                        captured.insert(*symbol, Value::Integer(val, kind));
+                        captured.symbols.insert(*symbol, Value::Integer(val, kind));
                     }
                     symbols.set_int(*symbol, val, kind);
                     self.ownership_frames
@@ -240,9 +240,9 @@ impl Executor<'_, '_> {
                 // The value moves into the binding; only a REPL session that
                 // captures top-level bindings needs a second copy.
                 if self.call_depth == 0
-                    && let Some(captured) = &mut self.session_captured_symbols
+                    && let Some(captured) = &mut self.session_captured
                 {
-                    captured.insert(*symbol, stored.clone());
+                    captured.symbols.insert(*symbol, stored.clone());
                 }
                 let replaced = symbols.insert(*symbol, stored).unwrap_or(Value::Null);
                 if let Some(previous) = previous {
@@ -878,12 +878,20 @@ impl Executor<'_, '_> {
                 vector,
                 member,
                 dimensions,
+                declares,
                 span,
             } => {
                 let declared = dimensions
                     .iter()
                     .map(|id| super::vector_shapes::dimension(values.get(*id), *span))
                     .collect::<Result<Vec<_>, _>>()?;
+                if self.call_depth == 0
+                    && let Some(captured) = &mut self.session_captured
+                    && let Some(symbol) = declares
+                {
+                    let known = captured.dimensions.entry(*symbol).or_default();
+                    known.push(declared.clone());
+                }
                 let held = value(values, *vector, *span)?;
                 if member.is_none_or(|member| {
                     super::vector_shapes::holds_member(held, member, declared.len())

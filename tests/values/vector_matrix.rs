@@ -40,7 +40,6 @@ const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
 const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
 const LITERAL_IN_ALTERNATIVE: &str =
     "a literal takes its type from its elements in an alternative destination";
-const COMPUTED_LENGTH_IN_SESSION: &str = "a session does not keep the computed length of a vector";
 
 /// Why each known failure of the matrix is there (a cell is one known failure
 /// when any mode lists it). The test below refuses a ratchet entry without a
@@ -49,18 +48,6 @@ const KNOWN_REASONS: &[(&str, &str)] = &[
     ("destructure / session", DESTRUCTURED_NAMES),
     ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
     ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
-    ("computed declare / session", COMPUTED_LENGTH_IN_SESSION),
-    ("computed default / session", COMPUTED_LENGTH_IN_SESSION),
-    ("computed assign / session", COMPUTED_LENGTH_IN_SESSION),
-    (
-        "computed two dimensions / session",
-        COMPUTED_LENGTH_IN_SESSION,
-    ),
-    (
-        "computed n changes after LET / session",
-        COMPUTED_LENGTH_IN_SESSION,
-    ),
-    ("computed alternative / session", COMPUTED_LENGTH_IN_SESSION),
 ];
 
 /// Session cells: `bnr` input lines and the exact standard output.
@@ -182,18 +169,7 @@ const SESSION_CELLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const KNOWN_SESSION_FAILURES: KnownFailures = &[
-    ("destructure / session", "NAME_NOT_FOUND"),
-    ("computed declare / session", "INVALID_VECTOR_TYPE"),
-    ("computed default / session", "INVALID_VECTOR_TYPE"),
-    ("computed assign / session", "INVALID_VECTOR_TYPE"),
-    ("computed two dimensions / session", "INVALID_VECTOR_TYPE"),
-    (
-        "computed n changes after LET / session",
-        "INVALID_VECTOR_TYPE",
-    ),
-    ("computed alternative / session", "INVALID_VECTOR_TYPE"),
-];
+const KNOWN_SESSION_FAILURES: KnownFailures = &[("destructure / session", "NAME_NOT_FOUND")];
 
 #[test]
 fn every_known_failure_states_its_reason() {

@@ -317,7 +317,7 @@ impl From<crate::host_spec::SpecType> for Type {
 mod spelling;
 #[path = "semantic/type_ops.rs"]
 mod type_ops;
-pub use spelling::source_type_text;
+pub use spelling::{carried_type_text, source_type_text};
 pub(crate) use type_ops::*;
 #[derive(Clone)]
 struct Symbol {

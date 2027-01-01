@@ -62,7 +62,7 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
         // A plain run (no debugger, tracer or cancel flag) tests none of them
         // per instruction.
         let observed = self.is_observed();
-        let capture_session = self.call_depth == 0 && self.session_captured_symbols.is_some();
+        let capture_session = self.call_depth == 0 && self.session_captured.is_some();
         let has_weak = !function.weak_symbols.is_empty();
         if !observed && !capture_session && !has_weak {
             let flow = self.run_unobserved(function, &mut symbols, &mut values)?;
@@ -150,9 +150,9 @@ impl<'a> FunctionExecution<'a> for Executor<'a, '_> {
                         });
                     }
                     if self.call_depth == 0
-                        && let Some(captured) = &mut self.session_captured_symbols
+                        && let Some(captured) = &mut self.session_captured
                     {
-                        symbols.drain_into(captured);
+                        symbols.drain_into(&mut captured.symbols);
                         self.frame_pool.give_back(symbols, values);
                     } else {
                         self.frame_pool.give_back(symbols, values);

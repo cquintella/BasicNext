@@ -57,16 +57,17 @@ fn dimensions(ty: &Type) -> &[u64] {
 
 impl Builder<'_> {
     /// The copy of `value` that a local of type `ty` keeps, after the check of
-    /// the dimensions `declared` for it.
+    /// the dimensions `declared` for it; `local` names it in its declaration.
     pub(super) fn checked_copy(
         &mut self,
         value: ValueId,
         ty: &Type,
         declared: &[DeclaredVector],
+        local: Option<SymbolId>,
         span: Span,
     ) -> ValueId {
         for vector in declared {
-            self.check_dimensions(value, ty, vector, span);
+            self.check_dimensions(value, ty, vector, local, span);
         }
         let source = self.owned_value(value, span);
         let destination = self.value();
@@ -79,11 +80,12 @@ impl Builder<'_> {
         destination
     }
 
-    fn check_dimensions(
+    pub(super) fn check_dimensions(
         &mut self,
         value: ValueId,
         ty: &Type,
         declared: &DeclaredVector,
+        local: Option<SymbolId>,
         span: Span,
     ) {
         let mut computed = declared.computed.iter().copied();
@@ -120,6 +122,7 @@ impl Builder<'_> {
             vector: compared,
             member,
             dimensions: lengths.into(),
+            declares: local,
             span,
         });
     }

@@ -38,6 +38,11 @@ impl Builder<'_> {
                     // binding still owns it for `RELEASE`; the session entry's
                     // outer scope is never released at the end of the turn.
                     let symbol = self.symbol(*span)?;
+                    let computed = self.computed_dimensions(type_ref)?;
+                    let declared = declared_vectors(&ty, &computed);
+                    if !declared.is_empty() && !is_computed_vector(&ty) {
+                        self.declared_dimensions.insert(symbol, declared);
+                    }
                     if type_ref
                         .alternatives
                         .first()
@@ -73,11 +78,17 @@ impl Builder<'_> {
                     } else {
                         self.default_value(ty.clone(), type_ref, &computed, binding_span)?
                     };
+                    if !initialized && is_computed_vector(&ty) && self.session_owned_scope {
+                        for vector in &declared {
+                            self.check_dimensions(value, &ty, vector, Some(symbol), binding_span);
+                        }
+                    }
                     if weak {
                         // A weak binding owns nothing.
                         self.weak_locals.insert(symbol);
                     } else if !declared.is_empty() && (initialized || !is_computed_vector(&ty)) {
-                        value = self.checked_copy(value, &ty, &declared, binding_span);
+                        value =
+                            self.checked_copy(value, &ty, &declared, Some(symbol), binding_span);
                         // An assignment to a vector finds its dimensions in the
                         // vector it replaces; an alternative may hold none.
                         if !is_computed_vector(&ty) {

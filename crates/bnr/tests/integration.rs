@@ -666,3 +666,86 @@ fn bnr_writes_eprint_to_standard_error() {
     );
     assert_eq!(stderr, "b 1\n");
 }
+
+/// A variable whose vector has a computed length is carried with the lengths
+/// its declaration evaluated, as they were.
+#[test]
+fn a_vector_of_computed_length_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+n = 5
+v[0] = 9
+PRINT v, LEN(v)
+v = [3, 4]
+LET w AS INTEGER[n - 3][2] = [[1, 2], [3, 4]]
+LET zeros AS INTEGER[n - 2]
+w[1] = [5, 6]
+PRINT w, zeros, n
+LET v AS INTEGER[3] = [7, 8, 9]
+LET same AS INTEGER[3] = v
+PRINT same
+:bindings
+";
+    let (code, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr, "");
+    assert_eq!(code, 0);
+    for expected in [
+        "[9, 2] 2\n",
+        "[[1, 2], [5, 6]] [0, 0, 0] 5\n",
+        "[7, 8, 9]\n",
+        "LET w AS INT32[][2] [ALIVE]",
+        "LET zeros AS INT32[] [ALIVE]",
+        "LET v AS INT32[3] [ALIVE]",
+    ] {
+        assert!(stdout.contains(expected), "{expected}: {stdout}");
+    }
+}
+
+/// An alternative keeps the lengths it declared while it holds `NULL`.
+#[test]
+fn an_alternative_of_computed_length_is_carried_across_turns() {
+    let input = "LET n AS INTEGER = 2
+LET v AS STRING[n] OR NULL = NULL
+LET u AS INTEGER[n] OR STRING = \"text\"
+n = 7
+v = [\"a\", \"b\"]
+IF v IS STRING[] THEN
+    v[1] = \"c\"
+    PRINT v
+END IF
+v = [\"only\"]
+PRINT v, n
+u = [1, 2]
+PRINT u
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr.matches("error[").count(), 1, "{stderr}");
+    assert!(stderr.contains("error[VECTOR_LENGTH_MISMATCH]"), "{stderr}");
+    assert_eq!(stdout.matches("[a, c]").count(), 2, "{stdout}");
+    assert!(
+        stdout.contains("7\n") && stdout.contains("[1, 2]\n"),
+        "{stdout}"
+    );
+}
+
+/// A mismatch ends its own turn only, and the length stays a computed one.
+#[test]
+fn a_vector_of_computed_length_keeps_its_type_and_its_length() {
+    let input = "LET n AS INTEGER = 2
+LET v AS INTEGER[n] = [1, 2]
+n = 3
+v = [1, 2, 3]
+LET fixed AS INTEGER[2] = v
+LET next AS INTEGER[n] = v
+PRINT v
+";
+    let (_, stdout, stderr) = run_piped_session(input);
+    assert_eq!(stderr.matches("error[").count(), 3, "{stderr}");
+    assert_eq!(
+        stderr.matches("error[VECTOR_LENGTH_MISMATCH]").count(),
+        2,
+        "{stderr}"
+    );
+    assert!(stderr.contains("error[TYPE_MISMATCH]"), "{stderr}");
+    assert!(stdout.contains("[1, 2]\n"), "{stdout}");
+}

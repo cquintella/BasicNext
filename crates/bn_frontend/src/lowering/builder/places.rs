@@ -362,7 +362,7 @@ impl Builder<'_> {
                     _ => None,
                 };
                 let value = if let Some(declared) = declared {
-                    self.checked_copy(value, ty, &declared, span)
+                    self.checked_copy(value, ty, &declared, None, span)
                 } else if counted {
                     self.owned_value(value, span)
                 } else {

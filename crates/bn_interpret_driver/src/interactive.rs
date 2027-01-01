@@ -148,6 +148,7 @@ impl InteractiveCoordinator {
                     session,
                     &prepared_sub.prepared,
                     &res.updated_variables,
+                    &res.declared_dimensions,
                 );
                 accumulator.commit_turn(source, new_var_types);
                 let released = if prepared_sub.kind == SubmissionKind::Declaration {
@@ -241,6 +242,7 @@ fn turn_bindings(
     session: &mut InteractiveSession,
     prepared: &bn_frontend::prepare::Prepared,
     updated: &BTreeMap<String, Value>,
+    declared: &BTreeMap<String, Vec<Vec<usize>>>,
 ) -> BTreeMap<String, String> {
     let mut types = BTreeMap::new();
     let Some(model) = prepared.root_model() else {
@@ -255,6 +257,14 @@ fn turn_bindings(
         }
         if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
             accumulator.set_variable_constant(name, sym.constant);
+            // A turn that only carries the variable evaluates nothing for it.
+            if let Some(evaluated) = declared.get(name) {
+                let text =
+                    bn_frontend::semantic::carried_type_text(&sym.ty, &prepared.graph, evaluated);
+                accumulator.set_evaluated_type(name, text);
+            } else if accumulator.redefined().contains(name) {
+                accumulator.set_evaluated_type(name, None);
+            }
             types.insert(
                 name.clone(),
                 bn_frontend::semantic::source_type_text(&sym.ty, &prepared.graph),
