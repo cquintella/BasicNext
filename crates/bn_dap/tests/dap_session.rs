@@ -736,7 +736,7 @@ mod session {
     /// A thread that waits in `INPUT()` shows where, while a task is stopped.
     #[test]
     fn a_program_waiting_for_input_shows_where() {
-        const SOURCE: &str = "ASYNC FUNCTION Ask() AS INTEGER OR Error
+        const SOURCE: &str = "FUNCTION Ask() AS INTEGER OR Error
     PRINT \"name?\"
     LET turns AS INTEGER = 0
     WHILE TRUE

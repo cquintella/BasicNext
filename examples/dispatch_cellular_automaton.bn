@@ -45,19 +45,19 @@ FUNCTION Evolve(rule AS INTEGER, seed AS INTEGER) AS INTEGER
     RETURN checksum
 END FUNCTION
 
-ASYNC FUNCTION Rule30() AS VOID
+FUNCTION Rule30() AS VOID
     PRINT "rule-30 seed-37: checksum=", Evolve(30, 37)
 END FUNCTION
 
-ASYNC FUNCTION Rule45() AS VOID
+FUNCTION Rule45() AS VOID
     PRINT "rule-45 seed-74: checksum=", Evolve(45, 74)
 END FUNCTION
 
-ASYNC FUNCTION Rule110() AS VOID
+FUNCTION Rule110() AS VOID
     PRINT "rule-110 seed-1: checksum=", Evolve(110, 1)
 END FUNCTION
 
-ASYNC FUNCTION Rule184() AS VOID
+FUNCTION Rule184() AS VOID
     PRINT "rule-184 seed-146: checksum=", Evolve(184, 146)
 END FUNCTION
 

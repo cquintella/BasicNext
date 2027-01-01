@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! The result `T` of an `ASYNC FUNCTION` (`T OR Error`) is one of the
+//! The result `T` of a task function (`T` or `T OR Error`) is one of the
 //! primitive scalar MVP set: `VOID`, `INTEGER` (`INT32`), `FLOAT`
 //! (`FLOAT64`), `STRING`, `BOOLEAN`. Any other result, a native library
 //! handle included, is `ASYNC_RETURN_TYPE` before execution on every
@@ -17,10 +17,10 @@ use super::support::{TestDir, bnc, bni, run, workspace_root};
 const TOOL_TIMEOUT: Duration = Duration::from_secs(60);
 const DIAGNOSTIC: &str = "ASYNC_RETURN_TYPE";
 
-/// A program with `ASYNC FUNCTION W() AS <result>` whose body returns `body`.
+/// A program with `FUNCTION W() AS <result>` whose body returns `body`.
 fn program(prelude: &str, result: &str, body: &str) -> String {
     format!(
-        "{prelude}\nASYNC FUNCTION W() AS {result}\n{body}\nEND FUNCTION\n\
+        "{prelude}\nFUNCTION W() AS {result}\n{body}\nEND FUNCTION\n\
 FUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(W)\n    \
 IF t IS Error THEN\n        PRINT \"submit failed\"\n    END IF\n    PRINT \"ok\"\nEND FUNCTION\n"
     )
@@ -92,7 +92,7 @@ fn async_native_handle_result_rejected_on_every_backend() {
         (
             "task",
             program(
-                "ASYNC FUNCTION Inner() AS VOID\nEND FUNCTION",
+                "FUNCTION Inner() AS VOID\nEND FUNCTION",
                 "Task OR Error",
                 "    RETURN ASYNC(Inner)",
             ),

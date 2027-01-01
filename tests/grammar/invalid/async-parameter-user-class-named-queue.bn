@@ -3,12 +3,14 @@
 // not decide; the module does.
 CLASS Queue
     PUBLIC count AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
 END CLASS
 
-ASYNC FUNCTION Work(queue AS Queue) AS INTEGER OR Error
+FUNCTION Work(queue AS Queue) AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 
 FUNCTION Start() AS VOID
-    PRINT "unused"
+    LET t AS Task OR Error = ASYNC(Work, NEW Queue())
 END FUNCTION

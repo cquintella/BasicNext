@@ -1,6 +1,6 @@
 // Basic Next 0.5.0 core ASYNC example: typed parallel reductions.
 
-ASYNC FUNCTION WorkA() AS INTEGER OR Error
+FUNCTION WorkA() AS INTEGER OR Error
     LET total AS INTEGER = 0
     LET value AS INTEGER = 1
     WHILE value <= 1000
@@ -10,7 +10,7 @@ ASYNC FUNCTION WorkA() AS INTEGER OR Error
     RETURN total
 END FUNCTION
 
-ASYNC FUNCTION WorkB() AS INTEGER OR Error
+FUNCTION WorkB() AS INTEGER OR Error
     LET total AS INTEGER = 0
     LET value AS INTEGER = 1001
     WHILE value <= 2000
@@ -20,7 +20,7 @@ ASYNC FUNCTION WorkB() AS INTEGER OR Error
     RETURN total
 END FUNCTION
 
-ASYNC FUNCTION WorkC() AS INTEGER OR Error
+FUNCTION WorkC() AS INTEGER OR Error
     LET total AS INTEGER = 0
     LET value AS INTEGER = 2001
     WHILE value <= 3000
@@ -30,7 +30,7 @@ ASYNC FUNCTION WorkC() AS INTEGER OR Error
     RETURN total
 END FUNCTION
 
-ASYNC FUNCTION WorkD() AS INTEGER OR Error
+FUNCTION WorkD() AS INTEGER OR Error
     LET total AS INTEGER = 0
     LET value AS INTEGER = 3001
     WHILE value <= 4000

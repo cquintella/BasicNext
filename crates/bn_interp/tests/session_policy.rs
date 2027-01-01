@@ -32,7 +32,6 @@ fn a_turn_installs_its_session_policy() {
         name: "Start".to_string(),
         kind: FunctionKind::Entry,
         owner: None,
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: HashSet::new(),
         return_type: Type::Named("VOID".into()),

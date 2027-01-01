@@ -193,7 +193,7 @@ fn a_task_finds_its_shared_vectors_of_structs_ready() {
     PUBLIC STATIC pairs AS Pair[3000]
     PUBLIC STATIC rows AS Pair[50][60]
 END CLASS
-ASYNC FUNCTION Sum(add AS INTEGER) AS INTEGER OR Error
+FUNCTION Sum(add AS INTEGER) AS INTEGER OR Error
     LET before AS INTEGER = Hold.pairs[2999].b + Hold.rows[49][59].a
     Hold.pairs[2999].b = add
     Hold.rows[49][59].a = add

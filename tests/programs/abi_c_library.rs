@@ -2403,7 +2403,7 @@ fn assert_native_handle_async_and_uar_refusals() {
         &async_main,
         "\
 IMPORT BNAbiShapes AS S
-ASYNC FUNCTION BadWorker(c AS S.Counter) AS VOID OR Error
+FUNCTION BadWorker(c AS S.Counter) AS VOID OR Error
     PRINT c.Value()
     RETURN
 END FUNCTION

@@ -15,7 +15,7 @@ CLASS Keep
     PUBLIC STATIC connection AS Sqlite.Connection OR Error = Sqlite.Open(":memory:")
 END CLASS
 
-ASYNC FUNCTION Hold(path AS STRING) AS INTEGER OR Error
+FUNCTION Hold(path AS STRING) AS INTEGER OR Error
     LET conn AS Sqlite.Connection OR Error = Sqlite.Open(path)
     IF conn IS Error THEN
         RETURN conn

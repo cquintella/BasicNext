@@ -38,6 +38,8 @@ fn use_version_directive_warns_alike() {
 mod abi_c_library;
 #[path = "programs/abi_version.rs"]
 mod abi_version;
+#[path = "programs/async_modifier.rs"]
+mod async_modifier;
 #[path = "programs/binding_carried.rs"]
 mod binding_carried;
 #[path = "programs/bnmath_angles.rs"]

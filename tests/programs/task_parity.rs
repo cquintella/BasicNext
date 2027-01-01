@@ -50,7 +50,7 @@ fn all_modes(source: &str, expected: &str) {
 #[test]
 fn task_parity_1_a_failed_task_gives_one_error_on_every_await() {
     let source = r#"
-ASYNC FUNCTION Fail() AS INTEGER OR Error
+FUNCTION Fail() AS INTEGER OR Error
     LET nul AS STRING OR Error = CHAR(0)
     IF nul IS Error THEN
         RETURN nul
@@ -87,11 +87,11 @@ END FUNCTION
 #[test]
 fn task_parity_1_stopping_tasks_lose_no_worker() {
     let source = r#"
-ASYNC FUNCTION Halt(code AS INTEGER) AS INTEGER OR Error
+FUNCTION Halt(code AS INTEGER) AS INTEGER OR Error
     STOP code
 END FUNCTION
 
-ASYNC FUNCTION Twice(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Twice(n AS INTEGER) AS INTEGER OR Error
     RETURN n * 2
 END FUNCTION
 
@@ -130,7 +130,7 @@ END FUNCTION
 #[test]
 fn await_can_be_passed_directly_to_a_typed_parameter() {
     let source = r#"
-ASYNC FUNCTION Worker(fail AS BOOLEAN) AS STRING OR Error
+FUNCTION Worker(fail AS BOOLEAN) AS STRING OR Error
     IF fail THEN
         RETURN NEW Error("Example.Worker", 42, "Worker", "worker failed", "worker detail")
     END IF
@@ -180,14 +180,14 @@ END FUNCTION
 #[test]
 fn multi_argument_tasks_keep_every_declared_parameter_and_string_lifetime() {
     let source = r#"
-ASYNC FUNCTION Summarize(x AS FLOAT32, tag AS INTEGER, label AS STRING, flag AS BOOLEAN, small AS INT16) AS STRING OR Error
+FUNCTION Summarize(x AS FLOAT32, tag AS INTEGER, label AS STRING, flag AS BOOLEAN, small AS INT16) AS STRING OR Error
     IF flag THEN
         RETURN label + ":" + STR(tag) + ":" + STR(small) + ":" + STR((x * 2.0) AS FLOAT)
     END IF
     RETURN "off"
 END FUNCTION
 
-ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
+FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
     RETURN (x * 2.0) AS FLOAT
 END FUNCTION
 
@@ -225,22 +225,22 @@ END FUNCTION
 #[test]
 fn await_as_a_type_is_that_type_or_error_in_any_expression() {
     let source = r#"
-ASYNC FUNCTION Number() AS INTEGER OR Error
+FUNCTION Number() AS INTEGER OR Error
     RETURN 7
 END FUNCTION
 
-ASYNC FUNCTION Word(fail AS BOOLEAN) AS STRING OR Error
+FUNCTION Word(fail AS BOOLEAN) AS STRING OR Error
     IF fail THEN
         RETURN NEW Error("Example.Word", 3, "Word", "no word", "asked to fail")
     END IF
     RETURN "se" + "ven"
 END FUNCTION
 
-ASYNC FUNCTION Ratio() AS FLOAT OR Error
+FUNCTION Ratio() AS FLOAT OR Error
     RETURN 2.5
 END FUNCTION
 
-ASYNC FUNCTION Answer() AS BOOLEAN OR Error
+FUNCTION Answer() AS BOOLEAN OR Error
     RETURN TRUE
 END FUNCTION
 
@@ -315,7 +315,7 @@ END FUNCTION
 fn a_false_result_of_a_task_stays_false() {
     all_modes(
         "
-ASYNC FUNCTION Same(value AS BOOLEAN) AS BOOLEAN OR Error
+FUNCTION Same(value AS BOOLEAN) AS BOOLEAN OR Error
     PRINT value
     RETURN value
 END FUNCTION

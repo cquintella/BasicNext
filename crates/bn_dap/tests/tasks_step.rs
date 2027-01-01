@@ -31,7 +31,7 @@ use dap_threads::{
 
 /// A task a call further in than its loop, one that turns until `Start` ends,
 /// and a `Start` that waits a little, again and again.
-const CALLS: &str = "ASYNC FUNCTION Turning() AS INTEGER OR Error
+const CALLS: &str = "FUNCTION Turning() AS INTEGER OR Error
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns
@@ -42,7 +42,7 @@ FUNCTION Twice(n AS INTEGER) AS INTEGER
     LET d AS INTEGER = n * 2
     RETURN d
 END FUNCTION
-ASYNC FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
     LET a AS INTEGER = Twice(n)
     LET b AS INTEGER = Twice(a)
     LET c AS INTEGER = b + 1
@@ -173,7 +173,7 @@ fn a_step_of_a_thread_that_is_not_live_is_refused() {
 }
 
 /// A task that divides by the 0 it is given, and a `Start` that goes on.
-const FAILS: &str = "ASYNC FUNCTION Divide(by AS INTEGER) AS INTEGER OR Error
+const FAILS: &str = "FUNCTION Divide(by AS INTEGER) AS INTEGER OR Error
     LET top AS INTEGER = 7
     LET quotient AS INTEGER = top DIV by
     RETURN quotient
@@ -229,7 +229,7 @@ fn a_runtime_error_stops_in_its_task_and_ends_only_it() {
 
 /// A task that calls itself without end, with an expression evaluated at each
 /// call: the last ones have little stack left.
-const ENDLESS: &str = "ASYNC FUNCTION Worker(own AS INTEGER) AS INTEGER OR Error
+const ENDLESS: &str = "FUNCTION Worker(own AS INTEGER) AS INTEGER OR Error
     RETURN Down(own)
 END FUNCTION
 FUNCTION Down(n AS INTEGER) AS INTEGER

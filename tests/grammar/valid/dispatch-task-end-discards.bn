@@ -26,7 +26,7 @@ CLASS Keep
     PUBLIC STATIC held AS Node OR NULL = NULL
 END CLASS
 
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     LET head AS Node = NEW Node("head")
     head.next = NEW Node("child")
     Keep.held = head

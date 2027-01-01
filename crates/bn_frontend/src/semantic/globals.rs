@@ -111,7 +111,6 @@ impl Analyzer {
                 }
                 Item::Declaration {
                     name,
-                    asynchronous,
                     kind,
                     interfaces,
                     signature,
@@ -121,63 +120,6 @@ impl Analyzer {
                 } => {
                     if signature.is_none() && bn_ir::names::is_core_type(name) {
                         return Err(duplicate_name(name.as_str(), *span));
-                    }
-                    if *asynchronous && let Some(signature) = signature {
-                        if signature.parameters.len() > 8 {
-                            return Err(type_mismatch(
-                                bn_catalog::text("frontend", "msg.at_most_8_worker_parameters"),
-                                format!("{} parameters", signature.parameters.len()),
-                                bn_catalog::text("frontend", "msg.async_function_parameter_count"),
-                                *span,
-                            ));
-                        }
-                        for parameter in &signature.parameters {
-                            let param_ty = self.resolve_reference(&parameter.type_ref);
-                            if !is_valid_async_parameter_type(
-                                &param_ty,
-                                &self.standard_modules,
-                                self.is_standard_module,
-                            ) {
-                                return Err(type_mismatch(
-                                    bn_catalog::text(
-                                        "frontend",
-                                        "msg.scalar_string_date_time_or_dispatch_handle",
-                                    ),
-                                    display(&param_ty),
-                                    bn_catalog::text("frontend", "msg.async_function_parameter"),
-                                    parameter.span,
-                                ));
-                            }
-                        }
-                        if signature
-                            .return_type
-                            .alternatives
-                            .iter()
-                            .any(|atom| atom.name != "VOID")
-                            && !signature
-                                .return_type
-                                .alternatives
-                                .iter()
-                                .any(|atom| atom.name == "Error")
-                        {
-                            return Err(error(
-                                DiagId::ASYNC_RETURN_TYPE,
-                                "typed ASYNC FUNCTION must return T OR Error",
-                                signature.return_type.span,
-                            ));
-                        }
-                        let result = self.resolve_reference(&signature.return_type);
-                        if !result.is_task_result() {
-                            return Err(error(
-                                DiagId::ASYNC_RETURN_TYPE,
-                                bn_catalog::fill(
-                                    "frontend",
-                                    "msg.async_result_type",
-                                    &[("found", &display(&result))],
-                                ),
-                                signature.return_type.span,
-                            ));
-                        }
                     }
                     let ty = signature.as_ref().map_or_else(
                         || declaration_type(*kind, name),

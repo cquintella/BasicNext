@@ -176,7 +176,7 @@ fn a_large_fixed_vector_runs_on_the_stack_of_the_program() {
 fn a_large_fixed_vector_runs_in_a_task() {
     let program = Program::new(
         "large-fixed-task",
-        "ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+        "FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     LET v AS INTEGER[3000000]
     v[2999999] = n
     RETURN v[2999999]
@@ -354,7 +354,7 @@ fn a_call_through_a_function_value_stops_in_every_mode() {
     RETURN f(n - 1) + 1
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     LET f AS FUNCTION(INTEGER) AS INTEGER = Again
     RETURN f(n)
 END FUNCTION
@@ -429,7 +429,7 @@ FUNCTION Large(n AS INTEGER) AS INTEGER
     RETURN v[9999999]
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     RETURN Large(n)
 END FUNCTION
 
@@ -465,7 +465,7 @@ fn a_recursion_in_a_task_stops_that_task_in_every_mode() {
     RETURN Down(n - 1) + v[n % 2000] - n
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     RETURN Down(n)
 END FUNCTION
 
@@ -501,7 +501,7 @@ END FUNCTION
 fn a_frame_too_large_for_a_task_never_reaches_another_task() {
     let program = Program::new(
         "large-neighbour",
-        "ASYNC FUNCTION Victim(rounds AS INTEGER) AS INTEGER OR Error
+        "FUNCTION Victim(rounds AS INTEGER) AS INTEGER OR Error
     LET v AS INTEGER[100000]
     FOR i AS INTEGER = 0 TO 99999
         v[i] = 1
@@ -517,7 +517,7 @@ fn a_frame_too_large_for_a_task_never_reaches_another_task() {
     RETURN changed
 END FUNCTION
 
-ASYNC FUNCTION Clash(k AS INTEGER) AS INTEGER OR Error
+FUNCTION Clash(k AS INTEGER) AS INTEGER OR Error
     IF k = 1 THEN
         LET huge AS INTEGER[600000]
         huge[k] = k

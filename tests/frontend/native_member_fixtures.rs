@@ -274,36 +274,6 @@ END FUNCTION
             "{label}: unexpected diagnostic {code}: {message}"
         );
     }
-    // Empty-body ASYNC FUNCTION in a native module is INVALID_NATIVE_DECLARATION.
-    let dir = TestDir::new("native_member_fixtures_async").expect("create test dir");
-    let modules = dir.path().join("modules");
-    fs::create_dir_all(&modules).expect("create modules dir");
-    fs::write(
-        modules.join("BadAsync.bn"),
-        "EXPORT ASYNC FUNCTION Work() AS INTEGER OR Error\nEND FUNCTION\n",
-    )
-    .expect("write BadAsync.bn");
-    fs::write(
-        modules.join("BadAsync.binding"),
-        "binding\t2\nabi\t0\narchive\tbn_bad_async\n",
-    )
-    .expect("write BadAsync.binding");
-    let entry = dir.path().join("main.bn");
-    fs::write(
-        &entry,
-        "IMPORT BadAsync AS B\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-    )
-    .expect("write main.bn");
-    let mut session = FrontendSession::default();
-    let overlays = BTreeMap::new();
-    let roots = [ModuleRoot {
-        path: modules,
-        provenance: RootProvenance::CliFlag,
-    }];
-    let err = analyze_entry(&entry, &mut session, &overlays, &roots)
-        .expect_err("empty-body async in native module must fail");
-    let diag = err.diagnostic();
-    assert_eq!(diag.code, INVALID_NATIVE_DECLARATION, "{}", diag.message);
 }
 
 #[test]

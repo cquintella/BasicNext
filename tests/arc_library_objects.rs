@@ -364,7 +364,7 @@ END FUNCTION
 fn arc_audit_task_library_handle_result_is_rejected() {
     let program = "\
 IMPORT BNAbiShapes AS S
-ASYNC FUNCTION MakeCounter() AS S.Counter OR Error
+FUNCTION MakeCounter() AS S.Counter OR Error
     RETURN NEW S.Counter(12)
 END FUNCTION
 FUNCTION Start() AS VOID

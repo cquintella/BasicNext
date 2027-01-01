@@ -78,11 +78,11 @@ fn async_disambiguation_ast_and_three_mode_parity() {
     );
 
     let program = r#"
-ASYNC FUNCTION Zero() AS INTEGER OR Error
+FUNCTION Zero() AS INTEGER OR Error
     RETURN 10
 END FUNCTION
 
-ASYNC FUNCTION Combine(a AS INTEGER, b AS INTEGER, label AS STRING) AS STRING OR Error
+FUNCTION Combine(a AS INTEGER, b AS INTEGER, label AS STRING) AS STRING OR Error
     RETURN label + ":" + ((a + b) AS STRING)
 END FUNCTION
 
@@ -107,12 +107,12 @@ fn assert_rejected_async_parity() {
     let cases = [
         (
             "legacy-core-async",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC Work()\nEND FUNCTION\n",
+            "FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC Work()\nEND FUNCTION\n",
             "E0100",
         ),
         (
             "legacy-queued-async",
-            "ASYNC FUNCTION Work(x AS INTEGER) AS INTEGER OR Error\n    RETURN x\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET q AS INTEGER = 1\n    LET t AS Task OR Error = ASYNC q Work(1)\nEND FUNCTION\n",
+            "FUNCTION Work(x AS INTEGER) AS INTEGER OR Error\n    RETURN x\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET q AS INTEGER = 1\n    LET t AS Task OR Error = ASYNC q Work(1)\nEND FUNCTION\n",
             "E0100",
         ),
         (
@@ -122,7 +122,7 @@ fn assert_rejected_async_parity() {
         ),
         (
             "parenthesized-target",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC((Work))\nEND FUNCTION\n",
+            "FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC((Work))\nEND FUNCTION\n",
             "ASYNC_TARGET",
         ),
     ];

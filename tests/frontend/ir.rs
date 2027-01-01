@@ -35,25 +35,6 @@ fn factorial_lowers_to_typed_control_flow() {
 }
 
 #[test]
-fn async_function_metadata_survives_into_ir() {
-    let module = lower_path("tests/grammar/valid/async-function.bn");
-    let work = module
-        .functions
-        .iter()
-        .find(|function| function.name == "Work")
-        .expect("async function");
-    assert!(work.asynchronous);
-    assert!(
-        !module
-            .functions
-            .iter()
-            .find(|function| function.name == "Start")
-            .expect("Start")
-            .asynchronous
-    );
-}
-
-#[test]
 fn async_submit_and_await_lower_to_explicit_ir_operations() {
     let module = lower_path("tests/grammar/valid/async-submit.bn");
     let instructions = module
@@ -258,7 +239,6 @@ fn validate_rejects_a_dangling_block_target() {
             name: "Broken".into(),
             kind: bn_ir::FunctionKind::User,
             owner: None,
-            asynchronous: false,
             parameters: Vec::new(),
             return_type: bn_types::Type::Named("VOID".into()),
             entry: BlockId(0),

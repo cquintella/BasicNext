@@ -41,7 +41,7 @@ const WRONG: [&str; 9] = [
 /// Every place that declares parameters, with `LIST` where they go.
 const PLACES: [&str; 6] = [
     "FUNCTION F LIST AS VOID\nEND FUNCTION\n",
-    "ASYNC FUNCTION F LIST AS VOID\nEND FUNCTION\n",
+    "FUNCTION F LIST AS VOID\nEND FUNCTION\n",
     "INTERFACE I\n    FUNCTION F LIST AS VOID\nEND INTERFACE\n",
     "CLASS C\n    PUBLIC FUNCTION F LIST AS VOID\n    END FUNCTION\nEND CLASS\n",
     "CLASS C\n    PUBLIC STATIC FUNCTION F LIST AS VOID\n    END FUNCTION\nEND CLASS\n",

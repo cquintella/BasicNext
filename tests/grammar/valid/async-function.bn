@@ -1,4 +1,13 @@
-ASYNC FUNCTION Work() AS VOID
+// A task function is a plain FUNCTION, and one that returns only T is a task
+// as well.
+FUNCTION Work() AS INTEGER
+    RETURN 42
 END FUNCTION
-FUNCTION Start() AS VOID
+
+FUNCTION Start() AS VOID OR Error
+    LET task AS Task OR Error = ASYNC(Work)
+    IF task IS Error THEN
+        RETURN task
+    END IF
+    PRINT AWAIT(task, 5000) AS INTEGER
 END FUNCTION

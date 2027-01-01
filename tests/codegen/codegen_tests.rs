@@ -21,7 +21,6 @@ fn start_module(blocks: Vec<BasicBlock>) -> Module {
             name: "Start".into(),
             kind: bn_ir::FunctionKind::Entry,
             owner: None,
-            asynchronous: false,
             parameters: Vec::new(),
             return_type: Type::Named("VOID".into()),
             entry: BlockId(0),

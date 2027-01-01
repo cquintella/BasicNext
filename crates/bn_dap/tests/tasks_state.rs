@@ -30,7 +30,7 @@ use dap_threads::{launched, leave, name_of, number_of, stack, stopped_when, thre
 
 /// Two tasks that run until `Start` ends, one a call further in, and a `Start`
 /// that waits for the first.
-const TWO_LOOPS: &str = "ASYNC FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
+const TWO_LOOPS: &str = "FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns
@@ -44,7 +44,7 @@ FUNCTION Inner(deep AS INTEGER) AS INTEGER
     END WHILE
     RETURN turns
 END FUNCTION
-ASYNC FUNCTION Outer(own AS INTEGER) AS INTEGER OR Error
+FUNCTION Outer(own AS INTEGER) AS INTEGER OR Error
     RETURN Inner(own * 10)
 END FUNCTION
 FUNCTION Start() AS VOID
@@ -198,14 +198,14 @@ fn a_thread_that_waits_shows_where_and_evaluates_nothing() {
 /// `Quick` ends its wait of 100 ms while `Start` holds the program.
 #[test]
 fn a_wait_that_ends_while_the_program_is_stopped_stays_as_it_was() {
-    let source = "ASYNC FUNCTION Never() AS INTEGER OR Error
+    let source = "FUNCTION Never() AS INTEGER OR Error
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns
     END WHILE
     RETURN turns
 END FUNCTION
-ASYNC FUNCTION Quick(own AS INTEGER) AS INTEGER OR Error
+FUNCTION Quick(own AS INTEGER) AS INTEGER OR Error
     LET other AS Task OR Error = ASYNC(Never)
     LET tries AS INTEGER = 0
     WHILE other IS Task
@@ -252,7 +252,7 @@ END FUNCTION
 #[test]
 fn a_call_to_host_that_has_not_ended_is_a_wait() {
     let source = "IMPORT HOST.Net AS Net
-ASYNC FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
+FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
     LET address AS Net.Address OR Error = Net.Address.Parse(\"127.0.0.1\")
     IF address IS Error THEN
         RETURN 1

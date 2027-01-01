@@ -39,7 +39,6 @@ fn function(
         name: "Make".into(),
         kind,
         owner: owner.map(str::to_owned),
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: std::collections::HashSet::default(),
         return_type,

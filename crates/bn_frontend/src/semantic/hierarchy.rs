@@ -433,8 +433,6 @@ impl Analyzer {
         for item in &program.items {
             let Item::Declaration {
                 name,
-                asynchronous,
-                bodyless,
                 kind,
                 signature,
                 statements,
@@ -444,17 +442,6 @@ impl Analyzer {
             else {
                 continue;
             };
-            if *kind == DeclarationKind::Function
-                && *bodyless
-                && *asynchronous
-                && self.is_standard_module
-            {
-                return Err(error(
-                    DiagId::INVALID_NATIVE_DECLARATION,
-                    bn_catalog::fill("frontend", "msg.native_bodyless_async", &[("name", name)]),
-                    *span,
-                ));
-            }
             if *kind != DeclarationKind::Function {
                 let is_native_handle =
                     *kind == DeclarationKind::Class && self.native_handle_classes.contains(name);

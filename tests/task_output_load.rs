@@ -32,7 +32,7 @@ const AT_ONCE: usize = 12;
 
 const PROGRAM: &str = r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     PRINT "task out"
     EPRINT "task err"
     RETURN 1

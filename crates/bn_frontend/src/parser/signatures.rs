@@ -225,6 +225,31 @@ impl Parser<'_> {
         }
     }
 
+    /// Refuses `ASYNC` among the modifiers before `FUNCTION`: a task function
+    /// is a plain `FUNCTION`, and the call `ASYNC(Name, ...)` makes the task.
+    pub(crate) fn refuse_async_modifier(&self) -> Result<(), Diagnostic> {
+        let mut modifier = None;
+        for token in &self.tokens[self.index..] {
+            let TokenKind::Keyword(word) = &token.kind else {
+                break;
+            };
+            match *word {
+                "ASYNC" => modifier = modifier.or(Some(token.span)),
+                "EXPORT" | "PUBLIC" | "PRIVATE" | "PROTECTED" | "STATIC" | "OVERRIDE" => {}
+                "FUNCTION" => {
+                    return modifier.map_or(Ok(()), |span| {
+                        Err(Self::error_at(
+                            bn_catalog::text("frontend", "msg.async_modifier"),
+                            span,
+                        ))
+                    });
+                }
+                _ => break,
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn function_member_start(&self) -> bool {
         let mut offset = 0;
         while matches!(self.tokens.get(self.index + offset).map(|token| &token.kind),

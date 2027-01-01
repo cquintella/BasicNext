@@ -1,10 +1,10 @@
 // Core ASYNC/AWAIT error and success reporting across both backends.
 
-ASYNC FUNCTION Fails() AS INTEGER OR Error
+FUNCTION Fails() AS INTEGER OR Error
     RETURN ASC("")
 END FUNCTION
 
-ASYNC FUNCTION Answer() AS INTEGER OR Error
+FUNCTION Answer() AS INTEGER OR Error
     RETURN 42
 END FUNCTION
 

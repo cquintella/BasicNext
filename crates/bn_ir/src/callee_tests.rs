@@ -34,7 +34,6 @@ fn function(name: &str, owner: Option<&str>, calls: &[&str]) -> Function {
         name: name.to_owned(),
         kind: FunctionKind::User,
         owner: owner.map(str::to_owned),
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: HashSet::new(),
         return_type: Type::Unknown,

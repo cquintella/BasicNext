@@ -40,7 +40,7 @@ fn counting(log: &Path) -> String {
     let log = log.to_str().expect("a text path").replace('\\', "\\\\");
     format!(
         "IMPORT HOST.FileSystem AS FS
-ASYNC FUNCTION Mark(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Mark(n AS INTEGER) AS INTEGER OR Error
     LET file AS FS.File OR Error = FS.Open(\"{log}\", FS.APPEND)
     IF file IS Error THEN
         RETURN file
@@ -100,7 +100,7 @@ fn a_client_that_does_not_read_holds_the_next_thread() {
 /// statement while `Turning` holds the program.
 #[test]
 fn a_thread_that_comes_to_no_statement_shows_its_stack_alone() {
-    let source = "ASYNC FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
+    let source = "FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns

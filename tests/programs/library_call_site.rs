@@ -60,7 +60,7 @@ fn task_program(lead: u64, task_spins: u64, start_spins: u64) -> String {
         "\
 IMPORT BNProbe AS P
 
-ASYNC FUNCTION Busy() AS INTEGER OR Error
+FUNCTION Busy() AS INTEGER OR Error
     LET x AS FLOAT = 1.0
     FOR i AS INTEGER = 1 TO {lead}
         x = x * 1.0000001 + 0.5

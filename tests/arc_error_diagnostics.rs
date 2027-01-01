@@ -622,7 +622,7 @@ END FUNCTION
 #[test]
 fn verifier_and_handle_invariants_runtime_trap_with_live_task_has_no_invalid_ir() {
     let program = "\
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 
@@ -747,7 +747,7 @@ CLASS Holder
     PUBLIC STATIC kept AS S.ArcHandleBox OR NULL = NULL
 END CLASS
 
-ASYNC FUNCTION Halt(code AS INTEGER) AS INTEGER OR Error
+FUNCTION Halt(code AS INTEGER) AS INTEGER OR Error
     Holder.kept = NEW S.ArcHandleBox(9)
     LET local AS S.ArcHandleBox = NEW S.ArcHandleBox(8)
     PRINT local.Value()

@@ -31,7 +31,7 @@ FUNCTION TextOf(byte AS BYTE) AS STRING
 END FUNCTION
 
 // One client: connect to 127.0.0.1:port, send `message`, return the echo.
-ASYNC FUNCTION Client(port AS INTEGER, message AS STRING) AS STRING OR Error
+FUNCTION Client(port AS INTEGER, message AS STRING) AS STRING OR Error
     LET loopback AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
     IF loopback IS Error THEN
         RETURN loopback

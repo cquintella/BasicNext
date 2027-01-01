@@ -41,7 +41,6 @@ fn function(name: &str, instructions: Vec<Instruction>, returned: Option<u32>) -
         name: name.into(),
         kind: FunctionKind::Entry,
         owner: None,
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: HashSet::new(),
         return_type: Type::String,

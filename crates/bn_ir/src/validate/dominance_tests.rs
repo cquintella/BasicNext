@@ -57,7 +57,6 @@ fn validate(blocks: Vec<BasicBlock>) -> Result<(), bn_diag::Diagnostic> {
         name: "F".into(),
         kind: FunctionKind::User,
         owner: None,
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: HashSet::new(),
         return_type: int(),

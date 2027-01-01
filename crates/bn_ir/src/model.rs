@@ -385,7 +385,6 @@ pub struct Function {
     /// Class / struct / module that owns the function, spelled as in the IR
     /// (`Counter`, `#3.Box`); `None` for free functions and the entry point.
     pub owner: Option<String>,
-    pub asynchronous: bool,
     pub parameters: Vec<Parameter>,
     /// Local bindings declared with `AS WEAK`.
     pub weak_symbols: HashSet<SymbolId>,

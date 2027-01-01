@@ -628,19 +628,6 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
             });
             (TopLevelKind::Constant, name)
         }
-        TokenKind::Keyword(w) if *w == "ASYNC" => {
-            if let Some(next_tok) = meaningful.get(idx + 1)
-                && matches!(&next_tok.kind, TokenKind::Keyword(fn_kw) if *fn_kw == "FUNCTION")
-            {
-                let name = meaningful.get(idx + 2).and_then(|t| match &t.kind {
-                    TokenKind::Identifier(name) => Some(name.clone()),
-                    _ => None,
-                });
-                (TopLevelKind::Declaration, name)
-            } else {
-                (TopLevelKind::Other, None)
-            }
-        }
         TokenKind::Keyword(w)
             if matches!(*w, "FUNCTION" | "CLASS" | "STRUCT" | "INTERFACE" | "ENUM") =>
         {

@@ -38,7 +38,6 @@ fn module(local: &Type, returned: &Type) -> Module {
             name: "Make".into(),
             kind: FunctionKind::User,
             owner: None,
-            asynchronous: false,
             parameters: Vec::new(),
             weak_symbols: std::collections::HashSet::default(),
             return_type: returned.clone(),
