@@ -193,6 +193,42 @@ fn stack_low() -> Option<usize> {
     None
 }
 
+// The queue that keeps the release of a long chain of objects on the stack of
+// one (`release_queue_abi`): the entries emitted code calls.
+
+/// See `release_queue_abi::open`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_open() -> u64 {
+    crate::release_queue_abi::open()
+}
+
+/// See `release_queue_abi::defer`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_defer(
+    step: Option<crate::release_queue_abi::Step>,
+    payload: *mut c_void,
+    line: u32,
+    column: u32,
+) {
+    crate::release_queue_abi::defer(step, payload, line, column);
+}
+
+/// See `release_queue_abi::close`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_close(from: u64) -> i64 {
+    crate::release_queue_abi::close(from)
+}
+
+/// See `release_queue_abi::drain`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_drain(from: i64) {
+    crate::release_queue_abi::drain(from);
+}
+
 #[cfg(test)]
 #[path = "stack_abi_tests.rs"]
 mod tests;

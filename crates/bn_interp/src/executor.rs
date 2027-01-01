@@ -26,6 +26,8 @@ mod objects;
 mod observation;
 mod overflow;
 mod ownership;
+mod release_queue;
+pub(crate) use release_queue::ReleaseQueue;
 mod print_output;
 mod values;
 mod vector_shapes;

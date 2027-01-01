@@ -125,6 +125,9 @@ struct EmissionState {
     /// reported at the program's call (`traps::enter_library_call`).
     library_body: Option<String>,
     has_library_destructors: bool,
+    /// The function releases the fields of an object: what it releases waits
+    /// (`deferred_release`).
+    defers_releases: bool,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -159,6 +162,7 @@ impl EmissionState {
         Self {
             library_body: None,
             has_library_destructors: false,
+            defers_releases: false,
             print_count: 0,
             input_cleanup_count: 0,
             continuation_count: 0,
@@ -367,6 +371,7 @@ pub fn lower_validated_module_with_link_metadata(
         }
     }
     text.resolve_frames();
+    deferred_release::define_steps(&mut text);
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
     define_trap_globals(&mut text, render);
@@ -532,6 +537,8 @@ mod arc;
 mod arc_ops;
 #[path = "llvm/arc_runtime.rs"]
 mod arc_runtime;
+#[path = "llvm/deferred_release.rs"]
+mod deferred_release;
 #[path = "llvm/direct_defaults.rs"]
 mod direct_defaults;
 #[path = "llvm/frame_guard.rs"]

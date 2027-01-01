@@ -4,10 +4,10 @@
 use super::*;
 
 impl Executor<'_, '_> {
-    /// `Release` of a value: a native handle goes back to the library or
+    /// One step of a `Release`: a native handle goes back to the library or
     /// HOST capability that owns it; anything else gives up the strong
     /// references it holds.
-    pub(crate) fn release_value(&mut self, target: Value, span: Span) -> Result<(), Diagnostic> {
+    pub(super) fn release_operand(&mut self, target: Value, span: Span) -> Result<(), Diagnostic> {
         let native = match &target {
             Value::File(_) => return self.host_release(&target, span),
             // A library class has no field layout.
@@ -24,12 +24,12 @@ impl Executor<'_, '_> {
             // A library object (a hasher, a MAC stream) counts its native
             // handle and its shell together: one `Release` drops one of each.
             if matches!(target, Value::Object { .. }) {
-                let shell = self.release_owned_value(target, span);
+                let shell = self.release_held(target, span);
                 return released.and(shell);
             }
             return released;
         }
-        self.release_owned_value(target, span)
+        self.release_held(target, span)
     }
 
     pub(crate) fn coerce_to(

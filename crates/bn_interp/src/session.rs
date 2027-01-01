@@ -282,6 +282,7 @@ impl InteractiveSession {
             unwinding: None,
             statics,
             class_init,
+            releases: crate::executor::ReleaseQueue::default(),
             arc,
             objects,
             memory,

@@ -1386,7 +1386,7 @@ fn core_inline_1_inline_struct_fields_are_destroyed_once() {
     assert_success(&emitted, "emit LLVM");
     let llvm = String::from_utf8_lossy(&emitted.stdout);
     let drop = llvm
-        .split_once("define private void @bn_arc_drop_Wrapper(")
+        .split_once("define private i64 @bn_arc_drop_Wrapper(")
         .expect("wrapper drop definition")
         .1
         .split_once("\n}")

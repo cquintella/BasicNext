@@ -58,6 +58,7 @@ pub use bn_core_net as net;
 #[cfg(feature = "net")]
 mod net_abi;
 pub mod policy;
+mod release_queue_abi;
 pub mod secure_fs;
 mod socket_quota_abi;
 pub mod static_file;

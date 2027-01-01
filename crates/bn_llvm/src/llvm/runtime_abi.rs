@@ -70,6 +70,10 @@ signatures! {
     ERROR_OWNER = "bn_rt_error_owner"(I32, Ptr) -> Void;
     ERROR_PRINT = "bn_rt_error_print"(I64, Ptr) -> Void;
     ERROR_START = "bn_rt_start_error"(I64, Ptr) -> Void;
+    RELEASE_CLOSE = "bn_rt_release_close"(I64) -> I64;
+    RELEASE_DEFER = "bn_rt_release_defer"(Ptr, Ptr, I32, I32) -> Void;
+    RELEASE_DRAIN = "bn_rt_release_drain"(I64) -> Void;
+    RELEASE_OPEN = "bn_rt_release_open"() -> I64;
     REGION_LENGTH = "bn_rt_region_length"(I64, I64, I64) -> I32;
     ERROR_SET_REPORT = "bn_rt_error_set_report"(I32, Ptr, Ptr, Ptr) -> Void;
     ERROR_TAKE = "bn_rt_error_take"(I32, Ptr) -> Ptr;
@@ -270,7 +274,7 @@ declarations! {
     STRING_CONCAT_DECLARATIONS =
     STR_CONCAT STR_CONCAT_OWNED MALLOC LLVM_MEMCPY_P0_P0_I64
     ;
-    ARC_DECLARATIONS = ARC_REGISTER ARC_RETAIN ARC_RELEASE ARC_FINISH_DESTROY ARC_ADDRESS;
+    ARC_DECLARATIONS = ARC_REGISTER ARC_RETAIN ARC_RELEASE ARC_FINISH_DESTROY ARC_ADDRESS RELEASE_OPEN RELEASE_CLOSE RELEASE_DRAIN;
     PRINT_DECLARATIONS = PRINTF PRINT_STR PRINT_BEGIN PRINT_END PRINT_CSTR PRINT_CLASS PRINT_INT PRINT_UINT PRINT_BYTE;
     PRINT_FLOAT_DECLARATIONS = PRINT_FLOAT PRINT_FLOAT32;
     PRINT_TEMPORAL_DECLARATIONS = PRINT_DATE PRINT_TIME;

@@ -676,7 +676,7 @@ pub extern "C" fn bn_rt_alloc_checked(bytes: u64) -> *mut c_void {
     clippy::exit,
     reason = "an allocation failure trap ends the program with ALLOCATION_TOO_LARGE"
 )]
-fn abort_allocation_failed(bytes: u64) -> ! {
+pub(crate) fn abort_allocation_failed(bytes: u64) -> ! {
     crate::trap_abi::mark_trapped();
     record_failure(RuntimeFailure {
         code: bn_catalog::text("memory", "allocation.too_large_code"),

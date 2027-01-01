@@ -162,7 +162,7 @@ fn virtual_dispatch_is_one_table_load() {
             "{class}'s name is an alias into its table"
         );
     }
-    let destroy = function_body(&ir, "define private void @bn_arc_destroy");
+    let destroy = function_body(&ir, "define private i64 @bn_arc_destroy");
     assert!(
         lines_with(destroy, &["icmp eq ptr %class, @"]).is_empty(),
         "{destroy}"

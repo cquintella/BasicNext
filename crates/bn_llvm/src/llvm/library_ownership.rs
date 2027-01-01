@@ -356,6 +356,19 @@ fn emit_arc_handle(
         false_dest: live_label.clone(),
     });
     state.control_flow.label(text, live_label);
+    if op == Ownership::Release && state.defers_releases {
+        crate::deferred_release::defer_handle(
+            text,
+            crate::deferred_release::Step::Library,
+            &handle,
+            state,
+        );
+        text.emit(LlvmInst::Br {
+            dest: done_label.clone(),
+        });
+        state.control_flow.label(text, done_label);
+        return;
+    }
     text.declare_external(crate::ir::abi::ExternalSignature {
         name: crate::runtime_abi::TRAP_REPORT_FAILURE.name.to_string(),
         ret: LlvmType::Void,
