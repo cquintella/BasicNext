@@ -89,3 +89,73 @@ fn the_actions_of_a_copy_run_once_when_it_ends_even_by_a_panic() {
     assert!(unwound.is_err());
     assert_eq!(*ENDED.lock().unwrap(), [2, 3, 1, 4]);
 }
+
+/// Whether `table::<T>()` unwinds to its caller instead of aborting.
+fn refused<T: Default + Send + Sync + 'static>() -> bool {
+    std::panic::catch_unwind(|| drop(table::<T>())).is_err()
+}
+
+struct Unmade;
+
+impl Default for Unmade {
+    fn default() -> Self {
+        std::panic::resume_unwind(Box::new("a table that cannot be made"))
+    }
+}
+
+/// A table that asks for another one while it is made.
+struct Nested;
+
+impl Default for Nested {
+    fn default() -> Self {
+        *table::<Counter>().0.lock().unwrap() += 1;
+        Self
+    }
+}
+
+#[test]
+fn a_table_that_cannot_be_made_fails_its_caller_only() {
+    assert!(refused::<Unmade>());
+    assert!(refused::<Unmade>(), "nothing of the first try was kept");
+    *table::<Counter>().0.lock().unwrap() = 3;
+    assert!(refused::<Nested>());
+    assert_eq!(*table::<Counter>().0.lock().unwrap(), 3);
+}
+
+static TABLES_ENDED: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Default)]
+struct EndsBadly;
+
+impl Drop for EndsBadly {
+    fn drop(&mut self) {
+        TABLES_ENDED.fetch_add(1, Ordering::Relaxed);
+        std::panic::resume_unwind(Box::new("a table that cannot be ended"))
+    }
+}
+
+#[derive(Default)]
+struct EndsWell;
+
+impl Drop for EndsWell {
+    fn drop(&mut self) {
+        TABLES_ENDED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[test]
+fn a_table_whose_end_panics_does_not_stop_the_end_of_the_copy() {
+    *table::<Counter>().0.lock().unwrap() = 5;
+    let value = run(|| {
+        drop(table::<EndsBadly>());
+        drop(table::<EndsWell>());
+        1
+    });
+    assert_eq!(value, 1);
+    assert_eq!(TABLES_ENDED.load(Ordering::Relaxed), 2, "both tables ended");
+    assert_eq!(
+        *table::<Counter>().0.lock().unwrap(),
+        5,
+        "the outer copy is back"
+    );
+}

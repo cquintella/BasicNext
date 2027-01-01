@@ -46,8 +46,11 @@ thread_local! {
 pub extern "C" fn bn_rt_stack_check(frame: *const u8, bytes: usize) -> i32 {
     let limit = LIMIT.with(|limit| {
         if limit.get() == 0 {
-            // `1` when the bounds are unknown: no frame is below it.
-            limit.set(stack_low().map_or(1, |low| low.saturating_add(STACK_MARGIN)));
+            // `1` when the bounds are unknown: no frame is below it. This
+            // runs at every recursive call, so only the step that asks the
+            // system runs in the boundary.
+            let low = crate::ffi_boundary_abi::guarded(None, stack_low);
+            limit.set(low.map_or(1, |low| low.saturating_add(STACK_MARGIN)));
         }
         limit.get()
     });

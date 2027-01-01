@@ -52,3 +52,24 @@ fn arc_release_panic_completes_destroy_of_the_next_object() {
     }
     assert_eq!(ran, [0, 2]);
 }
+
+#[test]
+fn panic_boundary_core_entry_without_a_failure_answer_ends_the_program() {
+    const CHILD: &str = "BN_PANIC_BOUNDARY_END_CHILD";
+    const NAME: &str = "ffi_boundary_abi::tests::panic_boundary_core_entry_without_a_failure_answer_ends_the_program";
+    if std::env::var_os(CHILD).is_some() {
+        let length: i32 = super::guarded_or_end(|| panic!("the body of an entry"));
+        panic!("an answer was made up: {length}");
+    }
+    assert_eq!(super::guarded_or_end(|| 7), 7);
+    let result = std::process::Command::new(std::env::current_exe().expect("test exe"))
+        .args(["--exact", NAME, "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .expect("spawn the child");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("the body of an entry"), "{stderr}");
+    assert!(stderr.contains("error[INVALID_IR]"), "{stderr}");
+    assert!(!stderr.contains("made up"), "{stderr}");
+}

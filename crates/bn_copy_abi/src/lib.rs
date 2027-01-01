@@ -27,8 +27,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::panic::{UnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// Runs `body`, returning `failure` when it panics: a panic that reaches an
+/// `extern "C"` frame aborts the process. The default panic hook has already
+/// written the panic message to stderr.
+pub fn guarded<T>(failure: T, body: impl FnOnce() -> T + UnwindSafe) -> T {
+    catch_unwind(body).unwrap_or(failure)
+}
 
 #[derive(Debug)]
 pub struct TableEntry {
@@ -65,10 +73,12 @@ struct OuterCopy {
 /// used again after the copy ends.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_copy_abi_id() -> u64 {
-    if COPY_ID.get() == 0 {
-        COPY_ID.set(NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed));
-    }
-    COPY_ID.get()
+    guarded(0, || {
+        if COPY_ID.get() == 0 {
+            COPY_ID.set(NEXT_COPY_ID.fetch_add(1, Ordering::Relaxed));
+        }
+        COPY_ID.get()
+    })
 }
 
 /// An action for the end of a copy, with the word its library gave.
@@ -103,11 +113,13 @@ pub fn at_end(action: EndAction, data: u64) {
 /// Must be paired with a subsequent call to [`bn_copy_abi_leave`] on the same thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bn_copy_abi_enter() -> *mut c_void {
-    let outer = OuterCopy {
-        tables: COPY_TABLES.take(),
-        id: COPY_ID.replace(0),
-    };
-    Box::into_raw(Box::new(outer)).cast()
+    guarded(std::ptr::null_mut(), || {
+        let outer = OuterCopy {
+            tables: COPY_TABLES.take(),
+            id: COPY_ID.replace(0),
+        };
+        Box::into_raw(Box::new(outer)).cast()
+    })
 }
 
 /// Leaves the copy context, restoring previous copy tables.
@@ -117,18 +129,20 @@ pub unsafe extern "C" fn bn_copy_abi_enter() -> *mut c_void {
 /// `previous` must be a pointer returned by a preceding call to [`bn_copy_abi_enter`] on the same thread.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bn_copy_abi_leave(previous: *mut c_void) {
-    let outer = if previous.is_null() {
-        OuterCopy {
-            tables: HashMap::new(),
-            id: 0,
-        }
-    } else {
-        // SAFETY: previous was returned by a preceding bn_copy_abi_enter on the same thread.
-        unsafe { *Box::from_raw(previous.cast::<OuterCopy>()) }
-    };
-    let finished = COPY_TABLES.replace(outer.tables);
-    COPY_ID.set(outer.id);
-    drop(finished);
+    guarded((), || {
+        let outer = if previous.is_null() {
+            OuterCopy {
+                tables: HashMap::new(),
+                id: 0,
+            }
+        } else {
+            // SAFETY: previous was returned by a preceding bn_copy_abi_enter on the same thread.
+            unsafe { *Box::from_raw(previous.cast::<OuterCopy>()) }
+        };
+        let finished = COPY_TABLES.replace(outer.tables);
+        COPY_ID.set(outer.id);
+        drop(finished);
+    });
 }
 
 /// Retrieves or instantiates a thread-local copy table entry.
@@ -145,48 +159,64 @@ pub unsafe extern "C" fn bn_copy_abi_table(
     clone: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     drop: unsafe extern "C" fn(*mut c_void),
 ) -> *mut c_void {
-    let key = (type_id_low, type_id_high);
-    COPY_TABLES.with_borrow_mut(|tables| {
-        if let Some(entry) = tables.get(&key) {
-            // SAFETY: Invokes the type-erased clone function for the existing entry.
-            return unsafe { (entry.clone)(entry.ptr) };
-        }
-        // SAFETY: Invokes create to allocate a default instance of the table.
-        let raw = unsafe { create() };
-        // SAFETY: Invokes clone on the newly created instance.
-        let cloned = unsafe { clone(raw) };
-        tables.insert(
-            key,
-            TableEntry {
-                ptr: raw,
-                clone,
-                drop,
-            },
-        );
-        cloned
+    guarded(std::ptr::null_mut(), || {
+        let key = (type_id_low, type_id_high);
+        COPY_TABLES.with_borrow_mut(|tables| {
+            if let Some(entry) = tables.get(&key) {
+                // SAFETY: Invokes the type-erased clone function for the existing entry.
+                return unsafe { (entry.clone)(entry.ptr) };
+            }
+            // SAFETY: Invokes create to allocate a default instance of the table.
+            let raw = unsafe { create() };
+            if raw.is_null() {
+                return raw;
+            }
+            // SAFETY: Invokes clone on the newly created instance.
+            let cloned = unsafe { clone(raw) };
+            tables.insert(
+                key,
+                TableEntry {
+                    ptr: raw,
+                    clone,
+                    drop,
+                },
+            );
+            cloned
+        })
     })
 }
 
 unsafe extern "C" fn create_table<T: Default + Send + Sync + 'static>() -> *mut c_void {
-    let arc = Arc::new(T::default());
-    Arc::into_raw(arc).cast_mut().cast()
+    guarded(std::ptr::null_mut(), || {
+        let arc = Arc::new(T::default());
+        Arc::into_raw(arc).cast_mut().cast()
+    })
 }
 
 unsafe extern "C" fn clone_table<T: Send + Sync + 'static>(ptr: *mut c_void) -> *mut c_void {
-    // SAFETY: ptr was created by create_table<T> or a previous clone_table<T>.
-    let arc = std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) });
-    let cloned = Arc::clone(&arc);
-    Arc::into_raw(cloned).cast_mut().cast()
+    guarded(std::ptr::null_mut(), || {
+        // SAFETY: ptr was created by create_table<T> or a previous clone_table<T>.
+        let arc =
+            std::mem::ManuallyDrop::new(unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) });
+        let cloned = Arc::clone(&arc);
+        Arc::into_raw(cloned).cast_mut().cast()
+    })
 }
 
 unsafe extern "C" fn drop_table<T: Send + Sync + 'static>(ptr: *mut c_void) {
-    // SAFETY: ptr was created by create_table<T> and is being dropped by TableEntry.
-    let arc = unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) };
-    drop(arc);
+    guarded((), || {
+        // SAFETY: ptr was created by create_table<T> and is being dropped by TableEntry.
+        let arc = unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) };
+        drop(arc);
+    });
 }
 
 /// The table of type `T` of the copy that runs on this thread, created empty
 /// on first use. Each table is its own type, so two never share an entry.
+///
+/// # Panics
+///
+/// When the table cannot be made: its `Default` panicked.
 #[must_use]
 pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
     let mut hasher1 = DefaultHasher::new();
@@ -207,6 +237,7 @@ pub fn table<T: Default + Send + Sync + 'static>() -> Arc<T> {
             drop_table::<T>,
         )
     };
+    assert!(!ptr.is_null(), "bn_copy_abi_table");
     // SAFETY: ptr was created by clone_table<T> which yields an Arc<T> with an incremented refcount.
     unsafe { Arc::from_raw(ptr.cast_const().cast::<T>()) }
 }
@@ -227,13 +258,18 @@ pub struct FreshCopy {
 }
 
 impl FreshCopy {
+    /// # Panics
+    ///
+    /// When this thread has no copy to put away.
     #[must_use]
     pub fn enter() -> Self {
-        Self {
-            // SAFETY: paired with `bn_copy_abi_leave` in `drop`; the pointer
-            // field keeps the guard on this thread.
-            outer: unsafe { bn_copy_abi_enter() },
-        }
+        // SAFETY: paired with `bn_copy_abi_leave` in `drop`; the pointer
+        // field keeps the guard on this thread.
+        let outer = unsafe { bn_copy_abi_enter() };
+        // Without it the task would run in the outer copy, and the end of the
+        // task would take the outer copy's tables.
+        assert!(!outer.is_null(), "bn_copy_abi_enter");
+        Self { outer }
     }
 }
 

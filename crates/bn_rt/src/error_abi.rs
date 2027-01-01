@@ -280,42 +280,46 @@ pub extern "C" fn bn_rt_error_wrap(
     value: *mut c_char,
     operation: *const c_char,
 ) -> *mut c_char {
-    if !failed {
-        return value;
-    }
-    if is_record(value) {
-        bn_rt_str_retain(value);
-        return value;
-    }
-    let msg = text(value);
-    let op = text(operation);
-    // The emitting call names its operation; text built-ins take their cause
-    // from the shared rule (bn_core_text::builtin), as the interpreter does.
-    let code = if op == bn_core_text::builtin::char_operation() {
-        i64::from(bn_core_text::builtin::INVALID_SCALAR)
-    } else {
-        i64::from(bn_abi::REPORT_FALLBACK_CODE)
-    };
-    new_record(
-        bn_types::error_codes::core_domain(op),
-        code,
-        msg,
-        op,
-        bn_core_text::builtin::failure_cause(op),
-    )
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !failed {
+            return value;
+        }
+        if is_record(value) {
+            bn_rt_str_retain(value);
+            return value;
+        }
+        let msg = text(value);
+        let op = text(operation);
+        // The emitting call names its operation; text built-ins take their cause
+        // from the shared rule (bn_core_text::builtin), as the interpreter does.
+        let code = if op == bn_core_text::builtin::char_operation() {
+            i64::from(bn_core_text::builtin::INVALID_SCALAR)
+        } else {
+            i64::from(bn_abi::REPORT_FALLBACK_CODE)
+        };
+        new_record(
+            bn_types::error_codes::core_domain(op),
+            code,
+            msg,
+            op,
+            bn_core_text::builtin::failure_cause(op),
+        )
+    })
 }
 
 /// `Error.Code` of a record from `bn_rt_error_take` (1 for any other pointer).
 #[allow(unsafe_code)] // C ABI: reads a record this module created.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_code(error: *const c_char) -> i64 {
-    if !is_record(error) {
-        return 1;
-    }
-    // SAFETY: `is_record` confirmed a live `TaggedErrorRecord` from `new_record`.
-    #[allow(clippy::cast_ptr_alignment)]
-    let record = unsafe { &*error.cast::<ErrorRecord>() };
-    record.code
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !is_record(error) {
+            return 1;
+        }
+        // SAFETY: `is_record` confirmed a live `TaggedErrorRecord` from `new_record`.
+        #[allow(clippy::cast_ptr_alignment)]
+        let record = unsafe { &*error.cast::<ErrorRecord>() };
+        record.code
+    })
 }
 
 pub(crate) fn is_record(pointer: *const c_char) -> bool {
@@ -328,23 +332,25 @@ pub(crate) fn is_record(pointer: *const c_char) -> bool {
 #[allow(unsafe_code)] // C ABI: reads a record this module created.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_field(error: *const c_char, field: i32) -> *const c_char {
-    if !is_record(error) {
-        return if field == 0 && !error.is_null() {
-            error
-        } else {
-            crate::string::empty_string()
-        };
-    }
-    // SAFETY: the address is a live, never-freed `ErrorRecord` from
-    // `new_record` (a `Box`, so it is aligned for `ErrorRecord`).
-    #[allow(clippy::cast_ptr_alignment)]
-    let record = unsafe { &*error.cast::<ErrorRecord>() };
-    match field {
-        0 => record.message,
-        1 => record.operation,
-        3 => record.domain,
-        _ => record.cause,
-    }
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !is_record(error) {
+            return if field == 0 && !error.is_null() {
+                error
+            } else {
+                crate::string::empty_string()
+            };
+        }
+        // SAFETY: the address is a live, never-freed `ErrorRecord` from
+        // `new_record` (a `Box`, so it is aligned for `ErrorRecord`).
+        #[allow(clippy::cast_ptr_alignment)]
+        let record = unsafe { &*error.cast::<ErrorRecord>() };
+        match field {
+            0 => record.message,
+            1 => record.operation,
+            3 => record.domain,
+            _ => record.cause,
+        }
+    })
 }
 
 /// The code and message of an `Error` a compiled worker returned: its record
@@ -364,8 +370,10 @@ pub fn code_and_message(error: *const c_char, fallback_code: i64) -> (i64, Strin
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_error_print(code: i64, error: *const c_char) {
-    use std::io::Write as _;
-    let _ = super::LibcStdout.write_all(error_text(code, error).as_bytes());
+    crate::ffi_boundary_abi::guarded((), || {
+        use std::io::Write as _;
+        let _ = super::LibcStdout.write_all(error_text(code, error).as_bytes());
+    });
 }
 
 fn error_text(code: i64, error: *const c_char) -> String {
@@ -383,9 +391,11 @@ fn error_text(code: i64, error: *const c_char) -> String {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_start_error(code: i64, error: *const c_char) {
-    crate::trap_abi::record_failure(crate::RuntimeFailure {
-        code: bn_catalog::text("entry", "start.error_code"),
-        facts: vec![("detail", error_text(code, error))],
+    crate::ffi_boundary_abi::guarded((), || {
+        crate::trap_abi::record_failure(crate::RuntimeFailure {
+            code: bn_catalog::text("entry", "start.error_code"),
+            facts: vec![("detail", error_text(code, error))],
+        });
     });
 }
 

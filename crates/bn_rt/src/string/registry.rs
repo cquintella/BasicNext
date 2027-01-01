@@ -138,7 +138,7 @@ pub(crate) fn register_error_record(ptr: *const c_char) {
 }
 
 pub(super) fn clear_freed_error_record(ptr: *const c_char) {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+    if !error_records_exist() {
         return;
     }
     let addr = ptr.expose_provenance();
@@ -176,8 +176,13 @@ pub(super) fn unregister_error_record(ptr: *const c_char) -> bool {
     removed
 }
 
+/// Whether this process ever made an error record: before that no address is one.
+pub(super) fn error_records_exist() -> bool {
+    TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) != 0
+}
+
 pub(super) fn is_registered_error_record(ptr: *const c_char) -> bool {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+    if !error_records_exist() {
         return false;
     }
     error_record_registry()
@@ -188,7 +193,7 @@ pub(super) fn is_registered_error_record(ptr: *const c_char) -> bool {
 }
 
 pub(super) fn was_freed_error_record(ptr: *const c_char) -> bool {
-    if TOTAL_ERROR_RECORDS_CREATED.load(Ordering::Acquire) == 0 {
+    if !error_records_exist() {
         return false;
     }
     error_record_registry()

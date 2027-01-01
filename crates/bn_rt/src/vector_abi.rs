@@ -142,21 +142,23 @@ pub extern "C" fn bn_rt_vector_nest(
     rank: u32,
     element_bytes: u64,
 ) {
-    if rows.is_null()
-        || !rows.is_aligned()
-        || leaves.is_null()
-        || (!source.is_null() && !source.is_aligned())
-    {
-        return;
-    }
-    let call = ();
-    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
-        return;
-    };
-    link(rows, leaves, &shape);
-    if !source.is_null() && source != rows.cast_const() {
-        copy_leaves(source, 0, leaves, &shape);
-    }
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if rows.is_null()
+            || !rows.is_aligned()
+            || leaves.is_null()
+            || (!source.is_null() && !source.is_aligned())
+        {
+            return;
+        }
+        let call = ();
+        let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
+            return;
+        };
+        link(rows, leaves, &shape);
+        if !source.is_null() && source != rows.cast_const() {
+            copy_leaves(source, 0, leaves, &shape);
+        }
+    });
 }
 
 /// The dimensions of a call: `rank` of them, at least two; `None` for a pointer
@@ -192,30 +194,32 @@ pub extern "C" fn bn_rt_vector_dimensions(
     rank: u32,
     dimensions: *mut u32,
 ) {
-    if dimensions.is_null() || !dimensions.is_aligned() {
-        return;
-    }
-    let (mut rows, mut length) = (rows, u32::try_from(length).unwrap_or(0));
-    for level in 0..rank as usize {
-        // SAFETY: `bnc` passes room for `rank` dimensions.
-        let slot = unsafe { dimensions.add(level) };
-        // SAFETY: `slot` is aligned and inside that room.
-        unsafe { slot.write(length) };
-        if level + 1 == rank as usize {
-            break;
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if dimensions.is_null() || !dimensions.is_aligned() {
+            return;
         }
-        if length == 0 || rows.is_null() || !rows.is_aligned() {
-            length = 0;
-            continue;
+        let (mut rows, mut length) = (rows, u32::try_from(length).unwrap_or(0));
+        for level in 0..rank as usize {
+            // SAFETY: `bnc` passes room for `rank` dimensions.
+            let slot = unsafe { dimensions.add(level) };
+            // SAFETY: `slot` is aligned and inside that room.
+            unsafe { slot.write(length) };
+            if level + 1 == rank as usize {
+                break;
+            }
+            if length == 0 || rows.is_null() || !rows.is_aligned() {
+                length = 0;
+                continue;
+            }
+            // SAFETY: this level is not the last and has a row.
+            let row = unsafe { rows.read() };
+            length = u32::try_from(row.length).unwrap_or(0);
+            // The last level holds elements, which the loop never reads as rows.
+            #[allow(clippy::cast_ptr_alignment)]
+            let next = row.elements.cast::<Row>().cast_const();
+            rows = next;
         }
-        // SAFETY: this level is not the last and has a row.
-        let row = unsafe { rows.read() };
-        length = u32::try_from(row.length).unwrap_or(0);
-        // The last level holds elements, which the loop never reads as rows.
-        #[allow(clippy::cast_ptr_alignment)]
-        let next = row.elements.cast::<Row>().cast_const();
-        rows = next;
-    }
+    });
 }
 
 /// Copies to `leaves` the elements of the vector whose outermost rows are
@@ -229,14 +233,16 @@ pub extern "C" fn bn_rt_vector_gather(
     rank: u32,
     element_bytes: u64,
 ) {
-    let call = ();
-    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
-        return;
-    };
-    if leaves.is_null() || source.is_null() || !source.is_aligned() || shape.has_no_element() {
-        return;
-    }
-    copy_leaves(source, 0, leaves, &shape);
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let call = ();
+        let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
+            return;
+        };
+        if leaves.is_null() || source.is_null() || !source.is_aligned() || shape.has_no_element() {
+            return;
+        }
+        copy_leaves(source, 0, leaves, &shape);
+    });
 }
 
 /// Copies the elements of `source` over those of `target`, two vectors of the
@@ -251,26 +257,28 @@ pub extern "C" fn bn_rt_vector_store(
     rank: u32,
     element_bytes: u64,
 ) {
-    let call = ();
-    let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
-        return;
-    };
-    let unusable = |rows: *const Row| rows.is_null() || !rows.is_aligned();
-    if unusable(target) || unusable(source) || shape.has_no_element() {
-        return;
-    }
-    let mut rows = target;
-    for _ in 2..shape.dimensions.len() {
-        // SAFETY: every dimension is above 0, so each level has a first row,
-        // and this one is not the innermost: it leads to rows.
-        let row = unsafe { rows.read() };
-        #[allow(clippy::cast_ptr_alignment)]
-        let next = row.elements.cast::<Row>().cast_const();
-        rows = next;
-    }
-    // SAFETY: `rows` is the first innermost row.
-    let first = unsafe { rows.read() }.elements;
-    copy_leaves(source, 0, first, &shape);
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let call = ();
+        let Some(shape) = passed_shape(dimensions, rank, element_bytes, &call) else {
+            return;
+        };
+        let unusable = |rows: *const Row| rows.is_null() || !rows.is_aligned();
+        if unusable(target) || unusable(source) || shape.has_no_element() {
+            return;
+        }
+        let mut rows = target;
+        for _ in 2..shape.dimensions.len() {
+            // SAFETY: every dimension is above 0, so each level has a first row,
+            // and this one is not the innermost: it leads to rows.
+            let row = unsafe { rows.read() };
+            #[allow(clippy::cast_ptr_alignment)]
+            let next = row.elements.cast::<Row>().cast_const();
+            rows = next;
+        }
+        // SAFETY: `rows` is the first innermost row.
+        let first = unsafe { rows.read() }.elements;
+        copy_leaves(source, 0, first, &shape);
+    });
 }
 
 #[cfg(test)]

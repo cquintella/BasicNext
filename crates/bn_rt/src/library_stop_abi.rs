@@ -37,28 +37,30 @@ const DECLARED_SEPARATOR: char = '+';
 )]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_library_stop(ctx: *const bn_ctx, status: i32, call: *const c_char) {
-    if status == 0 {
-        return;
-    }
-    let constant: &'static str = if call.is_null() {
-        ""
-    } else {
-        // SAFETY: `bnc` passes a NUL-terminated constant of the program,
-        // which lives until it exits.
-        unsafe { CStr::from_ptr::<'static>(call) }
-            .to_str()
-            .unwrap_or_default()
-    };
-    let mut fields = constant.split(MEMBER_END);
-    let member = fields.next().unwrap_or_default();
-    let declared = fields.next().unwrap_or_default();
-    // A library member that runs without a call of the program (a task's
-    // entry) is the one named.
-    let called = fields
-        .next()
-        .map(|body| called_member().unwrap_or_else(|| body.to_owned()));
-    let reported = stop_id(ctx);
-    record_failure(failure(member, declared, &reported, called));
+    crate::ffi_boundary_abi::guarded((), || {
+        if status == 0 {
+            return;
+        }
+        let constant: &'static str = if call.is_null() {
+            ""
+        } else {
+            // SAFETY: `bnc` passes a NUL-terminated constant of the program,
+            // which lives until it exits.
+            unsafe { CStr::from_ptr::<'static>(call) }
+                .to_str()
+                .unwrap_or_default()
+        };
+        let mut fields = constant.split(MEMBER_END);
+        let member = fields.next().unwrap_or_default();
+        let declared = fields.next().unwrap_or_default();
+        // A library member that runs without a call of the program (a task's
+        // entry) is the one named.
+        let called = fields
+            .next()
+            .map(|body| called_member().unwrap_or_else(|| body.to_owned()));
+        let reported = stop_id(ctx);
+        record_failure(failure(member, declared, &reported, called));
+    });
 }
 
 /// The id a stop's report names; empty when the report is not a stop.

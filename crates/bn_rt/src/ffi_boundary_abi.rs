@@ -12,9 +12,27 @@
 
 use std::panic::{UnwindSafe, catch_unwind};
 
-/// Runs `body`, returning `failure` when it panics.
-pub fn guarded<T>(failure: T, body: impl FnOnce() -> T + UnwindSafe) -> T {
-    catch_unwind(body).unwrap_or(failure)
+pub use bn_copy_abi::guarded;
+
+/// Runs the body of an entry that has no failure answer: one its caller would
+/// take for a fact, such as the length of a text. When `body` panics the
+/// program ends with a diagnostic.
+pub fn guarded_or_end<T>(body: impl FnOnce() -> T + UnwindSafe) -> T {
+    catch_unwind(body).unwrap_or_else(|_| end_broken_runtime())
+}
+
+#[cold]
+fn end_broken_runtime() -> ! {
+    guarded((), || {
+        crate::trap_abi::record_failure(crate::RuntimeFailure {
+            code: crate::arc_abi::INVALID_IR_CODE,
+            facts: vec![(
+                "detail",
+                bn_catalog::text("memory", "runtime.panicked").to_owned(),
+            )],
+        });
+    });
+    crate::arc_abi::abort_recorded_failure()
 }
 
 /// Runs `step` and tells whether it returned instead of panicking.

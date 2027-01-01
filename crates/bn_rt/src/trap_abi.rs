@@ -51,7 +51,9 @@ pub(crate) fn record_failure(failure: RuntimeFailure) {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_failed() -> i32 {
-    LAST_FAILURE.with(|last| i32::from(last.borrow().is_some()))
+    crate::ffi_boundary_abi::guarded(1, || {
+        LAST_FAILURE.with(|last| i32::from(last.borrow().is_some()))
+    })
 }
 
 /// The value of `outcome`, or the default after recording why there is none
@@ -92,8 +94,10 @@ thread_local! {
 #[allow(unsafe_code)] // C ABI export for the trampolines.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_run_enter() {
-    let site = LIBRARY_CALL_SITE.replace(std::ptr::null());
-    RUNS.with_borrow_mut(|runs| runs.push(site));
+    crate::ffi_boundary_abi::guarded((), || {
+        let site = LIBRARY_CALL_SITE.replace(std::ptr::null());
+        RUNS.with_borrow_mut(|runs| runs.push(site));
+    });
 }
 
 /// Ends what [`bn_rt_run_enter`] began. A run that ended inside a library
@@ -101,10 +105,12 @@ pub extern "C" fn bn_rt_run_enter() {
 #[allow(unsafe_code)] // C ABI export for the trampolines.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_run_leave() {
-    if let Some(site) = RUNS.with_borrow_mut(Vec::pop) {
-        LIBRARY_CALL_SITE.set(site);
-    }
-    ENDED.with(|ended| ended.borrow_mut().take());
+    crate::ffi_boundary_abi::guarded((), || {
+        if let Some(site) = RUNS.with_borrow_mut(Vec::pop) {
+            LIBRARY_CALL_SITE.set(site);
+        }
+        ENDED.with(|ended| ended.borrow_mut().take());
+    });
 }
 
 /// Whether the diagnostic just reported ended this run only: 1, and the
@@ -112,9 +118,11 @@ pub extern "C" fn bn_rt_run_leave() {
 #[allow(unsafe_code)] // C ABI export for emitted trap exits.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_run_ended() -> i32 {
-    ENDED
-        .try_with(|ended| i32::from(ended.borrow().is_some()))
-        .unwrap_or_default()
+    crate::ffi_boundary_abi::guarded(0, || {
+        ENDED
+            .try_with(|ended| i32::from(ended.borrow().is_some()))
+            .unwrap_or_default()
+    })
 }
 
 /// The first line of the diagnostic that ended this run, once.
@@ -194,27 +202,29 @@ fn before_report() {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_trap_report_failure(set: *const c_char) {
-    // The null set is a broken invariant of the runtime itself.
-    let fatal = set.is_null();
-    let Some(failure) = LAST_FAILURE.with(|last| last.borrow_mut().take()) else {
-        mark_trapped();
-        return;
-    };
-    let fatal = fatal || ends_program(failure.code);
-    let set = if set.is_null() {
-        String::new()
-    } else {
-        // SAFETY: emitted code passes a NUL-terminated constant.
-        unsafe { CStr::from_ptr(set) }
-            .to_string_lossy()
-            .into_owned()
-    };
-    let text = failure_text(&set, &failure);
-    if fatal {
-        stop_program(&text);
-    } else {
-        end_run_or_program(&text);
-    }
+    crate::ffi_boundary_abi::guarded((), || {
+        // The null set is a broken invariant of the runtime itself.
+        let fatal = set.is_null();
+        let Some(failure) = LAST_FAILURE.with(|last| last.borrow_mut().take()) else {
+            mark_trapped();
+            return;
+        };
+        let fatal = fatal || ends_program(failure.code);
+        let set = if set.is_null() {
+            String::new()
+        } else {
+            // SAFETY: emitted code passes a NUL-terminated constant.
+            unsafe { CStr::from_ptr(set) }
+                .to_string_lossy()
+                .into_owned()
+        };
+        let text = failure_text(&set, &failure);
+        if fatal {
+            stop_program(&text);
+        } else {
+            end_run_or_program(&text);
+        }
+    });
 }
 
 /// The text for `failure`: the set's entry for its code with the facts in
@@ -307,7 +317,9 @@ thread_local! {
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_library_call_site(site: *const c_char) -> *const c_char {
-    LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
+    crate::ffi_boundary_abi::guarded(std::ptr::null(), || {
+        LIBRARY_CALL_SITE.with(|slot| slot.replace(site))
+    })
 }
 
 /// The call-site constant currently in use, whose storage is in the executable.
@@ -400,10 +412,12 @@ pub extern "C" fn bn_rt_trap_report(
     second_low: u64,
     second_high: i64,
 ) {
-    report(
-        text,
-        [join(first_low, first_high), join(second_low, second_high)],
-    );
+    crate::ffi_boundary_abi::guarded((), || {
+        report(
+            text,
+            [join(first_low, first_high), join(second_low, second_high)],
+        );
+    });
 }
 
 /// The `i128` whose low and high 64 bits are `low` and `high`.
@@ -437,8 +451,10 @@ pub fn stopped_message(code: i32) -> String {
 #[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_task_failed(out_error: *mut BnCallbackError) -> u32 {
-    let text = crate::trap_abi::take_ended().unwrap_or_default();
-    write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+    crate::ffi_boundary_abi::guarded(STATUS_TASK_FAILED.cast_unsigned(), || {
+        let text = crate::trap_abi::take_ended().unwrap_or_default();
+        write_task_failure(out_error, &crate::trap_abi::diagnostic_cause(&text))
+    })
 }
 
 /// [`bn_rt_task_failed`] for a run whose diagnostic has `cause`.
@@ -465,25 +481,27 @@ pub fn write_task_failure(out_error: *mut BnCallbackError, cause: &str) -> u32 {
 #[allow(unsafe_code, reason = "C ABI export writing a caller-owned error cell")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_task_stopped(out_error: *mut BnCallbackError, code: i32) -> u32 {
-    if !out_error.is_null() {
-        let message = stopped_message(code);
-        let text = crate::string::c_string_from_bytes(message.as_bytes());
-        let length = if text.is_null() {
-            0
-        } else {
-            u32::try_from(message.len()).unwrap_or(u32::MAX)
-        };
-        // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
-        unsafe {
-            *out_error = BnCallbackError {
-                code: STATUS_STOPPED.cast_unsigned(),
-                message: text,
-                message_length: length,
-                ..BnCallbackError::empty()
+    crate::ffi_boundary_abi::guarded(STATUS_STOPPED.cast_unsigned(), || {
+        if !out_error.is_null() {
+            let message = stopped_message(code);
+            let text = crate::string::c_string_from_bytes(message.as_bytes());
+            let length = if text.is_null() {
+                0
+            } else {
+                u32::try_from(message.len()).unwrap_or(u32::MAX)
             };
+            // SAFETY: `out_error` is non-null and the trampoline's writable error cell.
+            unsafe {
+                *out_error = BnCallbackError {
+                    code: STATUS_STOPPED.cast_unsigned(),
+                    message: text,
+                    message_length: length,
+                    ..BnCallbackError::empty()
+                };
+            }
         }
-    }
-    STATUS_STOPPED.cast_unsigned()
+        STATUS_STOPPED.cast_unsigned()
+    })
 }
 
 #[cfg(test)]
@@ -497,15 +515,17 @@ mod tests;
 #[allow(unsafe_code)] // C ABI export.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_region_length(low: u64, high: i64, element_bytes: u64) -> i32 {
-    let count = (i128::from(high) << 64) | i128::from(low);
-    match bn_core_memory::region_length(count, element_bytes) {
-        Ok(_) => 0,
-        Err(failure) => {
-            record_failure(RuntimeFailure {
-                code: failure.code,
-                facts: vec![("detail", failure.detail.to_owned())],
-            });
-            1
+    crate::ffi_boundary_abi::guarded(1, || {
+        let count = (i128::from(high) << 64) | i128::from(low);
+        match bn_core_memory::region_length(count, element_bytes) {
+            Ok(_) => 0,
+            Err(failure) => {
+                record_failure(RuntimeFailure {
+                    code: failure.code,
+                    facts: vec![("detail", failure.detail.to_owned())],
+                });
+                1
+            }
         }
-    }
+    })
 }

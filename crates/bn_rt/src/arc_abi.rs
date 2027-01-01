@@ -348,7 +348,7 @@ pub extern "C" fn bn_rt_arc_register(
     clippy::exit,
     reason = "a runtime trap ends the program with the recorded diagnostic"
 )]
-fn abort_recorded_failure() -> ! {
+pub(crate) fn abort_recorded_failure() -> ! {
     crate::trap_abi::mark_trapped();
     crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
     std::process::exit(1);
