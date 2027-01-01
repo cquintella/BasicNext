@@ -17,6 +17,23 @@ pub fn guarded<T>(failure: T, body: impl FnOnce() -> T + UnwindSafe) -> T {
     catch_unwind(body).unwrap_or(failure)
 }
 
+/// Runs `step` and tells whether it returned instead of panicking.
+pub fn completes(step: impl FnOnce() + UnwindSafe) -> bool {
+    guarded(false, || {
+        step();
+        true
+    })
+}
+
+/// Runs `step` (a library destructor), then `end` whatever came of it: an
+/// object whose destruction started is always ended. Gives the value of `end`,
+/// or `None` when `step` panicked.
+pub fn end_after<T>(step: impl FnOnce() + UnwindSafe, end: impl FnOnce() -> T) -> Option<T> {
+    let completed = completes(step);
+    let ended = end();
+    completed.then_some(ended)
+}
+
 #[cfg(test)]
 #[path = "ffi_boundary_abi_tests.rs"]
 mod tests;

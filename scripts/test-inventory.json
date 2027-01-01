@@ -436,6 +436,8 @@
     "bn::test/programs::parity_regressions::arc_audit_value_struct_literal_union_and_weak",
     "bn::test/programs::parity_regressions::arc_audit_vector_multidimensional_class_field",
     "bn::test/programs::parity_regressions::arc_audit_weak_multi_name_and_destructuring_bindings",
+    "bn_rt::lib/bn_rt::ffi_boundary_abi::tests::arc_release_panic_completes_destroy_of_the_next_object",
+    "bn_rt::lib/bn_rt::ffi_boundary_abi::tests::arc_release_panic_completes_destroy",
     "bn_rt::lib/bn_rt::release_queue_abi::tests::a_wide_object_gives_its_room_back",
     "bn_rt::lib/bn_rt::release_queue_abi::tests::a_step_runs_with_the_call_site_of_its_release_and_gives_it_back",
     "bn_rt::lib/bn_rt::release_queue_abi::tests::an_object_that_holds_nothing_leaves_nothing_to_drain",

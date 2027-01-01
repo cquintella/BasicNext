@@ -99,10 +99,14 @@ impl Executor<'_, '_> {
                     runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                 })?;
                 if last {
-                    if let Some((destructor, payload)) = self.arc.end_library_object(oid) {
-                        bn_abi::run_library_destructor(destructor, payload);
-                    }
-                    self.arc.finish_destroy(oid).map_err(|err| {
+                    let (destructor, payload) =
+                        self.arc.end_library_object(oid).unwrap_or_default();
+                    bn_rt::ffi_boundary_abi::end_after(
+                        || bn_abi::run_library_destructor(destructor, payload),
+                        || self.arc.finish_destroy(oid),
+                    )
+                    .unwrap_or(Err(bn_rt::arc::ArcError::NotAlive(oid)))
+                    .map_err(|err| {
                         runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                     })?;
                 }
