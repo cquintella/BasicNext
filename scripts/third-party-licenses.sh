@@ -4,6 +4,7 @@ set -euo pipefail
 usage() {
   cat <<'HELP'
 Usage: third-party-licenses.sh [--kept <dir>] <Cargo.lock> <output>
+       third-party-licenses.sh --rust-library <output>
 
 Writes one file with the license and notice texts of every package of a
 registry in <Cargo.lock>, for the packages and installers that carry programs
@@ -16,7 +17,12 @@ package that ships no text of its own needs <name>-<version>.txt in the folder o
 copied from the repository of the package. One without any text is an error:
 nothing is written.
 
+The second form writes the copyright notices of the standard library of Rust and
+of its own dependencies, which no Cargo.lock names. The text is the one that the
+toolchain in use ships; a license that several packages share is written once.
+
   --kept <dir>  the texts of the packages that ship none
+  --rust-library  write the notices of the standard library of Rust
   -h, --help    this text
 
 Exit status: 0 written, 1 a package has no text, 2 wrong use.
@@ -24,15 +30,35 @@ Exit status: 0 written, 1 a package has no text, 2 wrong use.
 Examples:
   bash scripts/third-party-licenses.sh --kept licenses Cargo.lock \
     share/bn/licenses/rust-crates.txt
+  bash scripts/third-party-licenses.sh --rust-library share/bn/licenses/rust-library.txt
   git diff --exit-code share/bn/licenses    # what an update of a package changed
 HELP
 }
 fail() { echo "third-party-licenses: $1" >&2; exit "${2:-1}"; }
 
+# The notices of the toolchain, from HTML to text.
+rust_library() {
+  local notices version text
+  notices=$(rustc --print sysroot | tr -d "\r")
+  notices=${notices//\\//}/share/doc/rust/COPYRIGHT-library.html
+  [[ -f $notices ]] || fail "the toolchain has no $notices"
+  version=$(rustc --version | awk "{ print \$2 }")
+  text=$(mktemp "${TMPDIR:-/tmp}/bn-licenses.XXXXXX")
+  {
+    printf "The standard library of Rust %s is part of every program and library.\n\n" "$version"
+    tr -d "\r" < "$notices" | LC_ALL=C awk -f "$(dirname "${BASH_SOURCE[0]}")/rust-library-notices.awk"
+  } > "$text"
+  mkdir -p "$(dirname "$1")"
+  cp "$text" "$1"
+  rm -f -- "$text"
+  echo "third-party-licenses: the standard library of Rust $version in $1"
+}
+
 kept=""
 while (($# > 0)); do
   case $1 in
     -h|--help) usage; exit 0 ;;
+    --rust-library) (($# == 2)) || fail "--rust-library needs one output" 2; rust_library "$2"; exit 0 ;;
     --kept) (($# >= 2)) || fail "--kept needs a folder" 2; kept=$2; shift 2 ;;
     -*) fail "unknown option '$1'" 2 ;;
     *) break ;;
