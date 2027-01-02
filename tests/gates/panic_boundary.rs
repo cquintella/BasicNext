@@ -61,6 +61,10 @@ const OUTSIDE: &[(&str, &str)] = &[
         RELEASE_QUEUE,
     ),
     (
+        "crates/bn_os_process/src/lib.rs: end_groups_at_exit",
+        SIGNAL_HANDLER,
+    ),
+    (
         "crates/bn_os_process/src/lib.rs: end_groups_then_cancel",
         SIGNAL_HANDLER,
     ),

@@ -256,3 +256,21 @@ fn a_child_does_not_inherit_a_descriptor_with_a_high_number() {
         "the child holds {number}: {open:?}"
     );
 }
+
+/// The program ends while a child is being started: no other one starts, and the
+/// window of this one ends it when it closes.
+#[test]
+fn the_end_of_the_program_reaches_a_child_being_started() {
+    let gate = SpawnGate::new();
+    assert!(gate.open());
+    gate.shut();
+    assert!(gate.has_open() && !gate.open());
+    assert_eq!(
+        gate.close(),
+        Deferred {
+            kill_groups: true,
+            signal: None,
+        }
+    );
+    assert!(!gate.has_open() && !gate.open());
+}

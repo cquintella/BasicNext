@@ -1,0 +1,93 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// Three programs in one, by HOST.Args[1]:
+//   beat <file>                      writes <file> again and again for 20 s;
+//   tree <file> <other> <program>    the same, and runs <program> beat <other>;
+//   return|stop|error <waited> <go> <program> <5 arguments>
+//       runs <program> in a task, writes to <waited> the code of an AWAIT that
+//       runs past its timeout, and ends in that way when <go> exists.
+IMPORT HOST.Exec AS Exec
+IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Clock AS Clock
+
+FUNCTION Save(path AS STRING, value AS STRING) AS VOID
+    LET file AS FS.File OR Error = FS.Open(path, FS.WRITE)
+    IF file IS FS.File THEN
+        file.Write(value)
+        file.Close()
+    END IF
+END FUNCTION
+
+FUNCTION Beat(path AS STRING) AS VOID
+    LET start AS INT64 = Clock.Timer()
+    LET count AS INT64 = 0
+    WHILE Clock.Timer() - start < 20_000_000_000
+        IF Clock.Timer() - start > count * 50_000_000 THEN
+            count = count + 1
+            Save(path, count AS STRING)
+        END IF
+    END WHILE
+END FUNCTION
+
+FUNCTION RunOther(program AS STRING, other AS STRING) AS INTEGER OR Error
+    LET args AS STRING[2]
+    args[0] = "beat"
+    args[1] = other
+    LET done AS Exec.Result OR Error = Exec.Run(program, args)
+    IF done IS Error THEN
+        RETURN done
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION RunCall(program AS STRING, a AS STRING, b AS STRING, c AS STRING, d AS STRING, e AS STRING) AS INTEGER OR Error
+    LET args AS STRING[5]
+    args[0] = a
+    args[1] = b
+    args[2] = c
+    args[3] = d
+    args[4] = e
+    LET done AS Exec.Result OR Error = Exec.Run(program, args)
+    IF done IS Error THEN
+        RETURN done
+    END IF
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    LET role AS STRING = HOST.Args[1]
+    IF role = "beat" THEN
+        Beat(HOST.Args[2])
+        RETURN
+    END IF
+    IF role = "tree" THEN
+        LET other AS Task OR Error = ASYNC(RunOther, HOST.Args[4], HOST.Args[3])
+        PRINT other IS Error
+        Beat(HOST.Args[2])
+        RETURN
+    END IF
+    LET work AS Task OR Error = ASYNC(RunCall, HOST.Args[4], HOST.Args[5], HOST.Args[6], HOST.Args[7], HOST.Args[8], HOST.Args[9])
+    IF work IS Error THEN
+        RETURN work
+    END IF
+    LET waited AS INTEGER OR Error = AWAIT(work, 200)
+    IF waited IS Error THEN
+        Save(HOST.Args[2], waited.Code AS STRING)
+    END IF
+    LET open AS BOOLEAN = TRUE
+    WHILE open
+        LET found AS BOOLEAN OR Error = FS.Exists(HOST.Args[3])
+        IF found IS BOOLEAN THEN
+            open = NOT found
+        END IF
+    END WHILE
+    IF role = "stop" THEN
+        STOP 3
+    END IF
+    IF role = "error" THEN
+        PRINT HOST.Args[LEN(HOST.Args)]
+    END IF
+END FUNCTION

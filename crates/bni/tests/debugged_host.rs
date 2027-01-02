@@ -109,3 +109,53 @@ fn a_debugged_program_does_not_start_under_an_invalid_configuration() {
     assert_eq!((printed.as_str(), status), ("", 2));
     assert!(told.contains("CONFIG_INVALID"), "{told}");
 }
+
+/// The debugged program runs in the adapter: what its `HOST.Exec.Run` still runs
+/// ends when the adapter does, after the program ended.
+#[cfg(unix)]
+#[test]
+fn exec_children_end_with_the_debugger() {
+    use std::time::{Duration, Instant};
+    const LIMIT: Duration = Duration::from_secs(6);
+    const QUIET: Duration = Duration::from_secs(1);
+    const PROGRAM: &str = r#"IMPORT HOST.Exec AS Exec
+IMPORT HOST.FileSystem AS FS
+FUNCTION Work() AS INTEGER OR Error
+    LET args AS STRING[2]
+    args[0] = "-c"
+    args[1] = "i=0; while [ $i -lt 400 ]; do i=$((i+1)); echo $i > beat; sleep 0.05; done"
+    LET done AS Exec.Result OR Error = Exec.Run("/bin/sh", args)
+    IF done IS Error THEN
+        RETURN done
+    END IF
+    RETURN 0
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET work AS Task OR Error = ASYNC(Work)
+    LET waiting AS BOOLEAN = work IS Task
+    WHILE waiting
+        LET found AS BOOLEAN OR Error = FS.Exists("beat")
+        IF found IS BOOLEAN THEN
+            waiting = NOT found
+        END IF
+    END WHILE
+END FUNCTION
+"#;
+    let directory = TestDirectory::new("debugged-exec");
+    let program = directory.write("main.bn", PROGRAM);
+    directory.write("host.toml", "");
+    let (_, errors, status) = debug(program.parent().expect("directory"), &program);
+    assert_eq!((errors.as_str(), status), ("", 0));
+    let beat = program.with_file_name("beat");
+    let (started, mut since) = (Instant::now(), Instant::now());
+    let mut last = std::fs::read_to_string(&beat).expect("the child ran");
+    while since.elapsed() < QUIET {
+        assert!(started.elapsed() < LIMIT, "the child outlived the debugger");
+        std::thread::sleep(Duration::from_millis(20));
+        let now = std::fs::read_to_string(&beat).expect("beat");
+        if now != last {
+            last = now;
+            since = Instant::now();
+        }
+    }
+}

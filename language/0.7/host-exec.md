@@ -101,9 +101,18 @@ leads a group of its own.
   still holds them does not keep the call past that.
 - **The end of the call.** When the child ends by itself, a process still running
   in the tree is left alone.
+- **The end of the program.** The end of `Start`, a `STOP` and an error also end the
+  tree of every call still running, a child being started at that moment included
+  (BDFL decision, 2026-12-31). On Windows any other end of the process does it too,
+  Ctrl-C and a forced end included; on POSIX a forced end (`SIGKILL`) leaves the
+  children running.
 - **A signal that ends the program.** `SIGINT`, `SIGTERM` and `SIGHUP`, on POSIX,
   with their default action, also end the tree of every call still running. A
   handler that the host of the program installed for them is kept.
+- **A session and the debugger.** The program of a session (`bnr`) is the session: a
+  call in a task goes on from one turn to the next, Ctrl-C ends every call running,
+  and the end of the session ends what is left. Under `bni dap`, what a program left
+  running ends when the debugger process does.
 
 ## In a task
 
@@ -137,4 +146,5 @@ What goes into a task and comes out of it follows the rules of
 `Exec.Result` does, so the task makes the vector and returns the status or a text.
 
 An `AWAIT` that runs past its timeout does not end the child. The task goes on,
-and a later `AWAIT` gets its result; only the limit of the call ends the child.
+and a later `AWAIT` gets its result; the limit of the call, or the end of the program,
+ends the child.

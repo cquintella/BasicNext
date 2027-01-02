@@ -19,6 +19,10 @@
 //! Windows: the child is assigned to a job object, and the timeout
 //! terminates the job.
 //!
+//! The end of the program ends the trees of the calls still running (BDFL
+//! decision, 2026-12-31): an exit handler on Unix; on Windows the system ends the
+//! job when the last handle to it closes, which the end of the process does.
+//!
 //! A descendant that leaves the tree on purpose (`setsid`, or a job breakaway)
 //! is outside it; its inherited pipe ends keep the capture threads alive
 //! until it exits (recorded as an open issue).
@@ -261,6 +265,34 @@ mod unix {
         }
     }
 
+    /// How long the end of the program waits for the starts in progress. It is
+    /// the wait for the streams of an ended tree: a start that takes longer does
+    /// not hold the program, and ends its child itself when it returns.
+    const START_DRAIN: std::time::Duration = std::time::Duration::from_secs(2);
+    const START_POLL: std::time::Duration = std::time::Duration::from_millis(1);
+
+    /// Runs when the program ends by itself (the end of `Start`, `STOP`, an
+    /// error): no child starts any more, and the live groups end. It allocates
+    /// nothing and takes no lock, as other threads still run.
+    extern "C" fn end_groups_at_exit() {
+        SPAWN_GATE.shut();
+        let mut waited = std::time::Duration::ZERO;
+        while SPAWN_GATE.has_open() && waited < START_DRAIN {
+            std::thread::sleep(START_POLL);
+            waited += START_POLL;
+        }
+        kill_live_groups();
+    }
+
+    /// Installs, once, what ends the live groups with the program.
+    #[allow(unsafe_code)]
+    fn install_handlers() {
+        install_signal_handlers();
+        // SAFETY: the handler is a plain `extern "C"` function without
+        // arguments that lives as long as the process, and does not panic.
+        unsafe { libc::atexit(end_groups_at_exit) };
+    }
+
     /// Ends every live group. Async-signal-safe: atomics and `kill` only.
     #[allow(unsafe_code)]
     fn kill_live_groups() {
@@ -376,6 +408,18 @@ mod unix {
                 });
         }
 
+        /// The program is ending by itself: no window opens from now on, and an
+        /// open one ends its child when it closes.
+        pub(crate) fn shut(&self) {
+            self.state
+                .fetch_or(TERMINATING | PENDING_KILL, Ordering::AcqRel);
+        }
+
+        /// Whether a child is being started.
+        pub(crate) fn has_open(&self) -> bool {
+            self.state.load(Ordering::Acquire) & OPEN_MASK != 0
+        }
+
         /// Closes one window. Every close ends the live groups while a kill
         /// is pending; the last one clears what was recorded and takes the
         /// signal to raise, leaving the gate terminating so no window opens
@@ -425,7 +469,7 @@ mod unix {
         /// ending on a signal, or the session was interrupted in the running
         /// turn: no child starts.
         pub(crate) fn open() -> Result<Self, SpawnRefusal> {
-            INSTALL.call_once(install_handler);
+            INSTALL.call_once(install_handlers);
             LIVE_RESERVED
                 .fetch_update(Ordering::AcqRel, Ordering::Acquire, |reserved| {
                     (reserved < LIVE_GROUPS_MAX).then_some(reserved + 1)
@@ -522,7 +566,7 @@ mod unix {
         INTERRUPT_FLAG.store(Arc::into_raw(flag).cast_mut(), Ordering::Release);
         // The Exec handler must not take SIGINT over later: it installs only
         // where the disposition is still the default.
-        INSTALL.call_once(install_handler);
+        INSTALL.call_once(install_handlers);
         // An interrupt the process was started to ignore (`nohup`, a
         // background job) stays ignored.
         // SAFETY: an all-zero `sigaction` is a valid value for the kernel to
@@ -547,7 +591,7 @@ mod unix {
     /// the default: a handler the program or its host installed is kept, and
     /// an ignored signal stays ignored.
     #[allow(unsafe_code)]
-    fn install_handler() {
+    fn install_signal_handlers() {
         for signal in ENDING_SIGNALS {
             // SAFETY: an all-zero `sigaction` is a valid value for the kernel
             // to overwrite.
@@ -593,7 +637,7 @@ mod unix {
         pub(crate) fn adopt(child: &Child) -> io::Result<Self> {
             let group = libc::pid_t::try_from(child.id())
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            INSTALL.call_once(install_handler);
+            INSTALL.call_once(install_handlers);
             let slot = LIVE_GROUPS
                 .iter()
                 .position(|slot| {
@@ -770,7 +814,9 @@ mod windows {
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME};
 
@@ -801,6 +847,7 @@ mod windows {
                 return Err(io::Error::last_os_error());
             }
             let tree = Self { job };
+            tree.limit(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
             // SAFETY: `job` is the live handle above; the process handle is
             // owned by `child`, which outlives this call.
             let assigned = unsafe {
@@ -827,9 +874,35 @@ mod windows {
             child.try_wait().map(|status| status.is_some())
         }
 
-        /// Nothing is registered for a signal handler on Windows.
-        #[allow(clippy::unused_self, reason = "the same call as the Unix tree")]
-        pub(crate) const fn release_group(&self) {}
+        /// The call is over: closing the job no longer ends its processes, so a
+        /// background process of a call that finished keeps running.
+        pub(crate) fn release_group(&self) {
+            // A refusal leaves the limit, and the processes end with the job.
+            drop(self.limit(0));
+        }
+
+        /// Sets the limits of the job to `flags` alone.
+        #[allow(unsafe_code)]
+        fn limit(&self, flags: u32) -> io::Result<()> {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = flags;
+            let size = u32::try_from(std::mem::size_of_val(&limits))
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            // SAFETY: `job` is a live job handle owned by `self`; `limits` is a
+            // live local of the type that the class names, with its own size.
+            let set = unsafe {
+                SetInformationJobObject(
+                    self.job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const limits).cast::<c_void>(),
+                    size,
+                )
+            };
+            if set == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
 
         /// Terminates every process of the job.
         ///
@@ -898,9 +971,8 @@ mod windows {
     impl Drop for ProcessTree {
         #[allow(unsafe_code)]
         fn drop(&mut self) {
-            // SAFETY: `job` is owned by `self` and closed once. Closing does
-            // not end the processes: the job has no kill-on-close limit, so
-            // a background process of a call that finished keeps running.
+            self.release_group();
+            // SAFETY: `job` is owned by `self` and closed once.
             unsafe { CloseHandle(self.job) };
         }
     }
