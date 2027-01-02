@@ -104,4 +104,29 @@ fn distribution_carries_the_license_of_every_locked_package() {
         "gate rule DISTRIBUTION-LICENSES: run scripts/third-party-licenses.sh --kept licenses \
          Cargo.lock share/bn/licenses/rust-crates.txt"
     );
+    // The standard library is inside every program too, and no Cargo.lock names it.
+    let library = fs::read_to_string(root.join("share/bn/licenses/rust-library.txt"))
+        .expect("read the license texts of the standard library");
+    let pin = fs::read_to_string(root.join("rust-toolchain.toml")).expect("read the toolchain");
+    let channel = pin
+        .lines()
+        .find_map(|line| line.strip_prefix("channel = "))
+        .expect("the channel")
+        .trim_matches('"');
+    let first = library.lines().next().unwrap_or_default();
+    assert!(
+        first.starts_with(&format!("The standard library of Rust {channel}")),
+        "gate rule DISTRIBUTION-LICENSES: run scripts/third-party-licenses.sh --rust-library \
+         share/bn/licenses/rust-library.txt: it begins with {first:?}, the toolchain is {channel}"
+    );
+    for text in [
+        "The Rust Project Developers",
+        "Apache License",
+        "hashbrown-",
+    ] {
+        assert!(
+            library.contains(text),
+            "gate rule DISTRIBUTION-LICENSES: no {text:?} in the library"
+        );
+    }
 }
