@@ -720,6 +720,8 @@
     "bn_native_loader::lib/bn_native_loader::tests::invalid_archive_names_are_refused",
     "bn_native_loader::lib/bn_native_loader::tests::target_dir_and_library_info_symbol_follow_conventions",
     "bn_native_loader::lib/bn_native_loader::tests::unserved_expected_abi_is_refused_before_searching_roots",
+    "bn::test/programs::host_registry::config_shared_lock_follows_the_group_and_mode_of_the_file",
+    "bn::test/programs::host_registry::config_shared_lock_that_cannot_be_opened_is_an_io_error",
     "bn::test/programs::host_registry::host_config_libraries_key_validates_native_roots_before_start",
     "bn::test/programs::abi_c_library::bni_loads_a_provider_shared_object",
     "bn::test/programs::abi_c_library::bnc_executable_loads_a_provider_shared_object",

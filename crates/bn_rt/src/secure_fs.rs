@@ -472,9 +472,32 @@ impl RootedDir {
 mod windows;
 
 #[cfg(unix)]
-pub(crate) use bn_core_fs::secure::{Anchor, anchor_unrooted};
+pub(crate) use bn_core_fs::secure::{Anchor, anchor_unrooted, keep_shared_group, share_lock_like};
 #[cfg(windows)]
 pub(crate) use windows::{Anchor, anchor_unrooted};
+
+/// A file has no group that writes it on Windows.
+#[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the Unix one can be refused")]
+pub(crate) fn keep_shared_group(_: &File, _: &std::fs::Metadata) -> io::Result<()> {
+    Ok(())
+}
+
+/// Takes the lock file `entry`, which serializes the writers of `model`.
+pub(crate) fn take_lock_of(entry: &Anchor, model: &std::fs::Metadata) -> io::Result<File> {
+    let lock = match entry.create_private_file() {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => entry.open_lock_file(),
+        created => created,
+    }?;
+    // Only its owner can share the lock. The lock serves this writer either way;
+    // another user that cannot open it is told so.
+    #[cfg(unix)]
+    drop(share_lock_like(&lock, model));
+    #[cfg(not(unix))]
+    let _ = model;
+    lock.lock()?;
+    Ok(lock)
+}
 
 pub use bn_core_fs::EntryKind;
 

@@ -18,7 +18,10 @@ use std::{
     time::Duration,
 };
 
-use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
+use super::secure_fs::{
+    Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied, is_policy_refusal,
+    keep_shared_group, take_lock_of,
+};
 use bn_core_config::LibraryDirectories;
 pub use bn_core_fs::FsEntryPolicy;
 
@@ -934,9 +937,12 @@ fn commit_registry(
     key: &str,
     value: &str,
 ) -> Result<(), RegistryError> {
-    let write_error = |error: io::Error| match error.kind() {
-        io::ErrorKind::PermissionDenied => RegistryError::PolicyDenied,
-        _ => RegistryError::Io,
+    let write_error = |error: io::Error| {
+        if is_policy_refusal(&error) {
+            RegistryError::PolicyDenied
+        } else {
+            RegistryError::Io
+        }
     };
     if !bn_core_config::registry_entry_fits(key, value) {
         return Err(RegistryError::Io);
@@ -949,14 +955,10 @@ fn commit_registry(
         .to_os_string();
     lock_name.push(REGISTRY_LOCK_SUFFIX);
     let lock_entry = target.sibling(&lock_name).map_err(write_error)?;
-    let lock = match lock_entry.create_private_file() {
-        Ok(file) => Ok(file),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => lock_entry.open_lock_file(),
-        Err(error) => Err(error),
-    }
-    .map_err(write_error)?;
+    let selected = target.open_read().and_then(|file| file.metadata());
+    let selected = selected.map_err(write_error)?;
     // Keep this name and lock stable across replacements of the config inode.
-    lock.lock().map_err(write_error)?;
+    let _lock = take_lock_of(&lock_entry, &selected).map_err(write_error)?;
 
     let input = target.open_read().map_err(write_error)?;
     let metadata = input.metadata().map_err(write_error)?;
@@ -971,14 +973,10 @@ fn commit_registry(
     let updated = document
         .with_registry_value(key, value)
         .map_err(|_| RegistryError::Io)?;
-    replace_document(&target, updated.as_bytes(), metadata.permissions()).map_err(write_error)
+    replace_document(&target, updated.as_bytes(), &metadata).map_err(write_error)
 }
 
-fn replace_document(
-    target: &Anchor,
-    bytes: &[u8],
-    permissions: std::fs::Permissions,
-) -> io::Result<()> {
+fn replace_document(target: &Anchor, bytes: &[u8], replaced: &std::fs::Metadata) -> io::Result<()> {
     // Distinct temporary names for concurrent commits within this process.
     static TRANSACTIONS: AtomicU64 = AtomicU64::new(0);
     let transaction = TRANSACTIONS.fetch_add(1, Ordering::Relaxed);
@@ -987,7 +985,8 @@ fn replace_document(
     let mut output = temporary.create_private_file()?;
     let result = (|| {
         output.write_all(bytes)?;
-        output.set_permissions(permissions)?;
+        keep_shared_group(&output, replaced)?;
+        output.set_permissions(replaced.permissions())?;
         output.sync_all()
     })();
     drop(output);

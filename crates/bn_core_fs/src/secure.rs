@@ -15,7 +15,7 @@
 #![allow(unsafe_code)] // Narrow libc boundary for descriptor-relative entry calls.
 
 use std::ffi::{CStr, CString, OsStr};
-use std::fs::{File, OpenOptions, Permissions};
+use std::fs::{File, Metadata, OpenOptions, Permissions};
 use std::io;
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
@@ -569,6 +569,40 @@ fn open_directory(path: &Path) -> io::Result<File> {
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC)
         .open(path)
+}
+
+/// Whether the group of `model` can write it.
+fn group_writes(model: &Metadata) -> bool {
+    model.mode() & 0o020 != 0
+}
+
+/// Gives `file`, which replaces `model`, its group when the group can write
+/// `model`: a new file has another group otherwise, which would then write it.
+///
+/// # Errors
+///
+/// The system refuses the group.
+pub fn keep_shared_group(file: &File, model: &Metadata) -> io::Result<()> {
+    if group_writes(model) && file.metadata()?.gid() != model.gid() {
+        std::os::unix::fs::fchown(file, None, Some(model.gid()))?;
+    }
+    Ok(())
+}
+
+/// Makes the lock file of `model` as open as `model` is: with its group and mode
+/// when its group can write it, and private otherwise.
+///
+/// # Errors
+///
+/// The lock belongs to another user, or the system refuses the group.
+pub fn share_lock_like(lock: &File, model: &Metadata) -> io::Result<()> {
+    keep_shared_group(lock, model)?;
+    let mode = if group_writes(model) {
+        model.mode() & 0o666
+    } else {
+        u32::from(PRIVATE_FILE_MODE)
+    };
+    lock.set_permissions(Permissions::from_mode(mode))
 }
 
 /// Sets `mode` on the open entry and checks that no group or other bit is
