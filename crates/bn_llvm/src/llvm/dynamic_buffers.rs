@@ -229,7 +229,7 @@ pub(crate) fn lower_alternative_copy(
 ) {
     let dest = destination.0;
     let from = analysis.values.get(&source).expect("validated copy source");
-    let held = crate::helpers::coerce_to_type(text, module, source, from, ty);
+    let held = crate::coercions::coerce_to_type(text, module, source, from, ty);
     let slot = format!("dynaltcopy{dest}");
     text.entry_alloca(&slot, layout());
     text.emit(I::store(layout(), held.clone(), O::reg(&slot)));

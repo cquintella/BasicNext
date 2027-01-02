@@ -11,9 +11,13 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
-use bn_ir::{SymbolId, ValueId};
+use bn_diag::Diagnostic;
+use bn_ir::{BasicBlock, BlockId, Function, SymbolId, ValueId};
+use bn_source::Span;
 use bn_types::{FloatType, IntegerType};
 use bn_value::Value;
+
+use crate::diagnostics::runtime_error;
 
 /// The SSA values of a frame. `ValueId`s are dense from zero within a
 /// function (the lowering counts them), so a vector indexed by the id holds
@@ -310,4 +314,32 @@ impl FramePool {
             self.frames.push((symbols, values));
         }
     }
+}
+
+pub(super) fn find_block(function: &Function, id: BlockId) -> Result<&BasicBlock, Diagnostic> {
+    function
+        .blocks
+        .get(id.0 as usize)
+        .filter(|block| block.id == id)
+        .ok_or_else(|| {
+            runtime_error(
+                bn_diag::DiagId::INVALID_IR,
+                "basic block does not exist",
+                function.span,
+            )
+        })
+}
+
+pub(super) fn set(values: &mut ValueSlots, destination: ValueId, value: Value) {
+    values.insert(destination, value);
+}
+
+pub(super) fn value(values: &ValueSlots, id: ValueId, span: Span) -> Result<&Value, Diagnostic> {
+    values.get(id).ok_or_else(|| {
+        runtime_error(
+            bn_diag::DiagId::INVALID_IR,
+            format!("value %{} is undefined", id.0),
+            span,
+        )
+    })
 }

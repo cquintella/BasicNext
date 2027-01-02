@@ -139,3 +139,32 @@ fn a_planted_long_file_fails_in_every_group() {
         "one violation per group, and only the long file"
     );
 }
+
+/// Words that name no domain: a file called by one collects unrelated code.
+const NAMES_WITHOUT_DOMAIN: [&str; 6] = ["helper", "helpers", "util", "utils", "misc", "common"];
+
+/// The files of `root` whose name, or folder below `src`, has such a word.
+fn files_without_domain(root: &Path) -> Vec<String> {
+    let prefix = format!("{}/", root.to_string_lossy().replace('\\', "/"));
+    scanned_sources(root)
+        .iter()
+        .map(|file| file.strip_prefix(&prefix).unwrap_or(file).to_owned())
+        .filter(|file| {
+            let (_, below) = file.split_once("src/").unwrap_or(("", file));
+            below
+                .trim_end_matches(".rs")
+                .split(['/', '_'])
+                .any(|word| NAMES_WITHOUT_DOMAIN.contains(&word))
+        })
+        .collect()
+}
+
+#[test]
+fn no_helpers_filenames() {
+    let found = files_without_domain(&crate::support::gate_root());
+    assert!(
+        found.is_empty(),
+        "gate rule FILE-NAMES: name these files by the domain of their code:\n{}",
+        found.join("\n")
+    );
+}

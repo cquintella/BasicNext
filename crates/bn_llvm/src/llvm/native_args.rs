@@ -7,7 +7,7 @@
 
 use super::{BlockId, EmissionState, IntegerType, LoweringAnalysis, Module, Type, ValueId};
 use crate::casts::emit_i128_fit_trunc;
-use crate::helpers::extend_to_i64;
+use crate::coercions::extend_to_i64;
 use crate::ir::{
     CastOp, ExternalSignature, ICmpCond, InstSink as _, LlvmInst as I, LlvmOperand as O,
     LlvmType as T,

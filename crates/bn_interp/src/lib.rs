@@ -46,7 +46,7 @@ pub use executor::{KeptBindings, KeptView};
 mod diagnostics;
 pub mod error_stream;
 mod frame_storage;
-mod helpers;
+mod initial_values;
 mod library_call;
 pub mod native_provider;
 mod native_vector;
@@ -75,10 +75,10 @@ pub use {
     diagnostics::{
         index_out_of_bounds, index_out_of_bounds as index_out_of_bounds_pub,
         integer_from_i128_count, integer_from_i128_count as integer_from_i128_count_pub,
-        name_not_found, runtime_error, runtime_error as runtime_error_pub, type_mismatch,
+        name_not_found, require_arity, require_arity as require_arity_pub, runtime_error,
+        runtime_error as runtime_error_pub, type_mismatch,
     },
     executor::{conversion_overflow, integer_from_count_pub, numeric_overflow},
-    helpers::require_arity as require_arity_pub,
     is_not_available as is_not_available_pub,
     numeric::{
         boolean as boolean_pub, integer as integer_pub, number_as_float as number_as_float_pub,
@@ -94,10 +94,8 @@ use compare::{
     equals, host_file_member, is_host_file_type, is_value_in_module, same_member,
     value_matches_type,
 };
-use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots};
-use helpers::{
-    constant_value, default_function_owner, empty_named, find_block, require_arity, set, value,
-};
+use frame_storage::{FramePool, IdSet, SymbolSlots, ValueSlots, find_block, set, value};
+use initial_values::{constant_value, default_function_owner, empty_named};
 use numeric::{
     boolean, exit_code, float_kind, float_value, integer, integer_kind, integer_width,
     is_float_value, number_as_float, ordered, parse_float, parse_integer,

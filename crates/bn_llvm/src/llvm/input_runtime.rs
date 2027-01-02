@@ -81,3 +81,12 @@ pub(crate) fn input_str_function() -> LlvmFunction {
     });
     function
 }
+
+/// Declares the C functions `bn_input` calls and defines it.
+pub(crate) fn emit_input_runtime(text: &mut crate::ir::LlvmModule) {
+    text.blank();
+    crate::ir::write_declarations(text, crate::runtime_abi::INPUT_DECLARATIONS);
+    text.blank();
+    text.function(input_function());
+    text.function(input_str_function());
+}

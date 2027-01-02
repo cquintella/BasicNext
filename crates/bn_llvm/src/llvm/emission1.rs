@@ -582,7 +582,7 @@ pub(crate) fn lower_scalar_instruction(
             ..
         } if vectors::is_dynamic_vector(ty) => {
             let from = analysis.values.get(source).expect("validated copy source");
-            let held = crate::helpers::coerce_to_type(text, module, *source, from, ty);
+            let held = crate::coercions::coerce_to_type(text, module, *source, from, ty);
             emission1_dynamic::lower_dynamic_copy(
                 text,
                 module,

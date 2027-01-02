@@ -42,6 +42,7 @@ use gate_inventory::{GATE_INVENTORY, RuleSite};
 
 /// A new, unlinked source file of an existing crate: directory scans read it.
 const PROBE: &str = "crates/bn_value/src/gate_probe.rs";
+const PROBE_HELPERS: &str = "crates/bn_value/src/gate_probe_helpers.rs";
 const LIMITS: &str = "crates/bn_limits/src/lib.rs";
 const LIMITS_END: &str = "#[cfg(test)]\n#[path = \"lib_tests.rs\"]\nmod tests;\n";
 const LIMITS_MANIFEST: &str = "crates/bn_limits/Cargo.toml";
@@ -592,6 +593,15 @@ const TREE_RULES: &[GateSpec] = &[
             "crates/bn_gate_probe",
         ),
         stale: Stale::Configuration(&[Step::Remove("crates/bn_ir/src/validate.rs")]),
+        unavailable: Unavailable::EmptyTree,
+    },
+    GateSpec {
+        id: "FILE-NAMES",
+        owner: gates("source_size::no_helpers_filenames"),
+        violation: &[Step::Write(PROBE_HELPERS, "// line\n")],
+        component: PROBE_HELPERS,
+        member: Member::Included("src/probe_utils.rs", "// line\n"),
+        stale: Stale::Registration,
         unavailable: Unavailable::EmptyTree,
     },
     GateSpec {

@@ -266,7 +266,7 @@ pub(crate) fn lower_call_instruction(
                     bn_catalog::text("llvm", "msg.validated_timestamp_argument")
                 )
             });
-            let value = helpers::extend_to_i64(text, arguments[0], arg_ty);
+            let value = crate::coercions::extend_to_i64(text, arguments[0], arg_ty);
             let call = TEMPORAL_TIMESTAMP_FORMAT.call([value]);
             emit_temporal(
                 text,
@@ -284,7 +284,7 @@ pub(crate) fn lower_call_instruction(
                     bn_catalog::text("llvm", "msg.validated_timestamp_argument")
                 )
             });
-            let ts = helpers::extend_to_i64(text, arguments[1], arg_ty);
+            let ts = crate::coercions::extend_to_i64(text, arguments[1], arg_ty);
             let call = TEMPORAL_TIMEZONE_OFFSET.call([v(arguments[0]), ts]);
             emit_temporal(
                 text,
@@ -302,7 +302,7 @@ pub(crate) fn lower_call_instruction(
                     bn_catalog::text("llvm", "msg.validated_timestamp_argument")
                 )
             });
-            let ts = helpers::extend_to_i64(text, arguments[1], arg_ty);
+            let ts = crate::coercions::extend_to_i64(text, arguments[1], arg_ty);
             let call_res = format!("dst_res{}", destination.0);
             let call = TEMPORAL_TIMEZONE_IS_DST.call([v(arguments[0]), ts]);
             emit_temporal(text, block_id, state, &call_res, call, ZONE_FAILURES);
@@ -318,7 +318,7 @@ pub(crate) fn lower_call_instruction(
                     bn_catalog::text("llvm", "msg.validated_timestamp_argument")
                 )
             });
-            let ts = helpers::extend_to_i64(text, arguments[0], arg_ty);
+            let ts = crate::coercions::extend_to_i64(text, arguments[0], arg_ty);
             let call = TEMPORAL_TIMESTAMP_AT_ZONE.call([ts, v(arguments[1])]);
             emit_temporal(
                 text,

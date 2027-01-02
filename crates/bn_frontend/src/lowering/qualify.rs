@@ -12,8 +12,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    Constant, DeclarationKind, Function, Instruction, Item, Module, ModuleId, PendingLayout,
-    Program, Type, ir_module_id, is_host_or_builtin_owner,
+    Constant, DeclarationKind, Expression, Function, Instruction, Item, MethodIndex, Module,
+    ModuleId, PendingLayout, Program, SemanticModel, Type, display_type, expression_type,
+    ir_module_id,
 };
 
 /// `class.method` as lowered: `prefix` qualifies a module class, while a global
@@ -200,4 +201,110 @@ fn canonicalize(ty: &mut Type, prefixes: &HashMap<ModuleId, String>) {
         }
         _ => {}
     }
+}
+
+pub(crate) fn namespace_function(object_type: &Type, name: &str, prefix: &str) -> Option<String> {
+    match object_type {
+        Type::TypeName(owner) if user_class_name(object_type).is_some() => {
+            Some(format!("{prefix}{owner}.{name}"))
+        }
+        Type::TypeName(owner) => Some(format!("{owner}.{name}")),
+        Type::ImportedTypeName {
+            module,
+            name: owner,
+        } => Some(format!("#{}.{owner}.{name}", module.0)),
+        Type::Module(module) => Some(format!("#{}.{name}", module.0)),
+        Type::HostClock => Some(format!("HOST.Clock.{name}")),
+        Type::HostRandom => Some(format!("HOST.Random.{name}")),
+        Type::HostConsole => Some(format!("HOST.Console.{name}")),
+        Type::HostFileSystem => Some(format!("HOST.FileSystem.{name}")),
+        Type::HostNet => Some(format!("HOST.Net.{name}")),
+        Type::HostExec => Some(format!("HOST.Exec.{name}")),
+        Type::HostEnv => Some(format!("HOST.Env.{name}")),
+        Type::HostConfig => Some(format!("HOST.Config.{name}")),
+        Type::HostKeyboard => Some(format!("{}.{name}", bn_catalog::keyboard::CAPABILITY)),
+        _ => None,
+    }
+}
+
+pub(crate) fn is_host_or_builtin_owner(name: &str) -> bool {
+    name.starts_with("HOST.")
+        || name == "FS.File"
+        || name.ends_with(".File")
+        || matches!(
+            name,
+            "Error" | "Float" | "Date" | "Time" | "TimeZone" | "Timestamp"
+        )
+}
+
+pub(crate) fn is_user_class_name(name: &str) -> bool {
+    !is_host_or_builtin_owner(name)
+}
+
+pub(crate) fn user_class_name(ty: &Type) -> Option<String> {
+    match ty {
+        Type::TypeName(name)
+            if !matches!(
+                name.as_str(),
+                "Float" | "Date" | "Time" | "TimeZone" | "Timestamp" | "Error"
+            ) =>
+        {
+            Some(name.clone())
+        }
+        Type::ImportedTypeName { name, .. } => Some(name.clone()),
+        _ => None,
+    }
+}
+
+pub(crate) fn static_class_name(ty: &Type, prefix: &str) -> String {
+    match ty {
+        Type::TypeName(name) if is_user_class_name(name) => format!("{prefix}{name}"),
+        Type::TypeName(name) => name.clone(),
+        Type::ImportedTypeName { module, name } => format!("#{}.{name}", module.0),
+        other => display_type(other),
+    }
+}
+
+pub(crate) fn class_ir_name(ty: &Type, type_name: &str, prefix: &str) -> String {
+    match ty {
+        Type::Named(name) | Type::TypeName(name) => {
+            if is_user_class_name(name) {
+                format!("{prefix}{name}")
+            } else {
+                name.clone()
+            }
+        }
+        Type::ImportedNamed { module, name } | Type::ImportedTypeName { module, name } => {
+            format!("#{}.{name}", module.0)
+        }
+        _ => {
+            if matches!(ty, Type::Pointer { .. }) || !is_user_class_name(type_name) {
+                type_name.into()
+            } else {
+                format!("{prefix}{type_name}")
+            }
+        }
+    }
+}
+
+pub(crate) fn destructor_name(
+    model: &SemanticModel,
+    value: &Expression,
+    methods: &MethodIndex,
+    prefix: &str,
+) -> Option<String> {
+    let ty = expression_type(model, value).ok()?;
+    let name = match ty {
+        Type::Named(name) => format!("{prefix}{name}.DESTRUCTOR"),
+        Type::ImportedNamed { module, name } => format!("#{}.{name}.DESTRUCTOR", module.0),
+        Type::Alternative(types) => types.iter().find_map(|ty| match ty {
+            Type::Named(name) => Some(format!("{prefix}{name}.DESTRUCTOR")),
+            Type::ImportedNamed { module, name } => {
+                Some(format!("#{}.{name}.DESTRUCTOR", module.0))
+            }
+            _ => None,
+        })?,
+        _ => return None,
+    };
+    methods.contains(&name).then_some(name)
 }

@@ -3,46 +3,17 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-use crate::frame_storage::ValueSlots;
+//! The values of constants and the initial values of named types.
 
-use crate::temporal;
 use bn_diag::Diagnostic;
-use bn_ir::{BasicBlock, BlockId, Constant, Function, ValueId};
+use bn_ir::Constant;
 use bn_source::Span;
 use bn_types::{IntegerType, Type};
 
 use super::{
     RecordValue, Value, float_kind, float_value, integer_kind, parse_float, parse_integer,
-    runtime_error, shared_string, type_mismatch,
+    runtime_error, shared_string, temporal,
 };
-
-pub(super) fn find_block(function: &Function, id: BlockId) -> Result<&BasicBlock, Diagnostic> {
-    function
-        .blocks
-        .get(id.0 as usize)
-        .filter(|block| block.id == id)
-        .ok_or_else(|| {
-            runtime_error(
-                bn_diag::DiagId::INVALID_IR,
-                "basic block does not exist",
-                function.span,
-            )
-        })
-}
-
-pub(super) fn set(values: &mut ValueSlots, destination: ValueId, value: Value) {
-    values.insert(destination, value);
-}
-
-pub(super) fn value(values: &ValueSlots, id: ValueId, span: Span) -> Result<&Value, Diagnostic> {
-    values.get(id).ok_or_else(|| {
-        runtime_error(
-            bn_diag::DiagId::INVALID_IR,
-            format!("value %{} is undefined", id.0),
-            span,
-        )
-    })
-}
 
 pub(super) fn constant_value(
     constant: &Constant,
@@ -98,27 +69,6 @@ pub(super) fn empty_named(name: &str) -> Value {
         _ => Value::Record {
             record: RecordValue::new(name, Vec::new()),
         },
-    }
-}
-
-/// # Errors
-///
-/// Returns `ARITY_MISMATCH` when `arguments.len() != expected`.
-pub fn require_arity(
-    name: &str,
-    arguments: &[Value],
-    expected: usize,
-    span: Span,
-) -> Result<(), Diagnostic> {
-    if arguments.len() == expected {
-        Ok(())
-    } else {
-        Err(type_mismatch(
-            format!("{expected} argument(s)"),
-            format!("{} argument(s)", arguments.len()),
-            name,
-            span,
-        ))
     }
 }
 

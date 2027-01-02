@@ -80,3 +80,24 @@ pub(crate) fn integer_overflow(span: Span) -> Diagnostic {
     )
     .expect("numeric-overflow diagnostic schema")
 }
+
+/// # Errors
+///
+/// Returns `ARITY_MISMATCH` when `arguments.len() != expected`.
+pub fn require_arity(
+    name: &str,
+    arguments: &[Value],
+    expected: usize,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    if arguments.len() == expected {
+        Ok(())
+    } else {
+        Err(type_mismatch(
+            format!("{expected} argument(s)"),
+            format!("{} argument(s)", arguments.len()),
+            name,
+            span,
+        ))
+    }
+}

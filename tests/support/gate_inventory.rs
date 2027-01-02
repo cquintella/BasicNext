@@ -873,6 +873,15 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         &["a_planted_long_file_fails_in_every_group"],
     ),
     rust(
+        "FILE-NAMES",
+        "tests/gates/source_size.rs",
+        "no_helpers_filenames",
+        GATES_TARGET,
+        WHOLE_TREE,
+        NONE,
+        &[],
+    ),
+    rust(
         "SPEC-DECISIONS",
         "tests/gates/spec_decisions.rs",
         "every_decision_the_specification_cites_is_in_its_change_log",

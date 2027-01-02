@@ -196,7 +196,7 @@ pub(crate) fn emit_preamble(
                     ..
                 } = instruction
                 {
-                    class_names.insert(super::helpers::region_element_label(element));
+                    class_names.insert(crate::type_names::region_element_label(element));
                 }
             }
         }

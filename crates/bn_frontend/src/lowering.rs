@@ -35,7 +35,11 @@ pub use bn_ir::{
 };
 use builder::ExpressionLowering;
 use field_layouts::{lower_field_layout, record_owner, resolve_member_fields};
-use qualify::{class_method_name, qualified_class_name};
+use qualify::{
+    class_ir_name, class_method_name, destructor_name, is_host_or_builtin_owner,
+    is_user_class_name, namespace_function, qualified_class_name, static_class_name,
+    user_class_name,
+};
 
 pub(crate) fn ir_symbol_id(value: FrontendSymbolId) -> SymbolId {
     SymbolId::from_raw(value.value())
@@ -568,7 +572,7 @@ fn lower_graph_unvalidated(
                         kind: DeclarationKind::Class,
                         name,
                         ..
-                    } if name == helpers::LIMITS_CLASS
+                    } if name == constants::LIMITS_CLASS
                 )
             });
             functions.extend(editor_functions(&mut cache, index, || {
@@ -714,14 +718,22 @@ mod program_lowering;
 use method_index::{collect_methods, collect_weak_statics};
 use program_lowering::{lower_program, lower_standard_module_data, module_prefix};
 
-#[path = "lowering/helpers.rs"]
-pub(crate) mod helpers;
-pub(crate) use helpers::module_constant;
-use helpers::{
-    capability_constant, class_ir_name, console_import_span, destructor_name, display_type,
-    expression_type, filesystem_import_span, folded_constant, host_capability_constant, host_uses,
-    ir_error, is_host_or_builtin_owner, is_limits_constant_owner, is_namespace_type,
-    is_numeric_type_name, is_user_class_name, math_constant, merged_uses, named_or_void,
-    namespace_function, pointer_test_with_identity, static_class_name, type_at, type_test_name,
-    typed_literal_constant, unknown_operator, user_class_name,
+#[path = "lowering/constants.rs"]
+pub(crate) mod constants;
+#[path = "lowering/host_uses.rs"]
+mod host_uses;
+#[path = "lowering/ir_error.rs"]
+mod ir_error;
+#[path = "lowering/types.rs"]
+mod types;
+pub(crate) use constants::module_constant;
+use constants::{
+    capability_constant, folded_constant, host_capability_constant, is_limits_constant_owner,
+    math_constant, typed_literal_constant,
+};
+use host_uses::{console_import_span, filesystem_import_span, host_uses, merged_uses};
+use ir_error::{ir_error, unknown_operator};
+use types::{
+    display_type, expression_type, is_namespace_type, is_numeric_type_name, named_or_void,
+    pointer_test_with_identity, type_at, type_test_name,
 };

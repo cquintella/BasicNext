@@ -768,3 +768,7 @@ pub(crate) fn static_type<'a>(module: &'a Module, target: &bn_ir::StaticRef) -> 
         .find(|(place, _)| place.class == target.class && place.field == target.field)
         .map(|(_, ty)| ty)
 }
+
+pub(crate) fn llvm_vector_dimension_supported(length: usize) -> bool {
+    length <= usize::try_from(u32::MAX).unwrap_or(usize::MAX)
+}

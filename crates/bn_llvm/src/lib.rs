@@ -489,7 +489,7 @@ fn render_start_type(ty: &Type) -> &'static str {
 #[allow(clippy::too_many_lines)]
 #[path = "llvm/analysis.rs"]
 mod analysis;
-use analysis::analyze_function;
+use analysis::{analyze_function, instruction_destination};
 #[path = "llvm/alternatives.rs"]
 mod alternatives;
 use alternatives::{emit_narrowed_load, emit_sentinel_is, loaded_type, narrows};
@@ -505,9 +505,6 @@ mod alternative_equality;
 #[path = "llvm/analysis_calls.rs"]
 mod analysis_calls;
 use analysis_calls::call_instruction_supported;
-#[path = "llvm/analysis_helpers.rs"]
-mod analysis_helpers;
-use analysis_helpers::{instruction_destination, llvm_vector_dimension_supported};
 #[path = "llvm/analysis_validate.rs"]
 mod analysis_validate;
 use analysis_validate::validate_instruction;
@@ -627,8 +624,8 @@ mod names;
 #[path = "llvm/weak_ref.rs"]
 mod weak_ref;
 use names::{
-    fresh, live_flag, live_flag_name, llvm_function_symbol, sanitize_symbol, string_global,
-    take_continuation, value_reg,
+    class_init_flag, fresh, live_flag, live_flag_name, llvm_function_symbol, sanitize_symbol,
+    static_global_name, string_global, take_continuation, value_reg,
 };
 #[path = "llvm/runtime_abi.rs"]
 mod runtime_abi;
@@ -708,21 +705,31 @@ use constant_fold::{fold_binary, fold_cast, fold_unary, typed_constant};
 #[path = "llvm/lowering_error.rs"]
 mod lowering_error;
 use lowering_error::LoweringError;
-#[path = "llvm/helpers.rs"]
-mod helpers;
+#[path = "llvm/coercions.rs"]
+mod coercions;
+#[path = "llvm/input_runtime.rs"]
+mod input_runtime;
+#[path = "llvm/numeric_constants.rs"]
+mod numeric_constants;
 #[path = "llvm/platform_stdio.rs"]
 mod platform_stdio;
+#[path = "llvm/unsupported.rs"]
+mod unsupported;
 use arc::{REGION_HEADER_BYTES, is_class_type, is_region_type};
-use helpers::{
-    class_init_flag, coerce_return_operand, coerce_to_type, emit_input_runtime, extend_to_i64,
-    float_additive_identity, float_constant, instruction_name, integer_constant, integer_kind,
-    parse_float_constant, parse_integer, static_global_name, unsupported_call_detail,
-    unsupported_instruction, unsupported_instruction_detail,
-};
+use coercions::{coerce_return_operand, coerce_to_type, extend_to_i64};
+use input_runtime::emit_input_runtime;
 use layout::{
     OBJECT_HEADER_BYTES, class_instance_bytes, class_layout_fields, extend_to_i32,
     field_byte_offset, field_type, is_struct_type, llvm_storage_layout, struct_copy_supported,
     struct_owner,
+};
+use numeric_constants::{
+    float_additive_identity, float_constant, integer_constant, integer_kind, parse_float_constant,
+    parse_integer,
+};
+use unsupported::{
+    instruction_name, unsupported_call_detail, unsupported_instruction,
+    unsupported_instruction_detail,
 };
 
 #[cfg(test)]

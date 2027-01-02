@@ -953,7 +953,7 @@ fn eval_cast(
 }
 
 fn builtin_numeric_constant(name: &str) -> Option<TypedEval> {
-    match crate::lowering::helpers::math_constant(name)? {
+    match crate::lowering::constants::math_constant(name)? {
         bn_ir::Constant::Integer(text) => bn_types::literals::parse_signed_integer(&text)
             .map(|value| TypedEval::untyped(EvalValue::Integer(value))),
         bn_ir::Constant::Float(text) => {

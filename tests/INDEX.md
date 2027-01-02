@@ -51,7 +51,7 @@ two modules below.
 | `public_references` | `gates/public_references.rs` | No private path in a public file. Drives `check-public-references.sh`. |
 | `shared_cores` | `gates/shared_cores.rs` | Shared cores. Drives `check-shared-cores.sh`. |
 | `shared_logic` | `gates/shared_logic.rs` | No lock-unwrap in production. |
-| `source_size` | `gates/source_size.rs` | Source-size ratchet. |
+| `source_size` | `gates/source_size.rs` | Source-size ratchet; no file named `helpers`, `utils`, `misc` or `common`. |
 | `suppressions` | `gates/suppressions.rs` | The suppression list. |
 | `test_prereqs` | `gates/test_prereqs.rs` | Test prerequisites. |
 | `text_literals` | `gates/text_literals.rs` | User-visible text is catalogued. |

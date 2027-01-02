@@ -223,7 +223,9 @@ pub(crate) fn lower_value_emission(
             // reference, the one `NEW` yields; its id goes to the header.
             if is_region_type(ty) {
                 let label = match ty {
-                    Type::Pointer { element, .. } => helpers::region_element_label(element),
+                    Type::Pointer { element, .. } => {
+                        crate::type_names::region_element_label(element)
+                    }
                     _ => "POINTER".to_string(),
                 };
                 let class_sym = format!(".bn_cls_{}", sanitize_symbol(&label));

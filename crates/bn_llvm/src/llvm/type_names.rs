@@ -358,3 +358,12 @@ pub(crate) fn is_integer_handle_type(module: &Module, ty: &Type) -> bool {
         _ => false,
     }
 }
+
+pub(crate) fn region_element_label(element: &Type) -> String {
+    match element {
+        Type::Integer(kind) => format!("{kind:?}"),
+        Type::Float(kind) => format!("{kind:?}"),
+        Type::String => crate::region_runtime::STRING_REGION.into(),
+        _ => "POINTER".into(),
+    }
+}

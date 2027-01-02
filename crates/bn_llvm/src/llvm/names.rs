@@ -86,3 +86,15 @@ pub(crate) fn take_continuation(
     state.continuation_count += 1;
     name
 }
+
+pub(crate) fn static_global_name(class: &str, field: &str) -> String {
+    format!(
+        "@bn_st_{}_{}",
+        sanitize_symbol(class),
+        sanitize_symbol(field)
+    )
+}
+
+pub(crate) fn class_init_flag(class: &str) -> String {
+    format!("@bn_init_{}", sanitize_symbol(class))
+}

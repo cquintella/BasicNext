@@ -207,12 +207,12 @@ crates/bn_diag/src/lib.rs	identifier	EXECUTION_POLICY_DENIED
 crates/bn_diag/src/lib.rs	identifier	FORMAT_OUT_OF_RANGE
 crates/bn_diag/src/lib.rs	identifier	FORMAT_OUT_OF_RANGE
 crates/bn_diag/src/lib.rs	identifier	FUNCTION_NOT_FOUND
-crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
-crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
 crates/bn_diag/src/lib.rs	identifier	HOST_CAPABILITY_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	HOST_CAPABILITY_UNAVAILABLE
 crates/bn_diag/src/lib.rs	identifier	HOST_IMPORT_SCOPE
 crates/bn_diag/src/lib.rs	identifier	HOST_IMPORT_SCOPE
+crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
+crates/bn_diag/src/lib.rs	identifier	HOST_START_SCOPE
 crates/bn_diag/src/lib.rs	identifier	IMPORTED_START
 crates/bn_diag/src/lib.rs	identifier	IMPORTED_START
 crates/bn_diag/src/lib.rs	identifier	IMPORT_CYCLE
@@ -485,6 +485,37 @@ crates/bn_frontend/src/lowering/builder/expressions.rs	prose	type tests are lowe
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	RELEASE target is not a binding
 crates/bn_frontend/src/lowering/builder/statements.rs	prose	loop target is missing
+crates/bn_frontend/src/lowering/constants.rs	identifier	HOST.NumProcs
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_BYTE
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_FLOAT
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_FLOAT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_FLOAT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_INT16
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_INT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_INT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_INT8
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_INTEGER
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_TIMESTAMP
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_UINT16
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_UINT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MAX_UINT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_BYTE
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_FLOAT
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_FLOAT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_FLOAT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_INT16
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_INT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_INT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_INT8
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_INTEGER
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_POSITIVE_FLOAT
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_POSITIVE_FLOAT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_POSITIVE_FLOAT64
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_TIMESTAMP
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_UINT16
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_UINT32
+crates/bn_frontend/src/lowering/constants.rs	identifier	MIN_UINT64
+crates/bn_frontend/src/lowering/constants.rs	prose	HOST.{name} cannot be lowered
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	field ID does not fit
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	missing record layout declaration
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	nested field is not a record type
@@ -494,42 +525,11 @@ crates/bn_frontend/src/lowering/field_layouts.rs	prose	record layout inheritance
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	too many interned field names
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	unresolved record field access {owner}.{name}
 crates/bn_frontend/src/lowering/field_layouts.rs	prose	unresolved record field path
-crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST
-crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST
-crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST.
-crates/bn_frontend/src/lowering/helpers.rs	identifier	HOST.NumProcs
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_BYTE
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_FLOAT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_INT16
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_INT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_INT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_INT8
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_INTEGER
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_TIMESTAMP
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_UINT16
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_UINT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MAX_UINT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_BYTE
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_FLOAT
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_FLOAT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_FLOAT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_INT16
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_INT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_INT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_INT8
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_INTEGER
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_POSITIVE_FLOAT
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_POSITIVE_FLOAT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_POSITIVE_FLOAT64
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_TIMESTAMP
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT16
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT32
-crates/bn_frontend/src/lowering/helpers.rs	identifier	MIN_UINT64
-crates/bn_frontend/src/lowering/helpers.rs	prose	HOST.{name} cannot be lowered
-crates/bn_frontend/src/lowering/helpers.rs	prose	type information is missing for IR lowering
+crates/bn_frontend/src/lowering/host_uses.rs	identifier	HOST
+crates/bn_frontend/src/lowering/host_uses.rs	identifier	HOST
 crates/bn_frontend/src/lowering/lowering_callable.rs	prose	implicit SUPER call has no receiver
+crates/bn_frontend/src/lowering/qualify.rs	identifier	HOST.
+crates/bn_frontend/src/lowering/types.rs	prose	type information is missing for IR lowering
 crates/bn_frontend/src/module_graph.rs	identifier	BN_HOME
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_CYCLE
 crates/bn_frontend/src/module_graph.rs	identifier	IMPORT_EXPORT_NOT_FOUND
@@ -1131,9 +1131,9 @@ crates/bn_interp/src/executor/values.rs	prose	unsized value
 crates/bn_interp/src/executor/values.rs	prose	vector allocation size overflowed
 crates/bn_interp/src/executor/values.rs	prose	vector default is missing its dimension
 crates/bn_interp/src/executor/values.rs	prose	vector dimension is too large
-crates/bn_interp/src/helpers.rs	prose	basic block does not exist
-crates/bn_interp/src/helpers.rs	prose	invalid integer constant
-crates/bn_interp/src/helpers.rs	prose	value %{} is undefined
+crates/bn_interp/src/frame_storage.rs	prose	basic block does not exist
+crates/bn_interp/src/frame_storage.rs	prose	value %{} is undefined
+crates/bn_interp/src/initial_values.rs	prose	invalid integer constant
 crates/bn_interp/src/lib.rs	identifier	BN_ARC_TRACE
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start cannot declare parameters
 crates/bn_interp/src/lib.rs	prose	FUNCTION Start must return VOID or INTEGER
@@ -1253,7 +1253,6 @@ crates/bn_ir/src/validate.rs	prose	return value does not match the function retu
 crates/bn_ir/src/validate.rs	prose	static member class and field names cannot be empty
 crates/bn_ir/src/validate.rs	prose	stop code must have an integer type
 crates/bn_ir/src/validate.rs	prose	stored value does not match its declared type
-crates/bn_ir/src/validate/control_flow.rs	prose	terminator references a basic block that does not exist
 crates/bn_ir/src/validate.rs	prose	terminator value is not defined
 crates/bn_ir/src/validate.rs	prose	unary operand has no type
 crates/bn_ir/src/validate.rs	prose	unary operator {operator} has incompatible operand/result types
@@ -1263,6 +1262,7 @@ crates/bn_ir/src/validate.rs	prose	vector element does not match the vector elem
 crates/bn_ir/src/validate.rs	prose	vector instruction must produce a vector type
 crates/bn_ir/src/validate.rs	prose	vector value count does not match its first dimension
 crates/bn_ir/src/validate.rs	prose	vector_element_type called for a non-vector type
+crates/bn_ir/src/validate/control_flow.rs	prose	terminator references a basic block that does not exist
 crates/bn_ir/src/validate/fields.rs	prose	class and base identities cannot be empty
 crates/bn_ir/src/validate/fields.rs	prose	class inheritance metadata must be acyclic
 crates/bn_ir/src/validate/fields.rs	prose	class layout metadata references missing class '{identity}'
@@ -1345,6 +1345,7 @@ crates/bn_llvm/src/llvm/casts.rs	prose	pointer length {{}} does not match {expec
 crates/bn_llvm/src/llvm/casts.rs	prose	validated boolean cast source
 crates/bn_llvm/src/llvm/casts.rs	prose	validated cast shape
 crates/bn_llvm/src/llvm/casts.rs	prose	validated text cast source
+crates/bn_llvm/src/llvm/coercions.rs	prose	validated return type
 crates/bn_llvm/src/llvm/debug_info.rs	prose	Basic Next 
 crates/bn_llvm/src/llvm/emission1.rs	prose	aggregate layout
 crates/bn_llvm/src/llvm/emission1.rs	prose	validated copy type
@@ -1365,34 +1366,6 @@ crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	identifier	HOST.FileSystem.Open
 crates/bn_llvm/src/llvm/fs_emission.rs	prose	BYTE buffer
 crates/bn_llvm/src/llvm/general_alternative.rs	prose	a general alternative contains only `Class OR NULL` or `T OR Error`
-crates/bn_llvm/src/llvm/helpers.rs	prose	<unknown source>
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for Phi with type '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for allocation of '{type_name}' as '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for default value of '{}' with dimensions is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for indexed access producing '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for indexed field assignment of '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for indexed static assignment of '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for pointer release is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	LLVM lowering for vector type '{}' is unavailable
-crates/bn_llvm/src/llvm/helpers.rs	prose	Phi merges
-crates/bn_llvm/src/llvm/helpers.rs	prose	asynchronous dispatch
-crates/bn_llvm/src/llvm/helpers.rs	prose	binary operations
-crates/bn_llvm/src/llvm/helpers.rs	prose	class initialization
-crates/bn_llvm/src/llvm/helpers.rs	prose	console operations
-crates/bn_llvm/src/llvm/helpers.rs	prose	explicit ownership operations
-crates/bn_llvm/src/llvm/helpers.rs	prose	field stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	indexed field stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	indexed member stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	indexed static stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	indexed stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	member access
-crates/bn_llvm/src/llvm/helpers.rs	prose	member stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	static loads
-crates/bn_llvm/src/llvm/helpers.rs	prose	static stores
-crates/bn_llvm/src/llvm/helpers.rs	prose	unary operations
-crates/bn_llvm/src/llvm/helpers.rs	prose	unsupported HOST
-crates/bn_llvm/src/llvm/helpers.rs	prose	unsupported HOST call {name}
-crates/bn_llvm/src/llvm/helpers.rs	prose	validated return type
 crates/bn_llvm/src/llvm/indirect_call.rs	prose	validated indirect function type
 crates/bn_llvm/src/llvm/is_emission.rs	prose	sentinel layout of an alternative
 crates/bn_llvm/src/llvm/is_emission.rs	prose	status layout of an alternative
@@ -1565,6 +1538,33 @@ crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPListener
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.TCPStream
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPPacket
 crates/bn_llvm/src/llvm/type_names.rs	identifier	HOST.Net.UDPSocket
+crates/bn_llvm/src/llvm/unsupported.rs	prose	<unknown source>
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for Phi with type '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for allocation of '{type_name}' as '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for default value of '{}' with dimensions is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for indexed access producing '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for indexed field assignment of '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for indexed static assignment of '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for pointer release is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	LLVM lowering for vector type '{}' is unavailable
+crates/bn_llvm/src/llvm/unsupported.rs	prose	Phi merges
+crates/bn_llvm/src/llvm/unsupported.rs	prose	asynchronous dispatch
+crates/bn_llvm/src/llvm/unsupported.rs	prose	binary operations
+crates/bn_llvm/src/llvm/unsupported.rs	prose	class initialization
+crates/bn_llvm/src/llvm/unsupported.rs	prose	console operations
+crates/bn_llvm/src/llvm/unsupported.rs	prose	explicit ownership operations
+crates/bn_llvm/src/llvm/unsupported.rs	prose	field stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	indexed field stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	indexed member stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	indexed static stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	indexed stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	member access
+crates/bn_llvm/src/llvm/unsupported.rs	prose	member stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	static loads
+crates/bn_llvm/src/llvm/unsupported.rs	prose	static stores
+crates/bn_llvm/src/llvm/unsupported.rs	prose	unary operations
+crates/bn_llvm/src/llvm/unsupported.rs	prose	unsupported HOST
+crates/bn_llvm/src/llvm/unsupported.rs	prose	unsupported HOST call {name}
 crates/bn_llvm/src/llvm/vector_literals.rs	prose	validated vector type
 crates/bn_lsp/src/lib.rs	prose	LSP I/O thread failed: {error:?}
 crates/bn_lsp/src/lib.rs	prose	LSP initialize read failed: {error}
