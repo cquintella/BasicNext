@@ -109,6 +109,8 @@ impl Executor<'_, '_> {
                     .map_err(|err| {
                         runtime_error(bn_diag::DiagId::INVALID_IR, err.to_string(), span)
                     })?;
+                    // What a function the destructor called wrote.
+                    crate::provider::CoreContext::forward_callback_output(self);
                 }
                 Ok(())
             }

@@ -80,13 +80,50 @@ pub fn ends_program(code: &str) -> bool {
     FATAL_CODES.contains(&code)
 }
 
+/// What was current when a run began, back when it ends.
+struct OuterRun {
+    /// The call site ([`LIBRARY_CALL_SITE`]).
+    site: *const c_char,
+    /// The diagnostic that is ending the run around it ([`ENDED`]).
+    ended: Option<String>,
+}
+
 thread_local! {
     /// The runs a diagnostic ends alone that are under way on this thread, a
-    /// task or a callback a library called: for each, the call site
-    /// ([`LIBRARY_CALL_SITE`]) that was current when it began.
-    static RUNS: RefCell<Vec<*const c_char>> = const { RefCell::new(Vec::new()) };
+    /// task or a callback a library called.
+    static RUNS: RefCell<Vec<OuterRun>> = const { RefCell::new(Vec::new()) };
     /// The first line of the diagnostic that ended the innermost run.
     static ENDED: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// Whether this thread takes down the objects of a program that ended.
+    static TAKING_DOWN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `take_down`, which destroys what a program that ended still held: a
+/// native destructor calls no function of it meanwhile
+/// ([`refuses_callbacks`]).
+pub fn taking_down<T>(take_down: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = TAKING_DOWN.try_with(|flag| flag.set(self.0));
+        }
+    }
+    let _restore = Restore(
+        TAKING_DOWN
+            .try_with(|flag| flag.replace(true))
+            .unwrap_or(true),
+    );
+    take_down()
+}
+
+/// Whether a function of the program that a native destructor calls now is left
+/// out (0.7.md, "Zero strong → destructor"): a diagnostic is ending the run
+/// around the call, or its program has ended.
+#[must_use]
+pub fn refuses_callbacks() -> bool {
+    TAKING_DOWN.try_with(Cell::get).unwrap_or(true)
+        || ENDED.with_borrow(Option::is_some)
+        || RUNS.with_borrow(|runs| runs.last().is_some_and(|run| run.ended.is_some()))
 }
 
 /// Begins a task or a callback on this thread: until [`bn_rt_run_leave`], a
@@ -96,7 +133,8 @@ thread_local! {
 pub extern "C" fn bn_rt_run_enter() {
     crate::ffi_boundary_abi::guarded((), || {
         let site = LIBRARY_CALL_SITE.replace(std::ptr::null());
-        RUNS.with_borrow_mut(|runs| runs.push(site));
+        let ended = ENDED.take();
+        RUNS.with_borrow_mut(|runs| runs.push(OuterRun { site, ended }));
     });
 }
 
@@ -106,10 +144,11 @@ pub extern "C" fn bn_rt_run_enter() {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_run_leave() {
     crate::ffi_boundary_abi::guarded((), || {
-        if let Some(site) = RUNS.with_borrow_mut(Vec::pop) {
-            LIBRARY_CALL_SITE.set(site);
-        }
-        ENDED.with(|ended| ended.borrow_mut().take());
+        let outer = RUNS.with_borrow_mut(Vec::pop);
+        ENDED.set(outer.and_then(|run| {
+            LIBRARY_CALL_SITE.set(run.site);
+            run.ended
+        }));
     });
 }
 

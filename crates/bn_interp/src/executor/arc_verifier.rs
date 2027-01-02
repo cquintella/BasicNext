@@ -17,14 +17,18 @@ use super::*;
 
 impl Executor<'_, '_> {
     pub(crate) fn drain_library_objects(&mut self) {
-        for (destructor, address) in self.arc.drain_live_library_objects() {
-            if let Some(destroy) = destructor
-                && let Ok(address) = usize::try_from(address)
-            {
-                let payload = std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(address);
-                destroy(payload);
+        let held = self.arc.drain_live_library_objects();
+        bn_rt::trap_abi::taking_down(|| {
+            for (destructor, address) in held {
+                if let Some(destroy) = destructor
+                    && let Ok(address) = usize::try_from(address)
+                {
+                    let payload =
+                        std::ptr::with_exposed_provenance_mut::<std::ffi::c_void>(address);
+                    destroy(payload);
+                }
             }
-        }
+        });
     }
 
     /// Checks the counts of every live object against the references the

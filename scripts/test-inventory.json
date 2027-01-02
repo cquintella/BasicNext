@@ -238,6 +238,8 @@
     "bn::test/programs::task_diagnostics::the_program_itself_still_ends",
     "bn_core_text::lib/bn_core_text::temporal::tests::a_character_of_several_bytes_is_refused",
     "bn_rt::lib/bn_rt::trap_abi::tests::a_diagnostic_in_a_run_ends_the_innermost_one_only",
+    "bn_rt::lib/bn_rt::trap_abi::tests::a_diagnostic_that_ends_a_run_survives_a_run_begun_meanwhile",
+    "bn_rt::lib/bn_rt::trap_abi::tests::callbacks_are_refused_while_a_finished_program_is_taken_down",
     "bn_rt::lib/bn_rt::trap_abi::tests::a_run_begins_without_a_call_site_and_gives_the_callers_back",
     "bn_rt::lib/bn_rt::trap_abi::tests::a_task_keeps_the_library_member_captured_at_submission",
     "bn_rt::lib/bn_rt::trap_abi::tests::an_explicit_library_member_takes_priority_over_an_implicit_destructor",

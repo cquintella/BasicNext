@@ -149,6 +149,14 @@ EXPORT CLASS ArcHandleBox EXTENDS NativeHandle
     END FUNCTION
 END CLASS
 
+// Calls its action back when it goes.
+EXPORT CLASS Notifier EXTENDS NativeHandle
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    PUBLIC FUNCTION Watch(action AS FUNCTION(n AS INT64) AS VOID) AS VOID OR Error
+    END FUNCTION
+END CLASS
+
 // Members written in BN over native ones the library keeps for itself: a stop
 // names the member the program called.
 EXPORT CLASS Guard

@@ -1027,3 +1027,83 @@ int64_t bn_abi_shapes_describe(const bn_ctx *ctx, const char *name, int64_t weig
     (void)ctx;
     return (int64_t)strlen(name) * 100 + weight * scale;
 }
+
+/* A native object whose destructor calls a BN function back. The records are
+ * those of crates/bn_abi_layout/src/callback.rs. */
+typedef struct {
+    const uint8_t *data;
+    uint32_t length;
+} callback_bytes;
+
+typedef struct {
+    uint32_t kind;
+    uint32_t flags;
+    union {
+        int64_t integer;
+        double floating;
+        uint8_t boolean;
+        callback_bytes bytes;
+        uint64_t handle;
+    } payload;
+} callback_value;
+
+typedef uint32_t (*callback_fn)(void *, const callback_value *, uint32_t, callback_value *, void *);
+typedef void (*callback_drop_fn)(void *);
+
+enum { CALLBACK_INTEGER = 2, NOTIFIED_VALUE = 7 };
+
+typedef struct {
+    callback_fn action;
+    void *context;
+    callback_drop_fn drop_context;
+} notifier;
+
+void bn_abi_shapes_notifier_destroy(void *payload) {
+    notifier *found = (notifier *)payload;
+    if (found == NULL) {
+        return;
+    }
+    if (found->action != NULL) {
+        callback_value argument = {CALLBACK_INTEGER, 0, {NOTIFIED_VALUE}};
+        (void)found->action(found->context, &argument, 1, NULL, NULL);
+    }
+    if (found->drop_context != NULL) {
+        found->drop_context(found->context);
+    }
+    free(found);
+}
+
+uint64_t bn_abi_shapes_notifier_new(const bn_ctx *ctx) {
+    if (!BN_HOST_HAS_SLOT(ctx, arc_register)) {
+        return 0;
+    }
+    notifier *made = (notifier *)calloc(1, sizeof(notifier));
+    if (made == NULL) {
+        return 0;
+    }
+    uint64_t id = ctx->host->arc_register(ctx->host_context, "BNAbiShapes.Notifier", made,
+                                          bn_abi_shapes_notifier_destroy);
+    if (id == 0) {
+        free(made);
+    }
+    return id;
+}
+
+int32_t bn_abi_shapes_notifier_watch(const bn_ctx *ctx, uint64_t handle, callback_fn action,
+                                     void *context, callback_drop_fn drop_context,
+                                     const callback_value *arguments, uint32_t count) {
+    (void)arguments;
+    (void)count;
+    if (!BN_HOST_HAS_SLOT(ctx, arc_resolve)) {
+        return 1;
+    }
+    notifier *found = (notifier *)ctx->host->arc_resolve(ctx->host_context, handle,
+                                                         "BNAbiShapes.Notifier");
+    if (found == NULL) {
+        return 1;
+    }
+    found->action = action;
+    found->context = context;
+    found->drop_context = drop_context;
+    return 0;
+}
