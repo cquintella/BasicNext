@@ -1090,6 +1090,7 @@
     "bn::test/programs::exec_children_end::exec_children_end_with_the_session",
     "bn::test/programs::sandbox_outside::sandbox_refuses_what_is_outside_on_every_platform",
     "bn::test/programs::exec_signal_child::a_signal_restores_the_terminal_and_ends_the_exec_child",
+    "bn::test/programs::exec_signal_child::a_signal_sent_twice_ends_the_exec_child",
     "bn::test/programs::exec_signal_child::a_signal_that_ends_the_interpreter_ends_its_exec_child",
     "bn::test/programs::fs_directories_policy::directory_operations_obey_every_policy_on_both_backends",
     "bn::test/programs::fs_directories_policy::sandbox_is_the_directory_of_the_program_on_every_backend",

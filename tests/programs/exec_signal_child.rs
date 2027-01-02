@@ -182,7 +182,8 @@ fn reset_ending_signals() {
 }
 
 /// Starts a child that writes its pid to `HOST.Args[1]`, and uses the keyboard
-/// before it or, as `HOST.Args[2]` says, after it.
+/// before it or, as `HOST.Args[2]` says, after it. `HOST.Args[3]` tasks also start
+/// programs without a pause.
 const WITH_KEYBOARD: &str = r#"IMPORT HOST.Exec AS Exec
 IMPORT HOST.FileSystem AS FS
 IMPORT HOST.Keyboard AS Keyboard
@@ -195,11 +196,22 @@ FUNCTION Work(path AS STRING) AS INTEGER OR Error
     RETURN 0
 END FUNCTION
 
+FUNCTION Churn() AS INTEGER OR Error
+    LET none AS STRING[0]
+    WHILE TRUE
+        LET result AS Exec.Result OR Error = Exec.Run("true", none)
+    END WHILE
+    RETURN 0
+END FUNCTION
+
 FUNCTION Start() AS VOID
     IF HOST.Args[2] = "keyboard" THEN
         LET first AS BOOLEAN OR Error = Keyboard.KeyAvailable()
     END IF
     LET work AS Task OR Error = ASYNC(Work, HOST.Args[1])
+    FOR i AS INTEGER = 1 TO VAL(HOST.Args[3]) AS INTEGER
+        LET churn AS Task OR Error = ASYNC(Churn)
+    END FOR
     LET waiting AS BOOLEAN = TRUE
     WHILE waiting
         LET found AS BOOLEAN OR Error = FS.Exists(HOST.Args[1])
@@ -213,6 +225,71 @@ FUNCTION Start() AS VOID
     END IF
 END FUNCTION
 "#;
+
+/// Runs `command`, a build of [`WITH_KEYBOARD`], on a terminal and sends it `signal`,
+/// and once more after `again` if it is given: the program ends by it, its child too, and the terminal
+/// is given back.
+fn end_with_keyboard(
+    mut command: Command,
+    pid_file: &Path,
+    (first, churn): (&str, &str),
+    (signal, again): (libc::c_int, Option<Duration>),
+) {
+    let _ = fs::remove_file(pid_file);
+    let (_master, slave) = pty::open_pair();
+    #[allow(unsafe_code, reason = "reset signal dispositions in the child")]
+    // SAFETY: as in `check`.
+    unsafe {
+        command.pre_exec(|| {
+            reset_ending_signals();
+            Ok(())
+        });
+    }
+    let mut program = command
+        .arg(pid_file)
+        .args([first, churn])
+        .stdin(Stdio::from(slave.try_clone().expect("terminal")))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start the program");
+    let started = wait_for(
+        || {
+            fs::read_to_string(pid_file).is_ok_and(|text| text.ends_with('\n'))
+                && !pty::is_canonical_with_echo(&slave)
+        },
+        START_GRACE,
+    );
+    let pid = libc::pid_t::try_from(program.id()).expect("a pid");
+    for gap in [Some(Duration::ZERO), again].into_iter().flatten() {
+        // Shorter than a sleep can be; two signals at once would be one.
+        let sent = Instant::now();
+        while sent.elapsed() < gap {
+            std::hint::spin_loop();
+        }
+        // The `kill` program takes too long between two signals.
+        #[allow(unsafe_code, reason = "send a signal to the program")]
+        // SAFETY: takes two integers; the program is not reaped yet.
+        unsafe {
+            libc::kill(pid, signal)
+        };
+    }
+    let status = program.wait().expect("the program's status");
+    let child = fs::read_to_string(pid_file).unwrap_or_default();
+    let child = child.trim();
+    let child_gone = wait_for(|| !alive(child), END_GRACE);
+    if !child_gone {
+        let _ = Command::new("kill").args(["-KILL", child]).status();
+    }
+    let label = format!("{first} first, signal {signal}, again {again:?}, {command:?}");
+    assert!(started, "{label}: the child or the keyboard never started");
+    assert_eq!(status.signal(), Some(signal), "{label}");
+    assert!(child_gone, "{label}: the child went on");
+    assert!(
+        pty::is_canonical_with_echo(&slave),
+        "{label}: the terminal was not restored"
+    );
+}
 
 /// The keyboard and `HOST.Exec` both act on an ending signal: whichever was used
 /// first, the child ends and the terminal is given back.
@@ -236,48 +313,28 @@ fn a_signal_restores_the_terminal_and_ends_the_exec_child() {
         for signal in [libc::SIGTERM, libc::SIGQUIT] {
             let mut interpreted = bni();
             interpreted.arg("run").arg(&source).arg("--");
-            for mut command in [interpreted, Command::new(&artifact), Command::new(&dynamic)] {
-                let _ = fs::remove_file(&pid_file);
-                let (_master, slave) = pty::open_pair();
-                #[allow(unsafe_code, reason = "reset signal dispositions in the child")]
-                // SAFETY: as in `check`.
-                unsafe {
-                    command.pre_exec(|| {
-                        reset_ending_signals();
-                        Ok(())
-                    });
-                }
-                let mut program = command
-                    .arg(&pid_file)
-                    .arg(first)
-                    .stdin(Stdio::from(slave.try_clone().expect("terminal")))
-                    .stdout(Stdio::null())
-                    .spawn()
-                    .expect("start the program");
-                let started = wait_for(
-                    || {
-                        fs::read_to_string(&pid_file).is_ok_and(|text| text.ends_with('\n'))
-                            && !pty::is_canonical_with_echo(&slave)
-                    },
-                    START_GRACE,
-                );
-                kill(&[&format!("-{signal}"), &program.id().to_string()]);
-                let status = program.wait().expect("the program's status");
-                let child = fs::read_to_string(&pid_file).unwrap_or_default();
-                let child = child.trim();
-                let child_gone = wait_for(|| !alive(child), END_GRACE);
-                if !child_gone {
-                    let _ = Command::new("kill").args(["-KILL", child]).status();
-                }
-                let label = format!("{first} first, signal {signal}, {command:?}");
-                assert!(started, "{label}: the child or the keyboard never started");
-                assert_eq!(status.signal(), Some(signal), "{label}");
-                assert!(child_gone, "{label}: the child went on");
-                assert!(
-                    pty::is_canonical_with_echo(&slave),
-                    "{label}: the terminal was not restored"
-                );
+            for command in [interpreted, Command::new(&artifact), Command::new(&dynamic)] {
+                end_with_keyboard(command, &pid_file, (first, "0"), (signal, None));
             }
+        }
+    }
+}
+
+/// The same signal again, while the first one is being acted on or waits for a
+/// child that is being started, ends the children too.
+#[test]
+fn a_signal_sent_twice_ends_the_exec_child() {
+    const ROUNDS: u64 = 20;
+    let directory = TestDir::new("exec-signal-twice").expect("directory");
+    let source = directory.join("main.bn");
+    fs::write(&source, WITH_KEYBOARD).expect("source");
+    let artifact = compile_native(&source, &directory);
+    let pid_file = directory.join("child.pid");
+    for round in 0..ROUNDS {
+        let again = Some(Duration::from_micros(15 * (round + 1)));
+        for first in ["keyboard", "exec"] {
+            let command = Command::new(&artifact);
+            end_with_keyboard(command, &pid_file, (first, "2"), (libc::SIGTERM, again));
         }
     }
 }

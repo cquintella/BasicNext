@@ -98,6 +98,7 @@ fn focus(set: bool) -> InputRecord {
 }
 
 #[test]
+#[ignore = "other processes of the same console take the records; needs a console of its own"]
 fn console_records_reach_the_decoder() {
     let console = ConsoleInput::open();
     let a = u16::from(b'a');

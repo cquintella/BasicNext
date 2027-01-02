@@ -204,7 +204,9 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
     // Written before the transition: a stop handler reads it only after it
     // sees `TERMINATING`, so it can never find the state final and this slot
     // still empty.
-    let _ = DEFERRED_TERMINATION.compare_exchange(0, sig, Ordering::AcqRel, Ordering::Acquire);
+    let recorded = DEFERRED_TERMINATION
+        .compare_exchange(0, sig, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
     let left = transition_from(&[ACTIVE, RESTORING, SUSPENDED, RESUMING], TERMINATING);
     if matches!(left, Some(SUSPENDED | RESUMING)) {
         // A stop handler holds the terminal and may still re-apply keyboard
@@ -212,11 +214,15 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
         // `TERMINATING`, so this thread leaves both to it.
         return;
     }
-    // No stop handler will raise it: this thread does.
-    let _ = DEFERRED_TERMINATION.compare_exchange(sig, 0, Ordering::AcqRel, Ordering::Acquire);
+    // No stop handler will raise it: this thread does. The mark of another signal
+    // is not this thread's to take back.
+    if recorded {
+        let _ = DEFERRED_TERMINATION.compare_exchange(sig, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
     if left.is_none() && DEFERRED_TERMINATION.load(Ordering::Acquire) != 0 {
-        // Another termination signal is already deferred to a stop handler,
-        // which restores the terminal and ends the process.
+        // Another termination signal is being acted on, by its own thread or by
+        // the stop handler it is deferred to, which restores the terminal and
+        // ends the process.
         return;
     }
     if left.is_some() {
@@ -317,7 +323,8 @@ pub(super) fn publish(original: libc::termios, keyboard: libc::termios) {
         // First, so that `HOST.Exec` used later does not install over these.
         bn_os_process::install_end_of_children();
         for sig in TERMINATION_SIGNALS {
-            install_if_default(sig, handle_termination_signal, libc::SA_RESETHAND);
+            // It stays installed, so a second signal ends the children too.
+            install_if_default(sig, handle_termination_signal, 0);
         }
         install_if_default(libc::SIGTSTP, handle_stop_signal, libc::SA_RESTART);
     });

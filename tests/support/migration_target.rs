@@ -57,6 +57,7 @@ pub fn assert_matches_ledger(target: &str) {
         "bn::test/programs::closed_pipe::a_write_to_a_pipe_without_reader_is_an_error_under_bnc",
         "bn::test/programs::closed_pipe::a_write_to_a_pipe_without_reader_is_an_error_under_bni",
         "bn::test/programs::exec_signal_child::a_signal_restores_the_terminal_and_ends_the_exec_child",
+        "bn::test/programs::exec_signal_child::a_signal_sent_twice_ends_the_exec_child",
         "bn::test/programs::exec_signal_child::a_signal_that_ends_a_compiled_program_ends_its_exec_child",
         "bn::test/programs::exec_signal_child::a_signal_that_ends_the_interpreter_ends_its_exec_child",
         "bn::test/programs::host_handle_release::a_compiled_loop_of_exec_runs_keeps_memory_flat",
