@@ -31,7 +31,7 @@ pub(crate) fn eval_json_error(
     phase: &str,
     exit_code: u8,
 ) -> ExitCode {
-    println!(
+    bn_cli::output_line!(
         "{}",
         serde_json::json!({
             "schema_version": 1, "ok": false, "exit_code": exit_code,
@@ -100,7 +100,7 @@ pub fn run_loaded(
                     ))
                 })
                 .collect::<Vec<_>>();
-            println!(
+            bn_cli::output_line!(
                 "{}",
                 serde_json::json!({
                     "schema_version": 1,
@@ -124,7 +124,7 @@ pub fn run_loaded(
         );
     }
     if options.verbosity > 1 {
-        print!("{}", tokens_text(tokens));
+        bn_cli::output::write_output(&tokens_text(tokens));
     }
     let executable = fs::canonicalize(&options.path)
         .map_or_else(|_| options.path.clone(), |path| path.display().to_string());
@@ -134,7 +134,7 @@ pub fn run_loaded(
         let level = options.warning_policy.level(DiagId::EVAL_START_PROMOTED);
         if level == Level::Error {
             if options.output_format == OutputFormat::Json {
-                println!(
+                bn_cli::output_line!(
                     "{}",
                     serde_json::json!({
                         "schema_version": 1, "ok": false, "exit_code": 1,
@@ -143,12 +143,12 @@ pub fn run_loaded(
                     })
                 );
             } else {
-                eprintln!("{}", render_diagnostic(promotion, source, options));
+                bn_cli::error_line!("{}", render_diagnostic(promotion, source, options));
             }
             return language_error();
         }
         if level == Level::Warn && options.output_format == OutputFormat::Text {
-            eprintln!("{}", render_diagnostic(promotion, source, options));
+            bn_cli::error_line!("{}", render_diagnostic(promotion, source, options));
         }
     }
     let host = match program_env(options, interpreter, arguments, frontend) {
@@ -165,7 +165,7 @@ pub fn run_loaded(
             return eval_json_error(code, message, phase, 2);
         }
         Err(refusal) => {
-            eprintln!("{refusal}");
+            bn_cli::error_line!("{refusal}");
             return tool_error();
         }
     };
@@ -190,7 +190,7 @@ pub fn run_loaded(
                 };
                 match bn_runtime_instrumentation::TracerConsumer::to_file(&path, &options.path) {
                     Ok(consumer) => em.add_consumer(Box::new(consumer)),
-                    Err(err) => eprintln!(
+                    Err(err) => bn_cli::error_line!(
                         "{}",
                         bn_catalog::fill(
                             "cli",
@@ -270,17 +270,17 @@ pub fn run_loaded(
             "stderr": "",
             "diagnostics": diagnostics,
         });
-        println!("{envelope}");
+        bn_cli::output_line!("{envelope}");
         if let (Some(format), Some(stats)) = (interpreter.profile, &profiler_stats) {
             let stats_map = stats
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match format {
                 crate::options::ProfileFormat::Table => {
-                    eprintln!("{}", bn_runtime_instrumentation::render_table(&stats_map));
+                    bn_cli::error_line!("{}", bn_runtime_instrumentation::render_table(&stats_map));
                 }
                 crate::options::ProfileFormat::Json => {
-                    eprintln!("{}", bn_runtime_instrumentation::render_json(&stats_map));
+                    bn_cli::error_line!("{}", bn_runtime_instrumentation::render_json(&stats_map));
                 }
             }
         }
@@ -308,7 +308,7 @@ pub fn run_loaded(
             Ok(_) if bn_rt::report_lost_output() => ExitCode::FAILURE,
             Ok(code) => ExitCode::from(code),
             Err(diagnostic) => {
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
                 );
@@ -321,10 +321,10 @@ pub fn run_loaded(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match format {
                 crate::options::ProfileFormat::Table => {
-                    eprintln!("{}", bn_runtime_instrumentation::render_table(&stats_map));
+                    bn_cli::error_line!("{}", bn_runtime_instrumentation::render_table(&stats_map));
                 }
                 crate::options::ProfileFormat::Json => {
-                    println!("{}", bn_runtime_instrumentation::render_json(&stats_map));
+                    bn_cli::output_line!("{}", bn_runtime_instrumentation::render_json(&stats_map));
                 }
             }
         }
@@ -355,7 +355,7 @@ impl<R: BufRead> BufRead for JupyterInput<R> {
 
     fn read_line(&mut self, line: &mut String) -> io::Result<usize> {
         if self.notify {
-            eprintln!("\u{001e}BN_INPUT_REQUEST");
+            bn_cli::error_line!("\u{001e}BN_INPUT_REQUEST");
         }
         self.input.read_line(line)
     }

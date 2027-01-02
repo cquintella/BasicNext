@@ -71,17 +71,12 @@ pub const ABI_LAYOUT_METRICS: &[AbiLayoutMetric] = &[
         "bn_host_v1.console_flush",
         offset_of!(bn_host_v1, console_flush),
     ),
-    metric(
-        "bn_host_v1.file_open_append",
-        offset_of!(bn_host_v1, file_open_append),
-    ),
     metric("bn_host_v1.file_write", offset_of!(bn_host_v1, file_write)),
     metric("bn_host_v1.file_close", offset_of!(bn_host_v1, file_close)),
     metric(
         "bn_host_v1.timestamp_ms",
         offset_of!(bn_host_v1, timestamp_ms),
     ),
-    metric("bn_host_v1.invoke", offset_of!(bn_host_v1, invoke)),
     metric(
         "bn_host_v1.arc_register",
         offset_of!(bn_host_v1, arc_register),

@@ -73,7 +73,7 @@ More information: {BOOK_URL}
 }
 
 fn help(version: &str) -> ExitCode {
-    println!("{}", help_text(version));
+    bn_cli::output_line!("{}", help_text(version));
     ExitCode::SUCCESS
 }
 
@@ -81,7 +81,7 @@ fn protocol(name: &str, result: Result<ExitCode, String>) -> ExitCode {
     match result {
         Ok(status) => status,
         Err(message) => {
-            eprintln!("error[{name}]: {message}");
+            bn_cli::error_line!("error[{name}]: {message}");
             tool_error()
         }
     }
@@ -98,7 +98,7 @@ pub fn main(version: &'static str, arguments: Vec<String>, protocols: Protocols)
     bn_interp::spawn_program_thread("bni", move || command(version, arguments, protocols))
         .map_or_else(
             |error| {
-                eprintln!("error: cannot start the interpreter thread: {error}");
+                bn_cli::error_line!("error: cannot start the interpreter thread: {error}");
                 tool_error()
             },
             // A panic keeps its message and exit status, as on the main thread.
@@ -117,7 +117,7 @@ fn command(version: &str, mut raw_args: Vec<String>, protocols: Protocols) -> Ex
     match first.as_str() {
         "-h" | "--help" => return help(version),
         "-V" | "--version" => {
-            println!("{version}");
+            bn_cli::output_line!("{version}");
             return ExitCode::SUCCESS;
         }
         "eval" => return eval(raw_args[1..].to_vec()),

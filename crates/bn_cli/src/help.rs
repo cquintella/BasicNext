@@ -37,7 +37,7 @@ pub const BOOK_URL: &str = "https://github.com/cquintella/basicnext-book";
 /// Prints the one-line usage to stderr and returns the tool-error exit code.
 #[must_use]
 pub fn usage(line: &str) -> ExitCode {
-    eprintln!("{line}");
+    crate::error_line!("{line}");
     tool_error()
 }
 
@@ -48,14 +48,14 @@ pub fn usage(line: &str) -> ExitCode {
 #[must_use]
 pub fn option_error(message: &str, help: &str) -> ExitCode {
     if let Some(message) = message.strip_prefix("CONFIG_INVALID: ") {
-        eprintln!(
+        crate::error_line!(
             "{}",
             bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
         );
     } else {
-        eprintln!("error: {message}");
+        crate::error_line!("error: {message}");
     }
-    eprint!("{help}");
+    crate::output::write_error(help, false);
     tool_error()
 }
 

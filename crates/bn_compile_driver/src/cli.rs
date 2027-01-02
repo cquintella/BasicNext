@@ -34,7 +34,7 @@ fn help_text(version: &str) -> String {
 }
 
 fn help(version: &str) -> ExitCode {
-    println!("{}", help_text(version));
+    bn_cli::output_line!("{}", help_text(version));
     ExitCode::SUCCESS
 }
 
@@ -46,7 +46,7 @@ pub fn main(version: &str, arguments: Vec<String>) -> ExitCode {
         None => return bn_cli::help::usage(USAGE),
         Some("-h" | "--help") => return help(version),
         Some("-V" | "--version") => {
-            println!("{version}");
+            bn_cli::output_line!("{version}");
             return ExitCode::SUCCESS;
         }
         Some(_) => {}

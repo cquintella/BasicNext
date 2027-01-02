@@ -11,6 +11,7 @@ option.format.eval_only = --format is available only with bni eval
 option.session.requires_json = --session requires --format json
 option.session.conflicting_source = bni eval --session cannot be combined with SOURCE or --stdin
 option.sandbox.no_filesystem = --sandbox cannot be combined with --no-filesystem
+msg.output_failed = error: cannot write standard output: {error}
 option.output.lex_only = -o writes the token stream of bni lex
 option.trace_events.expects = --trace-events expects a file path
 option.profile.expects = --profile expects table or json

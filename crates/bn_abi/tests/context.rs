@@ -44,10 +44,6 @@ extern "C" fn console_flush(_host: *mut c_void) -> i32 {
     BN_OK
 }
 
-extern "C" fn file_open_append(_host: *mut c_void, _path: *const c_char, _file: *mut u64) -> i32 {
-    BN_OK
-}
-
 extern "C" fn file_write(_host: *mut c_void, _file: u64, _bytes: *const u8, _length: i64) -> i32 {
     BN_OK
 }
@@ -58,15 +54,6 @@ extern "C" fn file_close(_host: *mut c_void, _file: u64) -> i32 {
 
 extern "C" fn timestamp_ms(_host: *mut c_void) -> i64 {
     0
-}
-
-extern "C" fn invoke(
-    _host: *mut c_void,
-    _callback: u64,
-    _arguments: *const u64,
-    _count: i64,
-) -> i32 {
-    BN_OK
 }
 
 extern "C" fn arc_register(
@@ -198,11 +185,9 @@ fn host_table() -> bn_host_v1 {
         allows,
         console_write,
         console_flush,
-        file_open_append,
         file_write,
         file_close,
         timestamp_ms,
-        invoke,
         arc_register,
         arc_resolve,
         arc_retain,
@@ -338,11 +323,7 @@ fn c_records_keep_declaration_order() {
         "bn_host_v1 fields follow the C record"
     );
     assert!(
-        offset_of!(bn_host_v1, console_flush) < offset_of!(bn_host_v1, file_open_append),
-        "bn_host_v1 fields follow the C record"
-    );
-    assert!(
-        offset_of!(bn_host_v1, file_open_append) < offset_of!(bn_host_v1, file_write),
+        offset_of!(bn_host_v1, console_flush) < offset_of!(bn_host_v1, file_write),
         "bn_host_v1 fields follow the C record"
     );
     assert!(
@@ -354,7 +335,7 @@ fn c_records_keep_declaration_order() {
         "bn_host_v1 fields follow the C record"
     );
     assert!(
-        offset_of!(bn_host_v1, timestamp_ms) < offset_of!(bn_host_v1, invoke),
+        offset_of!(bn_host_v1, timestamp_ms) < offset_of!(bn_host_v1, arc_register),
         "bn_host_v1 fields follow the C record"
     );
     assert_eq!(offset_of!(bn_report, code), 0, "code is the first field");

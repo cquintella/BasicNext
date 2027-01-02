@@ -60,12 +60,15 @@ fn generate_header(source: &str) -> String {
         write_header(&mut header, format_args!("}} {};\n\n", record.name));
     }
     header.push_str(
-        "#define BN_HOST_SLOT_END(field) \\\n\
+        "/* Whether a host of ABI version `host` serves a library built for `library`. */\n\
+         #define BN_ABI_SERVED_BY(host, library) \\\n\
+         \x20   ((library) == (host) || ((library) >= 1u && (library) <= (host)))\n\
+         #define BN_HOST_SLOT_END(field) \\\n\
          \x20   ((uint32_t)(offsetof(bn_host_v1, field) + sizeof(((const bn_host_v1 *)0)->field)))\n\
          #define BN_HOST_HAS_SLOT(ctx, field) \\\n\
-         \x20   ((ctx) != NULL && (ctx)->abi_version == BN_ABI_VERSION && \\\n\
+         \x20   ((ctx) != NULL && BN_ABI_SERVED_BY((ctx)->abi_version, BN_ABI_VERSION) && \\\n\
          \x20    (ctx)->size >= (uint32_t)sizeof(bn_ctx) && (ctx)->host != NULL && \\\n\
-         \x20    (ctx)->host->abi_version == BN_ABI_VERSION && \\\n\
+         \x20    BN_ABI_SERVED_BY((ctx)->host->abi_version, BN_ABI_VERSION) && \\\n\
          \x20    (ctx)->host->size >= BN_HOST_SLOT_END(field) && (ctx)->host->field != NULL)\n\n",
     );
     for function in &functions {

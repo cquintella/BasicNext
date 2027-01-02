@@ -110,7 +110,7 @@ impl ProcessLog {
             return false;
         };
         if let Err(error) = self.write_to(target) {
-            eprintln!(
+            crate::error_line!(
                 "{}",
                 crate::diagnostics::tool_diagnostic(
                     bn_diag::DiagId::PROCESS_LOG_WRITE,

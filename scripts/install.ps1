@@ -18,6 +18,7 @@
         <Prefix>\share\bn\diagnostics\en-US\*.ftl diagnostics catalog (optional;
                                                   an identical catalog is embedded)
         <Prefix>\share\bn\licenses\*.txt           licenses of the packages inside them
+        <Prefix>\share\bn\include\bn_abi.h         C header for native libraries
 
     With the standard libraries (BNMath, BNWeb and the others), which have
     releases of their own:
@@ -565,6 +566,16 @@ Get-ChildItem (Join-Path $repoRoot 'share\bn\licenses') -Filter '*.txt' -File -E
     Record-Installed $dest
 }
 
+# The C header that native libraries are built with.
+$header = Join-Path $repoRoot 'share\bn\include\bn_abi.h'
+if (Test-Path -LiteralPath $header -PathType Leaf) {
+    $includeDir = Join-Path $Prefix 'share\bn\include'
+    New-Item -ItemType Directory -Force -Path $includeDir | Out-Null
+    $dest = Join-Path $includeDir 'bn_abi.h'
+    Copy-Item $header $dest -Force
+    Record-Installed $dest
+}
+
 if ($BnstdPackage) { Install-BnstdPackage $BnstdPackage }
 
 Write-Log "==> Installed:"
@@ -635,6 +646,7 @@ foreach ($d in @(
         $diagDir,
         (Join-Path $Prefix 'share\bn\lib'),
         (Join-Path $Prefix 'share\bn\licenses'),
+        (Join-Path $Prefix 'share\bn\include'),
         (Join-Path $Prefix 'share\bn'),
         (Join-Path $Prefix "lib\$BnstdTarget")
     )) {

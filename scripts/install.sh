@@ -15,6 +15,7 @@
 #   $PREFIX/share/bn/diagnostics/en-US/*.ftl    diagnostics catalog (optional;
 #                                               an identical catalog is embedded)
 #   $PREFIX/share/bn/licenses/*.txt              licenses of the packages inside them
+#   $PREFIX/share/bn/include/bn_abi.h         C header for native libraries
 #   $PREFIX/share/man/man1/{bni,bnc,bnr}.1      Unix manual pages
 #
 # With the standard libraries (BNMath, BNWeb and the others), which have
@@ -646,6 +647,14 @@ for text in "$repo_root/share/bn/licenses/"*.txt; do
   record "$PREFIX/share/bn/licenses/$(basename "$text")"
 done
 
+# The C header that native libraries are built with.
+header="$repo_root/share/bn/include/bn_abi.h"
+if [[ -f "$header" && ! -L "$header" ]]; then
+  $SUDO install -d "$PREFIX/share/bn/include"
+  $SUDO install -m 0644 "$header" "$PREFIX/share/bn/include/bn_abi.h"
+  record "$PREFIX/share/bn/include/bn_abi.h"
+fi
+
 # Man pages (whichever this tree has: bni.1/bnc.1/bnr.1 in 0.6, bn.1 in 0.5). They
 # live in man/ from 0.6.2 and in docs/man/ in older release tarballs.
 for page in bni bnc bnr bn; do
@@ -727,6 +736,7 @@ EOS
   printf 'rm -f %q\n' "$INSTALLED_MANIFEST"
   printf 'for d in'
   printf ' %q' "$moddir" "$PREFIX/share/bn/modules" "$diagdir" "$PREFIX/share/bn/lib" "$PREFIX/share/bn/licenses" \
+    "$PREFIX/share/bn/include" \
     "$PREFIX/share/bn" "$mandir" "$PREFIX/lib/"{macos,linux}-{x86_64,aarch64}
   printf '; do\n'
   cat <<'EOS'

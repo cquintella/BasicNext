@@ -46,6 +46,8 @@ mod binding_carried;
 mod bnmath_angles;
 #[path = "programs/cli_snapshots.rs"]
 mod cli_snapshots;
+#[path = "programs/closed_diagnostics.rs"]
+mod closed_diagnostics;
 #[path = "programs/closed_pipe.rs"]
 mod closed_pipe;
 #[path = "programs/compiler_parity.rs"]

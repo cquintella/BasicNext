@@ -3,7 +3,7 @@
 
 use std::{
     fmt, fs,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write as _},
     process::ExitCode,
 };
 
@@ -61,10 +61,57 @@ pub(crate) fn colorize(text: &str, color: Color) -> String {
     }
 }
 
+/// Writes a diagnostic line to standard error. Nobody may be reading it, and
+/// the exit status tells the outcome, so a failed write is not an error.
+#[macro_export]
+macro_rules! error_line {
+    ($($argument:tt)*) => {
+        $crate::output::write_error(&format!($($argument)*), true)
+    };
+}
+
+/// Writes a line that the command was asked for to standard output
+/// ([`output::write_output`]($crate::output::write_output)).
+#[macro_export]
+macro_rules! output_line {
+    ($($argument:tt)*) => {
+        $crate::output::write_output(&(format!($($argument)*) + "\n"))
+    };
+}
+
+/// Writes `text` to standard error, and a line end when `ends_line`; a failed
+/// write is ignored ([`error_line!`]).
+pub fn write_error(text: &str, ends_line: bool) {
+    let end = if ends_line { "\n" } else { "" };
+    let mut stream = io::stderr().lock();
+    let _ = write!(stream, "{text}{end}").and_then(|()| stream.flush());
+}
+
+/// Writes `text`, the output the command was asked for, to standard output.
+/// When it cannot be written the command has failed: the process ends with
+/// [`TOOL_ERROR_STATUS`].
+#[expect(
+    clippy::exit,
+    reason = "a command whose output is lost has nothing left to do"
+)]
+pub fn write_output(text: &str) {
+    let mut stream = io::stdout().lock();
+    if let Err(error) = stream
+        .write_all(text.as_bytes())
+        .and_then(|()| stream.flush())
+    {
+        error_line!(
+            "{}",
+            bn_catalog::fill("cli", "msg.output_failed", &[("error", &error)])
+        );
+        std::process::exit(i32::from(TOOL_ERROR_STATUS));
+    }
+}
+
 /// Prints a pipeline-stage message to stderr when `verbosity >= level`.
 pub fn log(verbosity: u8, level: u8, message: impl fmt::Display) {
     if verbosity >= level {
-        eprintln!("[bn] {message}");
+        crate::error_line!("[bn] {message}");
     }
 }
 
@@ -98,12 +145,12 @@ pub fn emit_output(output: String, path: Option<&str>) -> ExitCode {
         return match fs::write(path, output) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                eprintln!("error: cannot write {path}: {error}");
+                crate::error_line!("error: cannot write {path}: {error}");
                 tool_error()
             }
         };
     }
-    print!("{output}");
+    write_output(&output);
     ExitCode::SUCCESS
 }
 

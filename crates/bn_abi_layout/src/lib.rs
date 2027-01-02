@@ -78,6 +78,14 @@ pub const BN_FILE_OPEN_APPEND: i32 = 2;
 /// The ABI version this crate serves. Version 0 may still change.
 pub const ABI_VERSION: u32 = 0;
 
+/// Whether a host of ABI version `host` serves a library built for `library`:
+/// every version from 1 up to its own, for later versions only append fields.
+/// Version 0 is not stable, so only a host of version 0 serves it.
+#[must_use]
+pub const fn abi_served_by(host: u32, library: u32) -> bool {
+    library == host || (library >= 1 && library <= host)
+}
+
 /// `bn_report_set` wrote the report.
 pub const BN_OK: i32 = 0;
 
@@ -164,9 +172,6 @@ pub type BnConsoleWrite = extern "C" fn(*mut c_void, *const u8, i64) -> i32;
 /// Flushes the program's console.
 pub type BnConsoleFlush = extern "C" fn(*mut c_void) -> i32;
 
-/// Opens `path` for append and writes the file handle.
-pub type BnFileOpenAppend = extern "C" fn(*mut c_void, *const c_char, *mut u64) -> i32;
-
 /// Writes `length` bytes to `file`.
 pub type BnFileWrite = extern "C" fn(*mut c_void, u64, *const u8, i64) -> i32;
 
@@ -175,10 +180,6 @@ pub type BnFileClose = extern "C" fn(*mut c_void, u64) -> i32;
 
 /// Milliseconds since the Unix epoch.
 pub type BnTimestampMs = extern "C" fn(*mut c_void) -> i64;
-
-/// Calls a Basic Next function. The slot is part of version 0; this bucket
-/// does not implement it.
-pub type BnInvoke = extern "C" fn(*mut c_void, u64, *const u64, i64) -> i32;
 
 /// Destructor for a library object registered in the core ARC.
 pub type BnLibraryDestructor = extern "C" fn(*mut c_void);
@@ -386,11 +387,9 @@ pub struct bn_host_v1 {
     pub allows: BnAllows,
     pub console_write: BnConsoleWrite,
     pub console_flush: BnConsoleFlush,
-    pub file_open_append: BnFileOpenAppend,
     pub file_write: BnFileWrite,
     pub file_close: BnFileClose,
     pub timestamp_ms: BnTimestampMs,
-    pub invoke: BnInvoke,
     pub arc_register: BnArcRegister,
     pub arc_resolve: BnArcResolve,
     pub arc_retain: BnArcRetain,
@@ -418,7 +417,7 @@ pub struct bn_host_v1 {
 /// `host_size` serves [`ABI_VERSION`] and contains a slot ending at `slot_end`.
 #[must_use]
 pub const fn host_table_has_slot(host_abi_version: u32, host_size: u32, slot_end: usize) -> bool {
-    host_abi_version == ABI_VERSION && (host_size as usize) >= slot_end
+    abi_served_by(host_abi_version, ABI_VERSION) && (host_size as usize) >= slot_end
 }
 
 /// Borrowed for one library call. A library does not keep any pointer into it.
@@ -462,11 +461,9 @@ impl bn_host_v1 {
         allows: BnAllows,
         console_write: BnConsoleWrite,
         console_flush: BnConsoleFlush,
-        file_open_append: BnFileOpenAppend,
         file_write: BnFileWrite,
         file_close: BnFileClose,
         timestamp_ms: BnTimestampMs,
-        invoke: BnInvoke,
         arc_register: BnArcRegister,
         arc_resolve: BnArcResolve,
         arc_retain: BnArcRetain,
@@ -495,11 +492,9 @@ impl bn_host_v1 {
             allows,
             console_write,
             console_flush,
-            file_open_append,
             file_write,
             file_close,
             timestamp_ms,
-            invoke,
             arc_register,
             arc_resolve,
             arc_retain,

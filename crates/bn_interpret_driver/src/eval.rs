@@ -247,7 +247,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         Ok(value) => value,
         Err(message) => {
             if json_requested {
-                println!(
+                bn_cli::output_line!(
                     "{}",
                     serde_json::json!({
                         "schema_version": 1,
@@ -268,7 +268,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
                     })
                 );
             } else {
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
                 );
@@ -280,7 +280,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         if !json_requested {
             let message = bn_catalog::text("cli", "option.session.requires_json");
             let code = bn_diag::DiagId::CONFIG_INVALID.code();
-            eprintln!("{code}: {message}");
+            bn_cli::error_line!("{code}: {message}");
             return tool_error();
         }
         let virtual_path = env::current_dir()
@@ -324,7 +324,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         Ok(options) => options,
         Err(message) => {
             if json_requested {
-                println!(
+                bn_cli::output_line!(
                     "{}",
                     serde_json::json!({
                         "schema_version": 1,
@@ -345,7 +345,7 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
                     })
                 );
             } else {
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     bn_catalog::fill("config", "policy.config_invalid", &[("error", &message)])
                 );
@@ -443,9 +443,9 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
                     "stderr": "",
                     "diagnostics": [diagnostic_json(&diagnostic, &source, &options, "lexical", None)],
                 });
-                println!("{envelope}");
+                bn_cli::output_line!("{envelope}");
             } else {
-                eprintln!("{}", render_diagnostic(&diagnostic, &source, &options));
+                bn_cli::error_line!("{}", render_diagnostic(&diagnostic, &source, &options));
             }
             return language_error();
         }

@@ -274,9 +274,9 @@ pub(crate) fn emit_frontend_error(
             "stderr": "",
             "diagnostics": [diagnostic_json(diagnostic, source, options, phase, graph)],
         });
-        println!("{envelope}");
+        crate::output_line!("{envelope}");
     } else {
-        eprintln!("{}", present_diagnostic(diagnostic, source, graph, options));
+        crate::error_line!("{}", present_diagnostic(diagnostic, source, graph, options));
     }
     language_error()
 }
@@ -298,7 +298,7 @@ pub fn emit_frontend_warnings(frontend: &Prepared, source: &SourceFile, options:
             continue;
         }
         let Some(id) = DiagId::from_code(warning.diagnostic.code) else {
-            eprintln!(
+            crate::error_line!(
                 "{}",
                 render_diagnostic(&warning.diagnostic, source, options)
             );
@@ -307,7 +307,7 @@ pub fn emit_frontend_warnings(frontend: &Prepared, source: &SourceFile, options:
         };
         let level = options.warning_policy.level(id);
         let Some(module) = frontend.graph.modules.get(module_index(warning.module.0)) else {
-            eprintln!("error: warning refers to a missing module");
+            crate::error_line!("error: warning refers to a missing module");
             fatal = true;
             continue;
         };
@@ -318,7 +318,7 @@ pub fn emit_frontend_warnings(frontend: &Prepared, source: &SourceFile, options:
             options,
         );
         if !rendered.is_empty() {
-            eprintln!("{rendered}");
+            crate::error_line!("{rendered}");
         }
         fatal |= level == Level::Error;
     }

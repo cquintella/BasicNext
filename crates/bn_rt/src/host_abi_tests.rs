@@ -115,9 +115,10 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
     );
     let mut handle = 0u64;
     assert_eq!(
-        (super::PROGRAM_HOST.file_open_append)(
+        (super::PROGRAM_HOST.file_open)(
             std::ptr::null_mut(),
             text.as_ptr(),
+            bn_abi::BN_FILE_OPEN_APPEND,
             &raw mut handle
         ),
         BN_OK,
@@ -137,9 +138,10 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
         ),
         crate::policy::POLICY_OK
     );
-    let status = (super::PROGRAM_HOST.file_open_append)(
+    let status = (super::PROGRAM_HOST.file_open)(
         std::ptr::null_mut(),
         text.as_ptr(),
+        bn_abi::BN_FILE_OPEN_APPEND,
         &raw mut handle,
     );
     let created = path.exists();
@@ -162,9 +164,10 @@ fn file_open_refuses_when_filesystem_is_outside_the_ceiling() {
         .join(format!("bn-abi-missing-dir-{}", std::process::id()))
         .join("missing.log");
     let missing_text = CString::new(missing_dir.to_string_lossy().as_bytes()).expect("path");
-    let missing_status = (super::PROGRAM_HOST.file_open_append)(
+    let missing_status = (super::PROGRAM_HOST.file_open)(
         std::ptr::null_mut(),
         missing_text.as_ptr(),
+        bn_abi::BN_FILE_OPEN_APPEND,
         &raw mut handle,
     );
     assert_ne!(missing_status, BN_OK);

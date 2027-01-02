@@ -21,6 +21,7 @@ use std::{
 use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
 use bn_core_config::LibraryDirectories;
 pub use bn_core_fs::FsEntryPolicy;
+use bn_native_loader::LibraryOrigin;
 
 use bn_capability::CapabilitySet;
 pub(crate) use bn_capability::{
@@ -342,6 +343,7 @@ pub struct Policy {
     config_path: Option<PathBuf>,
     registry_write_enabled: bool,
     libraries: LibraryDirectories,
+    library_origin: LibraryOrigin,
     /// `--ffi-path` directories, searched before the configured ones.
     ffi_option_paths: Vec<PathBuf>,
     /// Of an interpreted program with a file: the directory of that file.
@@ -363,6 +365,7 @@ impl Policy {
             config_path: None,
             registry_write_enabled: false,
             libraries: LibraryDirectories::none(),
+            library_origin: LibraryOrigin::HomeAndConfigured,
             ffi_option_paths: Vec::new(),
             program_directory: None,
         }
@@ -460,6 +463,18 @@ impl Policy {
         if bytes < self.exec_capture_limit {
             self.exec_capture_limit = bytes;
         }
+    }
+
+    /// `--sandbox`: files under `fs`, native libraries of the native home.
+    pub fn sandbox(&mut self, fs: FsPolicy) {
+        let read_only = self.fs.read_only || fs.read_only;
+        self.fs = FsPolicy { read_only, ..fs };
+        self.library_origin = LibraryOrigin::HomeOnly;
+    }
+
+    #[must_use]
+    pub const fn library_origin(&self) -> LibraryOrigin {
+        self.library_origin
     }
 
     /// Validated native library roots configured by `host.libraries.native_roots`.
@@ -640,10 +655,10 @@ pub fn allows_path(path: &Path, write: bool) -> bool {
     current().fs().allows_path(path, write)
 }
 
-/// Validated `host.libraries.native_roots` directories of the live policy.
+/// A copy of the live policy.
 #[must_use]
-pub fn native_roots() -> Vec<PathBuf> {
-    current().libraries.native_roots().to_vec()
+pub fn live() -> Policy {
+    current().clone()
 }
 
 /// Runs `f` against the effective filesystem policy.
@@ -712,11 +727,7 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
     crate::ffi_boundary_abi::guarded(POLICY_INVALID, || {
-        let mut guard = current_mut();
-        guard.fs = FsPolicy {
-            read_only: guard.fs.read_only,
-            ..FsPolicy::denied()
-        };
+        current_mut().sandbox(FsPolicy::denied());
         POLICY_OK
     })
 }
@@ -749,8 +760,7 @@ fn path_text(path: *const c_char) -> Option<String> {
 }
 
 /// Narrows the effective policy below the artifact ceiling, as a host that
-/// denies more would (tests only: no compiled program narrows it, and the
-/// unused `bn_rt_policy_restrict` export was removed).
+/// denies more would (no compiled program does).
 #[cfg(test)]
 pub(crate) fn restrict_for_tests(mask: u64) {
     current_mut().restrict(mask);
