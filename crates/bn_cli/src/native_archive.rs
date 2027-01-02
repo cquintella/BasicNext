@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use bn_diag::{DiagId, Diagnostic, Label, LabelStyle};
 use bn_ir::binding::{
@@ -17,13 +18,16 @@ use bn_ir::binding::{
 };
 use bn_ir::callee::{Callee, CalleeTable};
 use bn_ir::{Constant, Instruction};
+use bn_native_loader::LoadRefusal;
 use bn_native_loader::object_file::{normalize_macho_symbol, read_u32_le, relocatable_symbol};
 use bn_source::Span;
 
 use crate::frontend::Frontend;
 use crate::options::Options;
+use crate::output::tool_error;
 use crate::static_library::{
-    ArchiveSearch, archive_file_name, search_library_archive, stage_archive_file,
+    ArchiveSearch, archive_file_name, search_library_archive, search_toolchain_archive,
+    stage_archive_file,
 };
 
 #[cfg(debug_assertions)]
@@ -272,6 +276,10 @@ pub enum PreparedArchive {
 ///
 /// # Errors
 ///
+/// Under `--sandbox` only the archives of the toolchain are searched.
+///
+/// # Errors
+///
 /// Returns `BINDING_INVALID` when a used native archive is present and cannot
 /// be staged or lacks a required symbol or disagrees on ABI version or
 /// interface hash.
@@ -307,12 +315,16 @@ pub fn prepare_used_native_archives(
             }
             continue;
         }
-        let search = search_library_archive(
-            &table.archive,
-            &options.library_paths,
-            prefer_release,
-            WORKSPACE_CRATE_DIR,
-        );
+        let search = if options.sandbox {
+            search_toolchain_archive(&table.archive, prefer_release, WORKSPACE_CRATE_DIR)
+        } else {
+            search_library_archive(
+                &table.archive,
+                &options.library_paths,
+                prefer_release,
+                WORKSPACE_CRATE_DIR,
+            )
+        };
         match search {
             Ok(ArchiveSearch::Found(source_path)) => {
                 let entry = if let Some(dir) = stage_dir {
@@ -395,6 +407,58 @@ pub fn binding_invalid_diagnostic(binding_path: &Path, detail: String) -> Diagno
         span,
         structured: None,
     })
+}
+
+/// Refuses a program that imports a library which runs native code the program
+/// chooses; for a program under `--sandbox`, which cannot confine that code.
+///
+/// # Errors
+///
+/// Returns the refusal naming the first such library.
+pub fn refuse_chosen_native_code(frontend: &Frontend) -> Result<(), LoadRefusal> {
+    for loaded in &frontend.graph.modules {
+        if loaded
+            .binding
+            .as_deref()
+            .is_some_and(BindingTable::runs_chosen_native_code)
+        {
+            let library = loaded
+                .path
+                .file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            return Err(LoadRefusal::SandboxNativeCode { library });
+        }
+    }
+    Ok(())
+}
+
+/// Refuses, for a program under `--sandbox`, an archive that
+/// [`prepare_used_native_archives`] did not find in the toolchain.
+///
+/// # Errors
+///
+/// Returns the refusal naming the first such archive.
+pub fn refuse_archive_outside_toolchain(
+    prepared: &BTreeMap<String, PreparedArchive>,
+) -> Result<(), LoadRefusal> {
+    match prepared
+        .iter()
+        .find(|(_, found)| matches!(found, PreparedArchive::Missing { .. }))
+    {
+        Some((archive, _)) => Err(LoadRefusal::SandboxOrigin {
+            archive: archive.clone(),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Prints `refusal` as `bni run` does and returns the exit status of a refused
+/// library.
+#[must_use]
+pub fn report_load_refusal(refusal: &LoadRefusal) -> ExitCode {
+    crate::error_line!("{}", bn_native_loader::format_diagnostic(refusal));
+    tool_error()
 }
 
 /// The ids of the library modules whose native members `module` calls.

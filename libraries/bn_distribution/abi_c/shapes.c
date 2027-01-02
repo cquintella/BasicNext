@@ -902,11 +902,9 @@ typedef struct bn_legacy_host_prefix {
     int32_t (*allows)(void *, const char *);
     int32_t (*console_write)(void *, const uint8_t *, int64_t);
     int32_t (*console_flush)(void *);
-    int32_t (*file_open_append)(void *, const char *, uint64_t *);
     int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);
     int32_t (*file_close)(void *, uint64_t);
     int64_t (*timestamp_ms)(void *);
-    int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);
     uint64_t (*arc_register)(void *, const char *, void *, BnLibraryDestructor);
     void *(*arc_resolve)(void *, uint64_t, const char *);
     int32_t (*arc_retain)(void *, uint64_t);
@@ -934,11 +932,9 @@ int32_t bn_abi_shapes_check_slot_guard(const bn_ctx *ctx, int64_t mode) {
         short_host.allows = ctx->host->allows;
         short_host.console_write = ctx->host->console_write;
         short_host.console_flush = ctx->host->console_flush;
-        short_host.file_open_append = ctx->host->file_open_append;
         short_host.file_write = ctx->host->file_write;
         short_host.file_close = ctx->host->file_close;
         short_host.timestamp_ms = ctx->host->timestamp_ms;
-        short_host.invoke = ctx->host->invoke;
         short_host.arc_register = ctx->host->arc_register;
         short_host.arc_resolve = ctx->host->arc_resolve;
         short_host.arc_retain = ctx->host->arc_retain;

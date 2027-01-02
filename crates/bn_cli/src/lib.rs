@@ -4,11 +4,6 @@
 //! No backend (interpreter, LLVM) or concrete HOST provider is reachable
 //! from this crate.
 
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "command-line interface presents output and diagnostics on stdout and stderr"
-)]
 #![allow(
     clippy::panic,
     clippy::expect_used,

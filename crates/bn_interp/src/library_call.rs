@@ -32,8 +32,6 @@ use callbacks::{
     run_library_callback,
 };
 
-pub type InvokeCallback<'a> = Box<dyn FnMut(u64, &[u64]) -> i32 + 'a>;
-
 /// The program-wide table of files native libraries hold open until
 /// `file_close`; it closes what is left when the program ends.
 pub type LibraryFiles = std::sync::Arc<std::sync::Mutex<HostFiles>>;
@@ -78,7 +76,6 @@ struct Frame<'a> {
     /// The archive of the called library: the owner of the files it opens.
     owner: LibraryOwner,
     last_error: Option<io::Error>,
-    invoker: Option<InvokeCallback<'a>>,
     arc: Option<&'a mut ArcCore>,
     borrowed_regions: Vec<(usize, ObjectId)>,
 }
@@ -148,7 +145,6 @@ impl<'a> LibraryCall<'a> {
                 files,
                 owner: LibraryOwner::default(),
                 last_error: None,
-                invoker: None,
                 arc: None,
                 borrowed_regions: Vec::new(),
             })),
@@ -216,34 +212,6 @@ impl<'a> LibraryCall<'a> {
         }
     }
 
-    /// Opens `path` for append through the host table.
-    ///
-    /// # Errors
-    ///
-    /// The policy or the import refuses the path, or the open itself failed.
-    /// The error is the one `open` returned, not a collapsed permission denial.
-    pub fn open_append(&mut self, path: &Path) -> io::Result<Box<dyn Write + '_>> {
-        let Some(text) = path.to_str() else {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput));
-        };
-        let Ok(path) = CString::new(text) else {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput));
-        };
-        let (host_context, host) = self.prepare();
-        let mut file = 0;
-        let status = (host.file_open_append)(host_context, path.as_ptr(), &raw mut file);
-        if status != BN_OK {
-            return Err(self.take_error());
-        }
-        Ok(Box::new(AppendFile {
-            write: host.file_write,
-            close: host.file_close,
-            host_context,
-            file,
-            _call: std::marker::PhantomData,
-        }))
-    }
-
     /// The clock stored for this call, read through the host table.
     #[must_use]
     pub fn timestamp_ms(&mut self) -> i64 {
@@ -283,14 +251,6 @@ impl<'a> LibraryCall<'a> {
         }
     }
 
-    /// Installs a reentrant callback invoker for this call.
-    pub fn set_invoker<F>(&mut self, f: F)
-    where
-        F: FnMut(u64, &[u64]) -> i32 + 'a,
-    {
-        self.frame.get_mut().invoker = Some(Box::new(f));
-    }
-
     /// Whether this call grants `name`. An unknown name is refused.
     #[must_use]
     pub fn allows(&mut self, name: &str) -> bool {
@@ -310,10 +270,6 @@ impl<'a> LibraryCall<'a> {
         (host_context, self.host)
     }
 
-    fn take_error(&mut self) -> io::Error {
-        self.take_io_error(io::ErrorKind::PermissionDenied)
-    }
-
     fn take_io_error(&mut self, fallback: io::ErrorKind) -> io::Error {
         self.frame
             .get_mut()
@@ -323,56 +279,7 @@ impl<'a> LibraryCall<'a> {
     }
 }
 
-struct AppendFile<'a> {
-    write: bn_abi::BnFileWrite,
-    close: bn_abi::BnFileClose,
-    host_context: *mut c_void,
-    file: u64,
-    _call: std::marker::PhantomData<&'a mut ()>,
-}
-
-impl AppendFile<'_> {
-    /// The detail the host kept of this file's last failure.
-    #[allow(
-        unsafe_code,
-        reason = "the host context is the frame of the call this file borrows"
-    )]
-    fn last_error(&self) -> Option<io::Error> {
-        // SAFETY: `host_context` is the frame of the `LibraryCall` this file
-        // borrows (`_call`), alive while the file is; no host entry runs now.
-        unsafe { Frame::with_context(self.host_context, |frame| frame.last_error.take()) }
-    }
-}
-
-impl Write for AppendFile<'_> {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let Ok(length) = i64::try_from(buffer.len()) else {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput));
-        };
-        let status = (self.write)(self.host_context, self.file, buffer.as_ptr(), length);
-        if status == BN_OK {
-            Ok(buffer.len())
-        } else {
-            Err(self.last_error().unwrap_or_else(|| {
-                bn_abi::io_error_from_host_status(status, io::ErrorKind::BrokenPipe)
-            }))
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Drop for AppendFile<'_> {
-    fn drop(&mut self) {
-        let _ = (self.close)(self.host_context, self.file);
-    }
-}
-
-impl<'a> HostServices for Frame<'a> {
-    type Invoker = InvokeCallback<'a>;
-
+impl HostServices for Frame<'_> {
     #[allow(
         unsafe_code,
         reason = "the host context is the frame `LibraryCall::prepare` published"
@@ -449,16 +356,6 @@ impl<'a> HostServices for Frame<'a> {
 
     fn timestamp_ms(&mut self) -> i64 {
         self.timestamp_ms.unwrap_or_else(bn_rt::timestamp_ms)
-    }
-
-    fn take_invoker(&mut self) -> Option<Self::Invoker> {
-        self.invoker.take()
-    }
-
-    fn restore_invoker(&mut self, invoker: Self::Invoker) {
-        if self.invoker.is_none() {
-            self.invoker = Some(invoker);
-        }
     }
 
     fn arc_register(

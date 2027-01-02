@@ -19,7 +19,8 @@ fn invalid_archive_names_are_refused() {
         expected_hash: [0u8; 32],
         required_symbols: &[],
     };
-    let refusal = load_provider(None, &[], &request).expect_err("path traversal must fail");
+    let refusal = load_provider(None, &[], LibraryOrigin::HomeAndConfigured, &request)
+        .expect_err("path traversal must fail");
     assert!(matches!(refusal, LoadRefusal::InvalidArchiveName { .. }));
     let line = format_diagnostic(&refusal);
     assert!(line.starts_with("error[LIBRARY_LOAD_REFUSED]: "), "{line}");
@@ -33,7 +34,8 @@ fn unserved_expected_abi_is_refused_before_searching_roots() {
         expected_hash: [0u8; 32],
         required_symbols: &[],
     };
-    let refusal = load_provider(None, &[], &request).expect_err("newer ABI must fail");
+    let refusal = load_provider(None, &[], LibraryOrigin::HomeAndConfigured, &request)
+        .expect_err("newer ABI must fail");
     assert!(matches!(
         refusal,
         LoadRefusal::UnservedAbi {
@@ -43,4 +45,15 @@ fn unserved_expected_abi_is_refused_before_searching_roots() {
             ..
         }
     ));
+}
+
+#[test]
+fn a_host_serves_every_stable_version_up_to_its_own() {
+    let served = bn_abi::abi_served_by;
+    assert!(served(2, 1), "an older library loads in a newer host");
+    assert!(served(2, 2));
+    assert!(!served(2, 3), "a newer library does not load");
+    assert!(served(0, 0));
+    assert!(!served(1, 0), "version 0 is served by a host of version 0");
+    assert!(!served(0, 1));
 }

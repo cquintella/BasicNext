@@ -746,6 +746,16 @@ fn vector_versus_region_hash_mismatch_is_refused_in_bni_and_dynamic_bnc() {
 /// Runs `requests`, one NDJSON line each, through `bni eval --session` with
 /// the probe workspace at `root`, and returns the answers in order.
 fn session_answers(root: &Path, cfg_path: &Path, requests: &[&str]) -> Vec<serde_json::Value> {
+    session_answers_with(root, cfg_path, &[], requests)
+}
+
+/// [`session_answers`] of a session started with `options`.
+fn session_answers_with(
+    root: &Path,
+    cfg_path: &Path,
+    options: &[&str],
+    requests: &[&str],
+) -> Vec<serde_json::Value> {
     let input = format!("{}\n", requests.join("\n"));
     let output = run(
         bni()
@@ -753,7 +763,8 @@ fn session_answers(root: &Path, cfg_path: &Path, requests: &[&str]) -> Vec<serde
             .env("BN_HOME", root)
             .env("BN_HOST_CONFIG", cfg_path)
             .env_remove("BN_LIBRARY_PATH")
-            .args(["eval", "--session", "--format", "json"]),
+            .args(["eval", "--session", "--format", "json"])
+            .args(options),
         Some(input.as_bytes()),
         TOOL_TIMEOUT,
     )
@@ -814,5 +825,187 @@ fn an_interactive_session_refuses_a_turn_whose_provider_does_not_load() {
         answers[1]
     );
     assert_eq!(answers[2]["ok"], true, "{}", answers[2]);
+    assert_eq!(answers[2]["stdout"], "2\n", "{}", answers[2]);
+}
+
+/// Puts the probe library where the three modes look first: the archive is in
+/// `share/bn/lib` already, and the shared object goes to the `lib` folder of
+/// `bin/bni` and of an executable built in `root`.
+fn install_in_native_home(root: &Path, shlib: &Path) {
+    let lib = root.join("lib");
+    let arch_dir = lib.join(dyn_target_dir());
+    fs::create_dir_all(&arch_dir).expect("create the native home");
+    set_owner_only_mode(&lib);
+    set_owner_only_mode(&arch_dir);
+    let installed = arch_dir.join(shlib.file_name().expect("library file name"));
+    fs::copy(shlib, &installed).expect("install the shared object");
+    set_owner_only_mode(&installed);
+}
+
+/// The `bni` under test, copied to `root/bin`, whose native home is `root/lib`.
+fn installed_bni(root: &Path) -> Command {
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).expect("create bin");
+    let installed = bin.join(format!("bni{}", std::env::consts::EXE_SUFFIX));
+    if !installed.exists() {
+        fs::copy(bni().get_program(), &installed).expect("install bni");
+    }
+    Command::new(installed)
+}
+
+/// The status, standard output and standard error of `main.bn` under
+/// `--sandbox`: `bni run`, then the static and the dynamic `bnc`, each built
+/// and, when the build is accepted, run. `home` is their `BN_HOME`.
+fn sandboxed(
+    root: &Path,
+    home: &Path,
+    cfg_path: &Path,
+) -> [(&'static str, Option<i32>, String, String); 3] {
+    let main_bn = root.join("main.bn");
+    let outcome = |label, mut command: Command| {
+        let output = run(
+            command
+                .current_dir(root)
+                .env("BN_HOME", home)
+                .env("BN_HOST_CONFIG", cfg_path)
+                .env_remove("BN_LIBRARY_PATH"),
+            None,
+            TOOL_TIMEOUT,
+        )
+        .expect("run under --sandbox");
+        let status = output.status.code();
+        let texts = [&output.stdout, &output.stderr]
+            .map(|bytes| String::from_utf8_lossy(bytes).trim_end().to_owned());
+        let mut output = output;
+        output.accept_expected_status();
+        let [stdout, stderr] = texts;
+        (label, status, stdout, stderr)
+    };
+    let options = |command: &mut Command| {
+        command
+            .arg("--sandbox")
+            .arg("--read-root")
+            .arg(root)
+            .arg("--module-path")
+            .arg(root.join("modules/bn"))
+            .args(["--allow", "UNUSED_IMPORT"]);
+    };
+    let mut interpreted = installed_bni(root);
+    interpreted.arg("run");
+    options(&mut interpreted);
+    interpreted.arg(&main_bn);
+    let built = |label, flags: &[&str]| {
+        let artifact = root.join(format!("sandboxed{}", std::env::consts::EXE_SUFFIX));
+        let mut compile = bnc();
+        options(&mut compile);
+        // What the user names for one library is not the toolchain's.
+        compile
+            .arg("--library-path")
+            .arg(root.join("share/bn/lib"))
+            .args(flags)
+            .arg(&main_bn)
+            .arg("-o")
+            .arg(&artifact);
+        let compiled = outcome(label, compile);
+        if compiled.1 != Some(0) {
+            assert!(!artifact.exists(), "{label}: an executable was written");
+            return compiled;
+        }
+        let ran = outcome(label, Command::new(&artifact));
+        fs::remove_file(&artifact).expect("remove the executable");
+        ran
+    };
+    [
+        outcome("bni", interpreted),
+        built("static bnc", &[]),
+        built("dynamic bnc", &["--dynamic-libraries"]),
+    ]
+}
+
+fn assert_sandbox_refusal(root: &Path, home: &Path, cfg_path: &Path, line: &str) {
+    for (label, status, stdout, stderr) in sandboxed(root, home, cfg_path) {
+        assert_eq!(stderr, line, "{label}");
+        assert_eq!(status, Some(2), "{label}");
+        assert_eq!(stdout, "", "{label}: the program ran");
+    }
+}
+
+const SANDBOX_ORIGIN: &str = "error[LIBRARY_LOAD_REFUSED]: --sandbox loads native libraries only from the `lib` folder of the toolchain or of the executable, and `bn_probe_abi0` is not there: native code reaches the system without the sandbox; run without --sandbox only if you trust the library";
+
+/// Under `--sandbox` a library named by `native_roots` or `--library-path` is
+/// refused before `Start`, and the same library loads from the native home.
+#[test]
+fn sandbox_native_library_loads_only_from_the_native_home() {
+    let dir = TestDir::new("abi0-sandbox").expect("create test directory");
+    let root = dir.path();
+    let (cfg_path, _, shlib) = setup_workspace(root, &resolved_probe_table());
+    fs::write(root.join("main.bn"), MAIN_PROGRAM).expect("write main.bn");
+    let elsewhere = root.join("home");
+    fs::create_dir_all(&elsewhere).expect("create another home");
+
+    assert_sandbox_refusal(root, &elsewhere, &cfg_path, SANDBOX_ORIGIN);
+
+    install_in_native_home(root, &shlib);
+    for (label, status, stdout, stderr) in sandboxed(root, root, &cfg_path) {
+        assert_eq!(status, Some(0), "{label}: {stderr}");
+        assert_eq!(stdout, EXPECTED_MAIN_STDOUT.trim_end(), "{label}");
+    }
+}
+
+/// A library whose descriptor says that it runs native code of the program is
+/// refused even in the native home, and even when the program only imports it.
+#[test]
+fn sandbox_native_library_that_runs_other_code_is_refused() {
+    let dir = TestDir::new("abi0-sandbox-native").expect("create test directory");
+    let root = dir.path();
+    let (cfg_path, _, shlib) = setup_workspace(root, &resolved_probe_table());
+    install_in_native_home(root, &shlib);
+    let binding = root.join("modules/bn/BNProbeAbi0.binding");
+    let text = fs::read_to_string(&binding).expect("read the descriptor");
+    fs::write(&binding, format!("{text}\nuses\tNativeCode\n")).expect("write the descriptor");
+    fs::write(
+        root.join("main.bn"),
+        "IMPORT BNProbeAbi0 AS P\n\nFUNCTION Start() AS VOID\n    PRINT \"ran\"\nEND FUNCTION\n",
+    )
+    .expect("write main.bn");
+    let line = "error[LIBRARY_LOAD_REFUSED]: --sandbox refuses `BNProbeAbi0`: it runs native code that the program chooses, which the sandbox cannot confine; run without --sandbox only if you trust the program";
+    assert_sandbox_refusal(root, root, &cfg_path, line);
+}
+
+/// A descriptor that leaves `uses NativeCode` out does not match a library
+/// built with it.
+#[test]
+fn sandbox_native_library_mark_is_part_of_the_interface_hash() {
+    let table = resolved_probe_table();
+    let mut marked = table.clone();
+    marked.uses.push("NativeCode".to_owned());
+    let mut host = table.clone();
+    host.uses.push("FileSystem".to_owned());
+    let hash = |table| bn_ir::binding::compute_interface_hash(table, &[]);
+    assert_ne!(hash(&marked), hash(&table));
+    assert_eq!(hash(&host), hash(&table));
+}
+
+/// A session under `--sandbox` refuses the turn and goes on.
+#[test]
+fn sandbox_native_library_is_refused_in_a_session() {
+    let dir = TestDir::new("abi0-sandbox-session").expect("create test directory");
+    let root = dir.path();
+    let (cfg_path, _, _) = setup_workspace(root, &resolved_probe_table());
+    let turns = [
+        r#"{"action":"submit","source":"IMPORT BNProbeAbi0 AS P"}"#,
+        r#"{"action":"submit","source":"LET d AS FLOAT[2] = [2.0, 3.0]\nPRINT P.Dot(d, d)"}"#,
+        r#"{"action":"submit","source":"PRINT 1 + 1"}"#,
+    ];
+    let answers = session_answers_with(root, &cfg_path, &["--sandbox"], &turns);
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    assert_eq!(answers[1]["ok"], false, "{}", answers[1]);
+    assert!(
+        answers[1]
+            .to_string()
+            .contains("--sandbox loads native libraries only"),
+        "{}",
+        answers[1]
+    );
     assert_eq!(answers[2]["stdout"], "2\n", "{}", answers[2]);
 }

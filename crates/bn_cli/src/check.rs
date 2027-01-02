@@ -29,7 +29,7 @@ pub fn frontend_artifact(
     emit: Emit,
 ) -> Result<String, ExitCode> {
     let Some(semantic_model) = frontend.models.get(module_index(frontend.graph.root.0)) else {
-        eprintln!("error: missing semantic model for the executable module");
+        crate::error_line!("error: missing semantic model for the executable module");
         return Err(tool_error());
     };
     Ok(match emit {
@@ -38,7 +38,7 @@ pub fn frontend_artifact(
         Emit::TypedAst => format!("{:#?}\n{semantic_model:#?}\n", frontend.root_program()),
         Emit::Ir => format!("{:#?}\n", frontend.validated.as_module()),
         Emit::Llvm => {
-            eprintln!("error: --emit llvm is a compiler option (bnc --emit llvm)");
+            crate::error_line!("error: --emit llvm is a compiler option (bnc --emit llvm)");
             return Err(tool_error());
         }
     })
@@ -47,7 +47,7 @@ pub fn frontend_artifact(
 #[must_use]
 pub fn check(source: &SourceFile, tokens: &[Token], options: &Options) -> ExitCode {
     if options.output.is_some() {
-        eprintln!(
+        crate::error_line!(
             "error: {}",
             bn_catalog::text("cli", "option.output.lex_only")
         );
@@ -58,7 +58,7 @@ pub fn check(source: &SourceFile, tokens: &[Token], options: &Options) -> ExitCo
         Err(code) => return code,
     };
     if let Err(diagnostic) = check_used_native_archives(&frontend, options, CHECK_PREFERS_RELEASE) {
-        eprintln!(
+        crate::error_line!(
             "{}",
             present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
         );
@@ -68,9 +68,9 @@ pub fn check(source: &SourceFile, tokens: &[Token], options: &Options) -> ExitCo
         return language_error();
     }
     if options.verbosity > 1 {
-        print!("{}", tokens_text(tokens));
+        crate::output::write_output(&tokens_text(tokens));
     }
-    println!(
+    crate::output_line!(
         "{}",
         colorize(
             &format!(

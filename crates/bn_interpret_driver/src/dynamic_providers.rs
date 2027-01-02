@@ -10,13 +10,16 @@
 use std::sync::Arc;
 
 use bn_cli::frontend::Frontend;
+use bn_cli::native_archive::refuse_chosen_native_code;
 use bn_interp::HostEnv;
 use bn_interp::InteractiveSession;
 use bn_interp::native_provider::{NativeProvider, StructLayouts};
 use bn_interp::provider::ProviderFactory;
 use bn_ir::ModuleId;
 use bn_ir::binding::{BindingTable, HandleBinding, MemberBinding, library_info_symbol};
-use bn_native_loader::{LoadRefusal, ProviderRequest, bni_native_home, load_provider};
+use bn_native_loader::{
+    LibraryOrigin, LoadRefusal, ProviderRequest, bni_native_home, load_provider,
+};
 
 /// Loads every used native provider not already registered on `host`, and
 /// checks the interface of each one linked into the binary.
@@ -29,8 +32,7 @@ pub(crate) fn load_used_providers(
     frontend: &Frontend,
     host: &mut HostEnv,
 ) -> Result<(), LoadRefusal> {
-    let roots = host.policy().native_roots().to_vec();
-    for (name, factory) in resolve_used_providers(frontend, &roots, host)? {
+    for (name, factory) in resolve_used_providers(frontend, host)? {
         host.register_library(name, factory);
     }
     Ok(())
@@ -48,9 +50,8 @@ pub(crate) fn load_session_providers(
     frontend: &Frontend,
     session: &mut InteractiveSession,
 ) -> Result<(), LoadRefusal> {
-    let roots = session.host().policy().native_roots().to_vec();
     let host = session.host();
-    let loaded = resolve_used_providers(frontend, &roots, host)?;
+    let loaded = resolve_used_providers(frontend, host)?;
     for (name, factory) in loaded {
         session.register_library(name, factory);
     }
@@ -63,9 +64,12 @@ pub(crate) fn load_session_providers(
 /// interface hash is checked.
 fn resolve_used_providers(
     frontend: &Frontend,
-    configured_roots: &[std::path::PathBuf],
     host: &HostEnv,
 ) -> Result<Vec<(String, ProviderFactory)>, LoadRefusal> {
+    let policy = host.policy();
+    if policy.library_origin() == LibraryOrigin::HomeOnly {
+        refuse_chosen_native_code(frontend)?;
+    }
     let mut loaded_providers = Vec::new();
     let ir_module = frontend.validated.as_module();
     let used = bn_cli::native_archive::used_library_modules(ir_module);
@@ -111,7 +115,12 @@ fn resolve_used_providers(
             expected_hash: table.interface_hash.unwrap_or([0u8; 32]),
             required_symbols: &symbols,
         };
-        let loaded = load_provider(native_home.as_deref(), configured_roots, &request)?;
+        let loaded = load_provider(
+            native_home.as_deref(),
+            policy.native_roots(),
+            policy.library_origin(),
+            &request,
+        )?;
         let module = frontend
             .graph
             .modules

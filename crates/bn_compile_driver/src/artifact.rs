@@ -249,7 +249,7 @@ pub(crate) fn product_path(options: &Options) -> Option<std::path::PathBuf> {
 
 /// Reports a failure creating or populating the private build directory.
 pub(crate) fn report_build_dir_error(error: &io::Error) {
-    eprintln!(
+    bn_cli::error_line!(
         "{}",
         bn_catalog::fill("cli", "msg.build_dir_failed", &[("error", error)])
     );
@@ -289,7 +289,7 @@ pub(crate) fn emit_build_output(
     };
     let temporary = build_dir.join("module.ll");
     if let Err(error) = write_new(&temporary, &llvm) {
-        eprintln!("error: cannot write temporary LLVM IR: {error}");
+        bn_cli::error_line!("error: cannot write temporary LLVM IR: {error}");
         return tool_error();
     }
     let clang = options.clang.as_deref().unwrap_or(DEFAULT_CLANG);
@@ -323,7 +323,7 @@ pub(crate) fn emit_build_output(
             let path = match prepared_archives.get(archive) {
                 Some(PreparedArchive::Staged(staged)) => staged.staged_path.clone(),
                 Some(PreparedArchive::Missing { setting, searched }) => {
-                    eprintln!(
+                    bn_cli::error_line!(
                         "{}",
                         tool_diagnostic(
                             DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
@@ -334,7 +334,7 @@ pub(crate) fn emit_build_output(
                     return tool_error();
                 }
                 Some(PreparedArchive::Invalid(message)) => {
-                    eprintln!(
+                    bn_cli::error_line!(
                         "{}",
                         tool_diagnostic(
                             DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
@@ -346,7 +346,7 @@ pub(crate) fn emit_build_output(
                 }
                 Some(PreparedArchive::VerifiedInPlace(_)) | None => {
                     let setting = format!("{}_LIB", archive.to_ascii_uppercase());
-                    eprintln!(
+                    bn_cli::error_line!(
                         "{}",
                         tool_diagnostic(
                             DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
@@ -363,7 +363,7 @@ pub(crate) fn emit_build_output(
         let bn_rt_source = match configured_bn_rt_lib(prefer_release) {
             Ok(path) => path,
             Err(message) => {
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     tool_diagnostic(
                         DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
@@ -387,7 +387,7 @@ pub(crate) fn emit_build_output(
             .map_or_else(|| archive_file_name("bn_rt"), ToOwned::to_owned);
         let bn_rt = runtime_dir.join(rt_file_name);
         if let Err(message) = stage_archive_file(&bn_rt_source, &bn_rt) {
-            eprintln!(
+            bn_cli::error_line!(
                 "{}",
                 tool_diagnostic(
                     DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,
@@ -403,7 +403,7 @@ pub(crate) fn emit_build_output(
             }
             Err(message) => {
                 process_log.event(LogLevel::Error, "link", "runtime-owner", &message);
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     tool_diagnostic(
                         DiagId::BUILD_EMISSION_FAILED,
@@ -450,7 +450,7 @@ pub(crate) fn emit_build_output(
     match result {
         Ok(result) if result.status.success() => ExitCode::SUCCESS,
         Ok(result) => {
-            eprintln!(
+            bn_cli::error_line!(
                 "{}",
                 tool_diagnostic(
                     DiagId::BUILD_EMISSION_FAILED,
@@ -461,7 +461,7 @@ pub(crate) fn emit_build_output(
             tool_error()
         }
         Err(error) => {
-            eprintln!(
+            bn_cli::error_line!(
                 "{}",
                 tool_diagnostic(
                     DiagId::BUILD_TOOLCHAIN_UNAVAILABLE,

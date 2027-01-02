@@ -11,7 +11,10 @@ use std::{
 use bn_cli::{
     diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::load_frontend,
-    native_archive::{PreparedArchive, check_used_native_archives, prepare_used_native_archives},
+    native_archive::{
+        PreparedArchive, check_used_native_archives, prepare_used_native_archives,
+        refuse_archive_outside_toolchain, refuse_chosen_native_code, report_load_refusal,
+    },
     options::Options,
     output::{language_error, tool_error},
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
@@ -57,7 +60,7 @@ pub fn build(source: &SourceFile, options: &Options, build_options: BuildOptions
     let log_target = match process_log_target(options) {
         Ok(target) => target,
         Err(message) => {
-            eprintln!(
+            bn_cli::error_line!(
                 "{}",
                 bn_cli::diagnostics::tool_diagnostic(
                     bn_diag::DiagId::CONFIG_INVALID,
@@ -134,6 +137,11 @@ fn build_inner(
             return code;
         }
     };
+    if options.sandbox
+        && let Err(refusal) = refuse_chosen_native_code(&frontend)
+    {
+        return report_load_refusal(&refusal);
+    }
     let prefer_release = build_options.optimization.prefers_release();
     let emit_llvm = options.emit == Some(bn_cli::options::Emit::Llvm);
     let mut build_dir = None;
@@ -142,7 +150,7 @@ fn build_inner(
         if emit_llvm {
             if let Err(diagnostic) = check_used_native_archives(&frontend, options, prefer_release)
             {
-                eprintln!(
+                bn_cli::error_line!(
                     "{}",
                     present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
                 );
@@ -170,11 +178,16 @@ fn build_inner(
                 Some(&providers_dir),
             ) {
                 Ok(prepared) => {
+                    if options.sandbox
+                        && let Err(refusal) = refuse_archive_outside_toolchain(&prepared)
+                    {
+                        return report_load_refusal(&refusal);
+                    }
                     prepared_archives = prepared;
                     build_dir = Some(dir);
                 }
                 Err(diagnostic) => {
-                    eprintln!(
+                    bn_cli::error_line!(
                         "{}",
                         present_diagnostic(&diagnostic, source, Some(&frontend.graph), options)
                     );
@@ -271,7 +284,7 @@ fn build_inner(
                 ],
             ),
         );
-        eprintln!(
+        bn_cli::error_line!(
             "{}",
             bn_cli::diagnostics::present_diagnostic(&error, source, Some(&frontend.graph), options)
         );
@@ -357,7 +370,7 @@ fn build_inner(
                 "fail",
                 format!("error={message}"),
             );
-            eprintln!("error[{message}]");
+            bn_cli::error_line!("error[{message}]");
             tool_error()
         }
     };

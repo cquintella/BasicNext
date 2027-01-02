@@ -70,7 +70,7 @@ pub(crate) fn read_descriptor(
     let text = bounded_text(&path).map_err(failure)?;
     let table = BindingTable::parse(&text).map_err(|error| failure(error.to_string()))?;
     if let Some(needed) = table.abi
-        && needed > bn_abi::ABI_VERSION
+        && !bn_abi::abi_served_by(bn_abi::ABI_VERSION, needed)
     {
         let needed_text = needed.to_string();
         let host_text = bn_abi::ABI_VERSION.to_string();

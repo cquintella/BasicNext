@@ -341,10 +341,10 @@ impl HostEnv {
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
-        *self.policy.fs_mut() = bn_rt::FsPolicy::rooted(
+        self.policy.sandbox(bn_rt::FsPolicy::rooted(
             canonicalize_roots(read_roots)?,
             canonicalize_roots(write_roots)?,
-        );
+        ));
         Ok(self)
     }
 

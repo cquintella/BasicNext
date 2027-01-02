@@ -9,11 +9,10 @@
 //! here check and convert the C arguments, run under the panic boundary and
 //! turn an `io::Error` into its `HOST_ERR_*` status. What stands behind them
 //! is the backend's, through [`HostServices`]: its policy, its console, where
-//! its file table lives, its callback invoker and its ARC core.
+//! its file table lives and its ARC core.
 //!
 //! Reentrancy: an entry borrows the services only for a step that calls
-//! nothing outside the host. `invoke` takes the invoker out before it runs BN
-//! code, and `arc_release` runs a library destructor between two borrows, so a
+//! nothing outside the host. `arc_release` runs a library destructor between two borrows, so a
 //! library that calls this table again from there never meets a live borrow.
 
 use std::ffi::{c_char, c_void};
@@ -44,8 +43,6 @@ const CAPABILITY_CONSOLE: &str = "Console";
 const CAPABILITY_FILESYSTEM: &str = "FileSystem";
 /// Capability a descriptor names with `uses Net`.
 const CAPABILITY_NET: &str = "Net";
-/// Most arguments one `invoke` passes to a callback.
-const INVOKE_ARGUMENTS_MAX: usize = 256;
 /// The handle `arc_register` returns when it registers nothing, and that
 /// `arc_resolve` never resolves.
 pub const NO_HANDLE: u64 = 0;
@@ -70,9 +67,6 @@ pub enum ArcRelease {
 
 /// What a backend supplies behind the host table.
 pub trait HostServices {
-    /// The callback invoker of a library call (`invoke`).
-    type Invoker: FnMut(u64, &[u64]) -> i32;
-
     /// Runs `body` with the services behind `host`.
     ///
     /// # Safety
@@ -156,10 +150,6 @@ pub trait HostServices {
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T;
     /// The clock a library reads, in milliseconds since the Unix epoch.
     fn timestamp_ms(&mut self) -> i64;
-    /// Takes the invoker out for one callback, or `None` without one.
-    fn take_invoker(&mut self) -> Option<Self::Invoker>;
-    /// Puts back the invoker `take_invoker` gave.
-    fn restore_invoker(&mut self, invoker: Self::Invoker);
     /// Registers a library payload; its handle, or `0`.
     fn arc_register(
         &mut self,
@@ -192,11 +182,9 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         allows::<S>,
         console_write::<S>,
         console_flush::<S>,
-        file_open::<S>,
         file_write::<S>,
         file_close::<S>,
         timestamp::<S>,
-        invoke::<S>,
         arc_register::<S>,
         arc_resolve::<S>,
         arc_retain::<S>,
@@ -204,7 +192,7 @@ pub const fn table<S: HostServices>() -> bn_host_v1 {
         host_string_bytes,
         host_string_new,
         host_string_release,
-        file_open_mode::<S>,
+        file_open::<S>,
         file_read::<S>,
         file_create_private::<S>,
         file_discard::<S>,
@@ -332,7 +320,7 @@ extern "C" fn console_flush<S: HostServices>(host: *mut c_void) -> i32 {
 /// How a library asks for a file.
 #[derive(Clone, Copy)]
 enum Opening {
-    /// `file_open_mode`: an open in one mode.
+    /// `file_open`: an open in one mode.
     Mode(OpenMode),
     /// `file_create_private` / `file_create_staged`: a staged owner-only file
     /// that `file_discard` can take back and `file_close` publishes atomically.
@@ -381,7 +369,7 @@ fn open_entry<S: HostServices>(
 }
 
 #[allow(unsafe_code, reason = "writes the file handle into the caller's slot")]
-extern "C" fn file_open_mode<S: HostServices>(
+extern "C" fn file_open<S: HostServices>(
     host: *mut c_void,
     path: *const c_char,
     mode: i32,
@@ -400,16 +388,6 @@ extern "C" fn file_open_mode<S: HostServices>(
             }
             Err(failure) => fail::<S>(host, failure),
         }
-    })
-}
-
-extern "C" fn file_open<S: HostServices>(
-    host: *mut c_void,
-    path: *const c_char,
-    file: *mut u64,
-) -> i32 {
-    guarded(HOST_ERR_OTHER, || {
-        file_open_mode::<S>(host, path, bn_abi::BN_FILE_OPEN_APPEND, file)
     })
 }
 
@@ -688,70 +666,6 @@ extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
 extern "C" fn timestamp<S: HostServices>(host: *mut c_void) -> i64 {
     guarded(NO_TIMESTAMP, || {
         with_services::<S, _>(host, S::timestamp_ms)
-    })
-}
-
-/// Puts the invoker back when `invoke` returns or unwinds.
-struct RestoreInvoker<S: HostServices> {
-    host: *mut c_void,
-    invoker: Option<S::Invoker>,
-}
-
-impl<S: HostServices> Drop for RestoreInvoker<S> {
-    fn drop(&mut self) {
-        if let Some(invoker) = self.invoker.take() {
-            with_services::<S, _>(self.host, |services| services.restore_invoker(invoker));
-        }
-    }
-}
-
-/// The arguments of one `invoke`; `None` when there are too many or the
-/// pointer is misaligned.
-///
-/// # Safety
-///
-/// A non-null `arguments` with a positive `count` addresses `count`
-/// readable values for the call.
-#[allow(unsafe_code, reason = "reads the callback's argument slice")]
-unsafe fn invoke_arguments<'a>(arguments: *const u64, count: i64) -> Option<&'a [u64]> {
-    if arguments.is_null() || count <= 0 {
-        return Some(&[]);
-    }
-    let length = usize::try_from(count)
-        .ok()
-        .filter(|length| *length <= INVOKE_ARGUMENTS_MAX)?;
-    if !arguments.is_aligned() {
-        return None;
-    }
-    // SAFETY: `arguments` is non-null and aligned; the caller guarantees `length` values.
-    Some(unsafe { std::slice::from_raw_parts(arguments, length) })
-}
-
-#[allow(unsafe_code, reason = "reads the callback's argument slice")]
-extern "C" fn invoke<S: HostServices>(
-    host: *mut c_void,
-    callback: u64,
-    arguments: *const u64,
-    count: i64,
-) -> i32 {
-    guarded(HOST_REFUSED, || {
-        // The invoker runs BN code that may call this table again: take it
-        // out so no borrow of the services is held while it runs.
-        let Some(invoker) = with_services::<S, _>(host, S::take_invoker) else {
-            return HOST_REFUSED;
-        };
-        let mut restore = RestoreInvoker::<S> {
-            host,
-            invoker: Some(invoker),
-        };
-        // SAFETY: the library passes `count` arguments at `arguments`.
-        let Some(arguments) = (unsafe { invoke_arguments(arguments, count) }) else {
-            return HOST_REFUSED;
-        };
-        restore
-            .invoker
-            .as_mut()
-            .map_or(HOST_REFUSED, |invoker| invoker(callback, arguments))
     })
 }
 

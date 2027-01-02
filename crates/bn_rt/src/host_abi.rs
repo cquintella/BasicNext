@@ -28,8 +28,7 @@ use crate::task_abi::TaskShares;
 
 /// The services of a compiled program's host: process stdout, the live
 /// runtime policy, one file table for the process and the thread's ARC core.
-/// A compiled program installs no invoker, so `invoke` is refused. `owner` is
-/// the archive of the calling library, which the compiled call names in its
+/// `owner` is the archive of the calling library, which the compiled call names in its
 /// context's `host_context`; empty outside a library call.
 struct ProgramHost {
     owner: &'static [u8],
@@ -42,8 +41,6 @@ fn program_files() -> std::sync::MutexGuard<'static, HostFiles> {
 }
 
 impl HostServices for ProgramHost {
-    type Invoker = fn(u64, &[u64]) -> i32;
-
     #[allow(unsafe_code, reason = "implements the HostServices contract")]
     unsafe fn with_context<T>(_host: *mut c_void, body: impl FnOnce(&mut Self) -> T) -> T {
         body(&mut Self {
@@ -116,12 +113,6 @@ impl HostServices for ProgramHost {
     fn timestamp_ms(&mut self) -> i64 {
         crate::timestamp_ms()
     }
-
-    fn take_invoker(&mut self) -> Option<Self::Invoker> {
-        None
-    }
-
-    fn restore_invoker(&mut self, _invoker: Self::Invoker) {}
 
     fn arc_register(
         &mut self,
@@ -592,10 +583,11 @@ pub extern "C" fn bn_rt_native_load_provider(
             required_symbols: &names,
         };
         let native_home = bn_native_loader::bnc_native_home();
-        let configured_roots = crate::policy::native_roots();
+        let policy = crate::policy::live();
         let loaded = match bn_native_loader::load_provider(
             native_home.as_deref(),
-            &configured_roots,
+            policy.native_roots(),
+            policy.library_origin(),
             &request,
         ) {
             Ok(loaded) => loaded,

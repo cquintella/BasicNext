@@ -54,6 +54,15 @@ impl LoadedProvider {
     }
 }
 
+/// Where a native library may be loaded from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LibraryOrigin {
+    /// The native home, then `host.libraries.native_roots`.
+    HomeAndConfigured,
+    /// The native home only, as under `--sandbox`.
+    HomeOnly,
+}
+
 /// Why loading a native provider shared object was refused before `Start`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoadRefusal {
@@ -101,6 +110,14 @@ pub enum LoadRefusal {
     MissingSymbol {
         archive: String,
         symbol: String,
+    },
+    /// Under `--sandbox`, a library that is not in the native home.
+    SandboxOrigin {
+        archive: String,
+    },
+    /// Under `--sandbox`, a library that runs native code the program chooses.
+    SandboxNativeCode {
+        library: String,
     },
 }
 
@@ -192,6 +209,16 @@ impl fmt::Display for LoadRefusal {
                 "loader.error.missing_symbol",
                 &[("archive", archive), ("symbol", symbol)],
             ),
+            Self::SandboxOrigin { archive } => bn_catalog::fill(
+                "modules",
+                "loader.error.sandbox_origin",
+                &[("archive", archive)],
+            ),
+            Self::SandboxNativeCode { library } => bn_catalog::fill(
+                "modules",
+                "loader.error.sandbox_native_code",
+                &[("library", library)],
+            ),
         };
         formatter.write_str(&message)
     }
@@ -261,7 +288,8 @@ pub fn bnc_native_home() -> Option<PathBuf> {
 }
 
 /// Resolves, verifies, and loads one native provider shared object before
-/// `Start` executes.
+/// `Start` executes. [`LibraryOrigin::HomeOnly`] leaves the
+/// configured roots out: native code reaches the system without the sandbox.
 ///
 /// # Errors
 ///
@@ -272,6 +300,7 @@ pub fn bnc_native_home() -> Option<PathBuf> {
 pub fn load_provider(
     native_home: Option<&Path>,
     configured_roots: &[PathBuf],
+    origin: LibraryOrigin,
     request: &ProviderRequest<'_>,
 ) -> Result<LoadedProvider, LoadRefusal> {
     let env_key = bn_catalog::text("modules", "loader.env_library_path");
@@ -284,7 +313,7 @@ pub fn load_provider(
         });
     }
     let info_symbol = library_info_symbol(request.archive);
-    if request.expected_abi != bn_abi::ABI_VERSION {
+    if !bn_abi::abi_served_by(bn_abi::ABI_VERSION, request.expected_abi) {
         return Err(LoadRefusal::UnservedAbi {
             archive: request.archive.to_owned(),
             symbol: info_symbol,
@@ -305,13 +334,18 @@ pub fn load_provider(
     {
         roots.push(canonical);
     }
-    roots.extend(configured_roots.iter().cloned());
+    if origin == LibraryOrigin::HomeAndConfigured {
+        roots.extend(configured_roots.iter().cloned());
+    }
 
     let Some((root, arch_dir, candidate)) =
         find_candidate(&roots, request.archive, &target_dir, &file_name)?
     else {
-        return Err(LoadRefusal::Missing {
-            archive: request.archive.to_owned(),
+        let archive = request.archive.to_owned();
+        return Err(if origin == LibraryOrigin::HomeOnly {
+            LoadRefusal::SandboxOrigin { archive }
+        } else {
+            LoadRefusal::Missing { archive }
         });
     };
 
@@ -332,7 +366,7 @@ pub fn load_provider(
             symbol: info_symbol.clone(),
         })?;
     let info = os::read_library_info(info_ptr);
-    if info.abi_version != bn_abi::ABI_VERSION || info.abi_version != request.expected_abi {
+    if info.abi_version != request.expected_abi {
         return Err(LoadRefusal::UnservedAbi {
             archive: request.archive.to_owned(),
             symbol: info_symbol,
@@ -447,7 +481,7 @@ fn verify_preloaded_info(
 ) -> Result<(), LoadRefusal> {
     match object_file::probe_shared_library_info(bytes, info_symbol) {
         object_file::BinaryInfoProbe::Found { abi_version, hash } => {
-            if abi_version != bn_abi::ABI_VERSION || abi_version != expected_abi {
+            if abi_version != expected_abi {
                 return Err(LoadRefusal::UnservedAbi {
                     archive: archive.to_owned(),
                     symbol: info_symbol.to_owned(),

@@ -122,6 +122,14 @@ Record the filesystem policy in the artifact. The compiled program applies it
 at start (through
 .BR bn_rt_policy_init )
 and re-checks every HOST call; the process environment can only narrow it.
+Native libraries load only from the toolchain, and a program that imports one
+that runs native code of its choice is refused with
+.BR LIBRARY_LOAD_REFUSED .
+.B --library-path
+and
+.IB ARCHIVE _LIB
+name no library under
+.BR --sandbox .
 .TP
 .BI --warnings " errors" ", " "--allow " CODE ", " "--warn " CODE ", " "--deny " CODE
 Warning policy, as in

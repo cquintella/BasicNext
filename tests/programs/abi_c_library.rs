@@ -1732,11 +1732,9 @@ typedef struct legacy_host_v1 {\n\
     int32_t (*allows)(void *, const char *);\n\
     int32_t (*console_write)(void *, const uint8_t *, int64_t);\n\
     int32_t (*console_flush)(void *);\n\
-    int32_t (*file_open_append)(void *, const char *, uint64_t *);\n\
     int32_t (*file_write)(void *, uint64_t, const uint8_t *, int64_t);\n\
     int32_t (*file_close)(void *, uint64_t);\n\
     int64_t (*timestamp_ms)(void *);\n\
-    int32_t (*invoke)(void *, uint64_t, const uint64_t *, int64_t);\n\
     uint64_t (*arc_register)(void *, const char *, void *, LegacyDestructor);\n\
     void *(*arc_resolve)(void *, uint64_t, const char *);\n\
     int32_t (*arc_retain)(void *, uint64_t);\n\

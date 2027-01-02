@@ -78,13 +78,13 @@ pub fn relay<R: Read + Send + 'static, W: Write>(
 #[must_use]
 pub fn command(arguments: &[String]) -> ExitCode {
     let [channel] = arguments else {
-        eprintln!("{}", bn_catalog::text("cli", "msg.dap_console_usage"));
+        bn_cli::error_line!("{}", bn_catalog::text("cli", "msg.dap_console_usage"));
         return ExitCode::from(bn_cli::output::TOOL_ERROR_STATUS);
     };
     match relay(Path::new(channel), io::stdin(), &mut io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!(
+            bn_cli::error_line!(
                 "{}",
                 bn_catalog::fill(
                     "cli",

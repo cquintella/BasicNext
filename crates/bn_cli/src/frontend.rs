@@ -56,7 +56,7 @@ pub(crate) fn read_source(options: &Options) -> Result<(SourceFile, Vec<Token>),
                     None,
                 ));
             }
-            eprintln!("error: cannot read {}: {error}", options.path);
+            crate::error_line!("error: cannot read {}: {error}", options.path);
             return Err(tool_error());
         }
     };
@@ -65,7 +65,7 @@ pub(crate) fn read_source(options: &Options) -> Result<(SourceFile, Vec<Token>),
     let tokens = match lex(&source) {
         Ok(tokens) => tokens,
         Err(diagnostic) => {
-            eprintln!("{}", render_diagnostic(&diagnostic, &source, options));
+            crate::error_line!("{}", render_diagnostic(&diagnostic, &source, options));
             return Err(language_error());
         }
     };

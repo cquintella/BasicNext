@@ -161,21 +161,21 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
             Ok(content) => match session.execute(&content, options) {
                 ExecutionOutcome::Success { stdout, .. } => {
                     if !stdout.is_empty() {
-                        print!("{stdout}");
+                        bn_cli::output::write_output(&stdout);
                     }
                 }
                 ExecutionOutcome::Failure { stdout, diagnostic } => {
                     if !stdout.is_empty() {
-                        print!("{stdout}");
+                        bn_cli::output::write_output(&stdout);
                     }
                     if let Some(diag) = diagnostic {
-                        eprintln!("{diag}");
+                        bn_cli::error_line!("{diag}");
                     }
                     return tool_error();
                 }
             },
             Err(err) => {
-                eprintln!("{err}");
+                bn_cli::error_line!("{err}");
                 return tool_error();
             }
         }
@@ -189,7 +189,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     bn_os_process::cancel_on_interrupt(session.cancel_token());
 
     let target = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
-    println!(
+    bn_cli::output_line!(
         "{}",
         bn_catalog::fill(
             "cli",
@@ -203,7 +203,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
     let mut rl = match rustyline::Editor::with_history(config, history) {
         Ok(editor) => editor,
         Err(err) => {
-            eprintln!("{err}");
+            bn_cli::error_line!("{err}");
             return tool_error();
         }
     };
@@ -264,7 +264,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
         match rl.readline(prompt) {
             Ok(line) => {
                 if !repl_line_fits(&buffer, &line) {
-                    eprintln!("{}", source_limit_error());
+                    bn_cli::error_line!("{}", source_limit_error());
                     buffer.clear();
                     continue;
                 }
@@ -299,7 +299,7 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                         let source_file = SourceFile::new("<session-classify>", &buffer);
                         let formatted =
                             present_diagnostic(&diagnostic, &source_file, None, options);
-                        eprintln!("{formatted}");
+                        bn_cli::error_line!("{formatted}");
                         rl.history_mut().record_failure(buffer.trim_end());
                         buffer.clear();
                     }
@@ -314,32 +314,32 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                                 notices,
                             } => {
                                 for notice in &notices {
-                                    eprintln!("{notice}");
+                                    bn_cli::error_line!("{notice}");
                                 }
                                 let _ = rl.add_history_entry(&submission);
                                 update_context(&repl_context, &session);
                                 // A preview replaces the value only, never
                                 // what the turn printed.
                                 if !stdout.is_empty() && !session.is_live() {
-                                    print!("{stdout}");
+                                    bn_cli::output::write_output(&stdout);
                                 }
                                 if let Some(preview) = structured_preview {
                                     if let Some(ty) = result_type {
-                                        println!("{preview} : {ty}");
+                                        bn_cli::output_line!("{preview} : {ty}");
                                     } else {
-                                        println!("{preview}");
+                                        bn_cli::output_line!("{preview}");
                                     }
                                 } else if let (Some(val), Some(ty)) = (result_value, result_type) {
-                                    println!("{val} : {ty}");
+                                    bn_cli::output_line!("{val} : {ty}");
                                 }
                             }
                             ExecutionOutcome::Failure { stdout, diagnostic } => {
                                 rl.history_mut().record_failure(&submission);
                                 if !stdout.is_empty() && !session.is_live() {
-                                    print!("{stdout}");
+                                    bn_cli::output::write_output(&stdout);
                                 }
                                 if let Some(diag) = diagnostic {
-                                    eprintln!("{diag}");
+                                    bn_cli::error_line!("{diag}");
                                 }
                             }
                         }
@@ -349,9 +349,9 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
             }
             Err(ReadlineError::Interrupted) => {
                 if buffer.is_empty() {
-                    println!("{}", bn_catalog::text("cli", "msg.bnr_ctrl_c_hint"));
+                    bn_cli::output_line!("{}", bn_catalog::text("cli", "msg.bnr_ctrl_c_hint"));
                 } else {
-                    println!("^C");
+                    bn_cli::output_line!("^C");
                     buffer.clear();
                 }
             }
@@ -359,11 +359,11 @@ pub fn run_repl(options: &Options, interpreter: &InterpreterOptions, version: &s
                 if buffer.is_empty() {
                     break ExitCode::SUCCESS;
                 }
-                eprintln!("{}", bn_catalog::text("cli", "err.bnr_source_incomplete"));
+                bn_cli::error_line!("{}", bn_catalog::text("cli", "err.bnr_source_incomplete"));
                 break tool_error();
             }
             Err(err) => {
-                eprintln!("{}", source_read_error(&err));
+                bn_cli::error_line!("{}", source_read_error(&err));
                 break tool_error();
             }
         }

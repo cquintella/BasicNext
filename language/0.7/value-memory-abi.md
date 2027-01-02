@@ -1,7 +1,7 @@
-# Value, memory, and ABI contract (to-be)
+# Value, memory, and ABI contract
 
 > Canonical: `language/0.7/value-memory-abi.md`\
-> Status: **0.6.5 object contract specified; implementation evidence remains per-wave.** The rows below are the normative ownership/lifetime invariants for ARC objects; they do not claim that M2 or M4 is complete.
+> Status: **0.6.5 object contract specified; implementation evidence remains per-wave.** The rows below are the normative ownership/lifetime invariants for ARC objects; they do not state which ones a backend serves.
 
 ## Why this exists
 
@@ -176,19 +176,63 @@ checking field offsets and alignment rather than baking a host pointer width
 into the language contract. Interpreter `Value` remains a private tagged
 representation; it is not ABI-visible.
 
-## Not a closed ABI manual
+## Scope of this contract
 
-The rows above close the 0.6.5 slice. Execution policy bit coverage for compiled targets is currently
-enforced across active `bn_rt` entry points for `POLICY_CLOCK`, `POLICY_CONSOLE`,
-`POLICY_FILESYSTEM`, `POLICY_NET`, `POLICY_DISPATCH`, and `POLICY_RANDOM`.
-Native filesystem HOST calls receive the artifact ceiling and rooted policy through
-the policy ABI and re-check it at the `bn_rt` call boundary. The artifact ceiling
-includes the `uses` records of the native libraries the program imports
-([0.7.md](0.7.md#capabilities-a-native-library-uses-077)), and `bni run` applies
-the same ceiling to every library call. Unlisted
-BNData/DataFrame native symbols, full network ownership tables, and the final
-extracted-crate ABI remain open; do not treat this document as a complete ABI
-manual.
+This document, the ABI records of `bn_abi.h` and the section on native
+libraries of [0.7.md](0.7.md#capabilities-a-native-library-uses-077) are the
+contract between a program and a native library. `bn_abi.h` is installed in
+`share/bn/include`.
+
+A native library is **trusted code**. It runs inside the process, with the
+rights of the process, and nothing isolates it: the `uses` records are what the
+library states about itself, and they bind the host services below, not calls
+that the library makes to the operating system. `--sandbox` therefore loads the
+libraries of the toolchain only.
+
+### ABI versions
+
+A host of ABI version *H* serves a library built for version *L* when *L* is
+*H*, or when *L* is at least 1 and below *H*: a later version only appends
+fields and services. Version 0 is not stable, and only a host of version 0
+serves it. Any other library is refused before its code runs. The current
+version is 0.
+
+### Host services
+
+`bn_ctx` leads to one table, `bn_host_v1`. A library checks `abi_version` and
+the readable `size` before it calls a service (`BN_HOST_HAS_SLOT`). "Status"
+means 0 for success and a negative `BN_HOST_ERR_*` code for a failure. A file
+handle belongs to the library that opened it.
+
+| Service | Arguments after the host | Owner of the result | Policy | Failure |
+| --- | --- | --- | --- | --- |
+| `allows` | capability name | none | answers from the policy | 0 when granted, 1 when refused |
+| `console_write` | bytes, length | none | `Console` | status |
+| `console_flush` | none | none | `Console` | status |
+| `file_write` | file, bytes, length | none | checked at the open | status |
+| `file_close` | file | ends the handle | none | status |
+| `timestamp_ms` | none | none | none | none |
+| `arc_register` | class, payload, destructor | the program holds one reference | none | 0 |
+| `arc_resolve` | handle, class | the library's own payload | none | null |
+| `arc_retain` | handle | adds one reference | none | -1 |
+| `arc_release` | handle | ends one reference | none | -1 |
+| `string_bytes` | text, out bytes, out length | borrowed for the call | none | status |
+| `string_new` | bytes, length, out text | one reference, given to the library | none | status |
+| `string_release` | text | ends one reference | none | status |
+| `file_open` | path, mode, out file | handle of the library | `FileSystem`, roots, read-only | status |
+| `file_read` | file, buffer, length, out count | none | checked at the open | status |
+| `file_create_private` | path, out file | handle of the library | `FileSystem`, write | status |
+| `file_discard` | file | ends the handle, removes the file | none | status |
+| `path_authorize` | path, write | none | answers from the `FileSystem` policy | status |
+| `file_seek` | file, offset, origin, out position | none | checked at the open | status |
+| `dir_create_all` | path | none | `FileSystem`, write | status |
+| `file_create_staged` | path, replace, out file | handle of the library | `FileSystem`, write | status |
+| `ffi_path` | index, out text | one reference, given to the library | none | status |
+| `copy_at_end` | action, word | the host keeps the action until the copy ends | none | status |
+| `program_directory` | out text | one reference, given to the library | none | status |
+| `socket_reserve` | none | one place in the socket quota | socket quota | status |
+| `socket_release` | none | ends one place | none | status |
+| `borrowed_region_id` | parameter index | none | none | 0 |
 
 ## Required contract areas (normative checklist)
 
@@ -211,7 +255,7 @@ Interpret and compile must agree on these observables for the support subset.
 - How **`RELEASE`** (and scope/reassignment) affects binding and handle validity.
 - When using a handle after delete / move is a **language trap** vs undefined/internal failure.
 - Interaction with HOST resources (files, sockets) if a handle wraps them — deny/use-after-close rules.
-- **Library host files** (BDFL decision, 2026-12-11). A file a native library opens through the host table (`file_open_append` or `file_open_mode` of `bn_host_v1`) stays open until the library closes it with `file_close`, across library calls and on both backends; the host closes every file still open when the program ends. A handle belongs to the library that opened it: the native library a binding names, identified by its archive (BDFL decision, 2026-12-11); every member of that library, in any call and in any task, may use it. A handle that is unknown, already closed or opened by another library is refused alike: `file_write` and `file_read` return `HOST_ERR_BROKEN_PIPE`, `file_close` returns a non-zero status, and the file stays as it was. A program holds at most 256 open library files, all libraries together (BDFL decision, 2026-12-11): `file_open` and `file_open_mode` past that bound return `HOST_ERR_OTHER` with no handle in the out slot, before any file is opened or created; closing a file frees its place. A call to these slots that belongs to no library call, as from a thread a library started, owns no file: it opens none (`HOST_ERR_PERMISSION_DENIED`) and every handle is unknown to it.
+- **Library host files** (BDFL decision, 2026-12-11). A file a native library opens through the host table (`file_open` of `bn_host_v1`) stays open until the library closes it with `file_close`, across library calls and on both backends; the host closes every file still open when the program ends. A handle belongs to the library that opened it: the native library a binding names, identified by its archive (BDFL decision, 2026-12-11); every member of that library, in any call and in any task, may use it. A handle that is unknown, already closed or opened by another library is refused alike: `file_write` and `file_read` return `HOST_ERR_BROKEN_PIPE`, `file_close` returns a non-zero status, and the file stays as it was. A program holds at most 256 open library files, all libraries together (BDFL decision, 2026-12-11): `file_open` and `file_open_mode` past that bound return `HOST_ERR_OTHER` with no handle in the out slot, before any file is opened or created; closing a file frees its place. A call to these slots that belongs to no library call, as from a thread a library started, owns no file: it opens none (`HOST_ERR_PERMISSION_DENIED`) and every handle is unknown to it.
 - **Library private files** (BDFL decision, 2026-12-17). The slots `file_create_private` and `file_discard` let a native library build an output privately and take it back if the work fails. Publication occurs on close (BDFL decision, 2026-12-19).
   - `file_create_private(host, path, out_file) -> i32` prepares a new regular file in owner-only storage on the destination filesystem. It does not create the destination entry. An existing entry at the destination, a symbolic link included, is `HOST_ERR_ALREADY_EXISTS`. A path the write policy refuses, or any path under a read-only policy, is `HOST_ERR_PERMISSION_DENIED`. A null, empty or invalid path or a null `out_file` is `HOST_ERR_INVALID_INPUT`. `*out_file` is set to `0` before any check. The handle is open for `file_write` and `file_read`, belongs to the calling library and counts in the bound of 256. Past that bound the call returns `HOST_ERR_OTHER` before the file is created.
   - An explicit successful `file_close` publishes the completed file atomically without replacing any destination entry. A destination that appears before publication is `HOST_ERR_ALREADY_EXISTS`. An unsuccessful close consumes the handle and takes back only the private output. If the host cannot establish private storage or guarantee publication without replacement, the operation fails with the applicable `HOST_ERR_*` status.

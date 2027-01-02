@@ -141,6 +141,9 @@ is restrictive; combine with
 .B --read-root
 and
 .BR --write-root .
+Native libraries load only from the toolchain, and a program that imports one
+that runs native code of its choice is refused with
+.BR LIBRARY_LOAD_REFUSED .
 .TP
 .BI --read-root " dir"
 Allow reads under
