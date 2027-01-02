@@ -1,6 +1,6 @@
 // Basic Next 0.5.0 core ASYNC example: typed parallel approximation of pi.
 
-ASYNC FUNCTION PiPart0() AS FLOAT OR Error
+FUNCTION PiPart0() AS FLOAT OR Error
     LET sum AS FLOAT = 0.0
     LET index AS INTEGER = 0
     WHILE index < 100
@@ -11,7 +11,7 @@ ASYNC FUNCTION PiPart0() AS FLOAT OR Error
     RETURN 4.0 * sum
 END FUNCTION
 
-ASYNC FUNCTION PiPart1() AS FLOAT OR Error
+FUNCTION PiPart1() AS FLOAT OR Error
     LET sum AS FLOAT = 0.0
     LET index AS INTEGER = 0
     WHILE index < 100
@@ -22,7 +22,7 @@ ASYNC FUNCTION PiPart1() AS FLOAT OR Error
     RETURN 4.0 * sum
 END FUNCTION
 
-ASYNC FUNCTION PiPart2() AS FLOAT OR Error
+FUNCTION PiPart2() AS FLOAT OR Error
     LET sum AS FLOAT = 0.0
     LET index AS INTEGER = 0
     WHILE index < 100
@@ -33,7 +33,7 @@ ASYNC FUNCTION PiPart2() AS FLOAT OR Error
     RETURN 4.0 * sum
 END FUNCTION
 
-ASYNC FUNCTION PiPart3() AS FLOAT OR Error
+FUNCTION PiPart3() AS FLOAT OR Error
     LET sum AS FLOAT = 0.0
     LET index AS INTEGER = 0
     WHILE index < 100

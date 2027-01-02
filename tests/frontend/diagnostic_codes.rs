@@ -201,7 +201,7 @@ END FUNCTION
     #[test]
     fn unresolved_type() {
         let source = "\
-ASYNC FUNCTION Work() AS VOID
+FUNCTION Work() AS VOID
 END FUNCTION
 FUNCTION Start() AS VOID
     LET t AS Task OR Error = ASYNC(Work)
@@ -282,17 +282,18 @@ END FUNCTION
     #[test]
     fn async_return_type() {
         let source = "\
-ASYNC FUNCTION Work() AS INTEGER
+FUNCTION Work() AS INT64
     RETURN 1
 END FUNCTION
 FUNCTION Start() AS VOID
+    LET t AS Task OR Error = ASYNC(Work)
 END FUNCTION
 ";
         let diagnostic = analyze_err("async_return_type.bn", source);
         assert_diagnostic(
             &diagnostic,
             DiagId::ASYNC_RETURN_TYPE,
-            (1, 26),
+            (5, 36),
             "ASYNC_RETURN_TYPE",
         );
     }
@@ -313,7 +314,7 @@ END FUNCTION
     #[test]
     fn await_result_type() {
         let source = "\
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 FUNCTION Start() AS VOID
@@ -331,7 +332,7 @@ END FUNCTION
     fn refuses_untyped_await(line: &str, column: usize) {
         let source = format!(
             "\
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 FUNCTION Start() AS VOID
@@ -363,7 +364,7 @@ END FUNCTION
     #[test]
     fn await_timeout() {
         let source = "\
-ASYNC FUNCTION Work() AS VOID
+FUNCTION Work() AS VOID
 END FUNCTION
 FUNCTION Start() AS VOID
     LET t AS Task OR Error = ASYNC(Work)

@@ -375,7 +375,6 @@ pub(super) fn begin_restore() -> bool {
     let mut spins = 0_u32;
     loop {
         if transition(&[ACTIVE], RESTORING) {
-            KITTY_ACTIVE.store(false, Ordering::Release);
             return true;
         }
         match STATE.load(Ordering::Acquire) {
@@ -393,9 +392,17 @@ pub(super) fn begin_restore() -> bool {
     }
 }
 
+/// Marks Kitty as left, once the sequence that pops it was written. Not before:
+/// a termination signal in the middle of the restore pops it while the mark is
+/// set. One between the two pops twice, harmless on an empty stack.
+pub(super) fn kitty_popped() {
+    KITTY_ACTIVE.store(false, Ordering::Release);
+}
+
 /// Ends a restore begun by `begin_restore`; a termination handler that
 /// took over meanwhile keeps its final state.
 pub(super) fn end_restore() {
+    kitty_popped();
     let _ = transition(&[RESTORING], INACTIVE);
 }
 
@@ -413,8 +420,11 @@ pub(super) fn raise_sigint() {
 /// stop handler holds it; for an exit that cannot take the keyboard lock.
 pub(super) fn restore_published() {
     if transition(&[ACTIVE], RESTORING) {
-        let kitty = KITTY_ACTIVE.swap(false, Ordering::AcqRel);
-        leave(&saved_modes(), kitty);
+        leave(&saved_modes(), KITTY_ACTIVE.load(Ordering::Acquire));
         end_restore();
     }
 }
+
+#[cfg(test)]
+#[path = "posix_signal_tests.rs"]
+mod tests;

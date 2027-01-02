@@ -62,6 +62,7 @@ pub(crate) fn emit_preamble(
             let global = string_global(&function.name, value.0);
             text.global(LlvmGlobal::string_literal(global, string, false));
         }
+        analysis.constant_literals.define(text, &function.name);
         intrinsics.extend(analysis.intrinsics.iter().cloned());
     }
     if uses_input {
@@ -597,7 +598,7 @@ fn emit_trampoline(
         text.emit(I::call(T::Void, symbol, dispatch_arguments));
         stop_check(text);
     } else if !aggregate_return {
-        // A `FUNCTION` that is not `ASYNC` may return `T` alone, a success.
+        // A function that returns `T` alone always succeeds.
         assert!(
             task_fn.return_type.is_task_result(),
             "validated ASYNC return type"

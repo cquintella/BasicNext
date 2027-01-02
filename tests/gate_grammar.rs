@@ -339,9 +339,6 @@ fn stable_name(cfg: &Cfg, rule: usize) -> String {
 
 /// Refusals of the parser that the EBNF does not state: rule and message.
 const PARSER_REFUSES: &[(&str, &str)] = &[
-    // ASYNC FUNCTION is to leave the language; no class has ever had one.
-    ("async-method-declaration", "expected punctuation"),
-    ("class-member", "expected punctuation"),
     // What a CONST without AS may infer.
     ("const-declaration", CONST_INFERENCE),
     ("simple-statement", CONST_INFERENCE),
@@ -391,13 +388,6 @@ fn the_parser_and_the_ebnf_agree_on_a_sentence_of_each_production() {
 
 /// Productions that no file of `VALID` uses, by reason.
 const NOT_IN_VALID: &[(&str, &[&str])] = &[
-    (
-        "ASYNC FUNCTION in a class: the parser refuses it",
-        &[
-            "async-method-declaration -> \"ASYNC\" \"FUNCTION\" function-signature-body",
-            "class-member$grp -> async-method-declaration",
-        ],
-    ),
     (
         "a fixture is one file, and these need a module of the program",
         &[

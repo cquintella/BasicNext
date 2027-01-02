@@ -1,7 +1,7 @@
 // Deterministic parallel reliability simulation for four production lines.
 // Each task simulates 120 days with a periodic outage schedule.
 
-ASYNC FUNCTION LineA() AS VOID
+FUNCTION LineA() AS VOID
     LET day AS INTEGER = 0
     LET outages AS INTEGER = 0
     WHILE day < 120
@@ -13,7 +13,7 @@ ASYNC FUNCTION LineA() AS VOID
     PRINT "line-A: outages=", outages, " cost=", outages * 100
 END FUNCTION
 
-ASYNC FUNCTION LineB() AS VOID
+FUNCTION LineB() AS VOID
     LET day AS INTEGER = 0
     LET outages AS INTEGER = 0
     WHILE day < 120
@@ -25,7 +25,7 @@ ASYNC FUNCTION LineB() AS VOID
     PRINT "line-B: outages=", outages, " cost=", outages * 200
 END FUNCTION
 
-ASYNC FUNCTION LineC() AS VOID
+FUNCTION LineC() AS VOID
     LET day AS INTEGER = 0
     LET outages AS INTEGER = 0
     WHILE day < 120
@@ -37,7 +37,7 @@ ASYNC FUNCTION LineC() AS VOID
     PRINT "line-C: outages=", outages, " cost=", outages * 300
 END FUNCTION
 
-ASYNC FUNCTION LineD() AS VOID
+FUNCTION LineD() AS VOID
     LET day AS INTEGER = 0
     LET outages AS INTEGER = 0
     WHILE day < 120

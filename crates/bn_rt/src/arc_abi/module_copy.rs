@@ -52,7 +52,9 @@ impl Drop for FreshCoreGuard {
                 break;
             }
             for (destructor, address, box_address) in drained {
-                bn_abi::run_library_destructor(destructor, address);
+                crate::ffi_boundary_abi::completes(|| {
+                    bn_abi::run_library_destructor(destructor, address);
+                });
                 if box_address != 0 {
                     free_object(box_address);
                 }

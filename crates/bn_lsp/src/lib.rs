@@ -150,7 +150,15 @@ fn read_bounded_message(input: &mut impl std::io::BufRead) -> std::io::Result<Op
 fn write_bounded_message(output: &mut impl std::io::Write, msg: &Message) -> std::io::Result<()> {
     let payload = serde_json::to_vec(msg)
         .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
-    write!(output, "Content-Length: {}\r\n\r\n", payload.len())?;
+    write!(
+        output,
+        "{}\r\n\r\n",
+        bn_catalog::fill(
+            "protocol",
+            "transport.content_length",
+            &[("bytes", &payload.len())]
+        )
+    )?;
     output.write_all(&payload)?;
     output.flush()
 }

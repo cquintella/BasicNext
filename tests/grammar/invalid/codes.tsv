@@ -3,6 +3,8 @@ alternative-duplicate-member.bn	TYPE_MISMATCH
 alternative-narrowing-without-is.bn	TYPE_MISMATCH
 alternative-without-initializer.bn	TYPE_MISMATCH
 as-string-from-alternative.bn	TYPE_MISMATCH
+async-function-modifier.bn	E0100
+async-method-modifier.bn	E0100
 async-parameter-user-class-named-queue.bn	TYPE_MISMATCH
 bad-escape.bn	E0001
 bad-input-call.bn	E0100
@@ -10,6 +12,7 @@ bare-continue.bn	E0101
 bare-stop.bn	E0101
 beep-on-integer.bn	NAME_NOT_FOUND
 bnmath-unknown-export.bn	MODULE_NOT_FOUND
+bracket-literal-ambiguous-alternative.bn	TYPE_MISMATCH
 caret-exponentiation.bn	E0001
 class-vector-without-initializer.bn	TYPE_MISMATCH
 cls-without-operand.bn	E0100

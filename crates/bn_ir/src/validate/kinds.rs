@@ -5,7 +5,8 @@
 
 use bn_types::Type;
 
-use crate::{Diagnostic, Module, invalid_ir};
+use super::type_classes::contains_named_type;
+use crate::{Diagnostic, Module, Span, invalid_ir};
 
 /// Structural rules for `FunctionKind`. Backends select
 /// entry points, constructors and destructors by kind, so a mislabelled
@@ -75,12 +76,33 @@ pub(super) fn validate_function_kinds(module: &Module) -> Result<(), Diagnostic>
             }
             User => {}
         }
-        if function.asynchronous && !function.return_type.is_task_result() {
-            return Err(invalid_ir(
-                bn_catalog::text("frontend", "ir.async_result_type"),
-                function.span,
-            ));
-        }
     }
     Ok(())
+}
+
+/// Checks what a submission gives to a worker: the queue, when there is one,
+/// and a function whose result the task channel carries.
+pub(super) fn task_submission(
+    queue: Option<&Type>,
+    task: Option<&Type>,
+    span: Span,
+) -> Result<(), Diagnostic> {
+    if queue.is_some_and(|queue| !contains_named_type(queue, "Queue")) {
+        return Err(invalid_ir(
+            bn_catalog::text("frontend", "ir.task_queue"),
+            span,
+        ));
+    }
+    match task {
+        None | Some(Type::Unknown) => Ok(()),
+        Some(Type::Function { return_type, .. }) if return_type.is_task_result() => Ok(()),
+        Some(Type::Function { .. }) => Err(invalid_ir(
+            bn_catalog::text("frontend", "ir.async_result_type"),
+            span,
+        )),
+        Some(_) => Err(invalid_ir(
+            bn_catalog::text("frontend", "ir.task_function"),
+            span,
+        )),
+    }
 }

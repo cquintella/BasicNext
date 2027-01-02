@@ -41,6 +41,7 @@ impl Parser<'_> {
                 self.take();
                 continue;
             }
+            self.refuse_async_modifier()?;
             if stop_at_else && self.keyword("ELSE") {
                 return Ok((BlockTerm::Else, statements));
             }

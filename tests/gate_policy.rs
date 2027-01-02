@@ -538,7 +538,7 @@ const TREE_RULES: &[GateSpec] = &[
             "#[unsafe(no_mangle)]\npub extern \"C\" fn bn_gate_probe() -> i32 {\n    0\n}\n",
         ),
         stale: Stale::Registration,
-        unavailable: Unavailable::Steps(&[Step::Remove("crates/bn_rt/src/host_abi.rs")]),
+        unavailable: Unavailable::Steps(&[Step::Remove("crates/bn_copy_abi/src/lib.rs")]),
     },
     GateSpec {
         id: "PUBLIC-REFERENCES",

@@ -87,7 +87,7 @@ pub enum Type {
 }
 
 impl Type {
-    /// Whether `self`, the declared result of an `ASYNC FUNCTION`, is `T` or
+    /// Whether `self`, the declared result of a task function, is `T` or
     /// `T OR Error` with `T` in the primitive scalar MVP set: `VOID`,
     /// `INTEGER` (`INT32`), `FLOAT` (`FLOAT64`), `STRING`, `BOOLEAN`. The
     /// task channel carries nothing else.

@@ -142,7 +142,7 @@ fn a_session_turn_fills_stderr_with_eprint() {
     assert_eq!(answer["stderr"], "b 2\n", "{answer}");
 }
 
-const TASK_PROGRAM: &str = "ASYNC FUNCTION Work() AS INTEGER OR Error
+const TASK_PROGRAM: &str = "FUNCTION Work() AS INTEGER OR Error
     PRINT \"task out\"
     EPRINT \"task err\"
     PRINT \"task more\"
@@ -240,13 +240,13 @@ fn merged_runs_ending(
     runs
 }
 
-const NESTED_PROGRAM: &str = "ASYNC FUNCTION Inner() AS INTEGER OR Error
+const NESTED_PROGRAM: &str = "FUNCTION Inner() AS INTEGER OR Error
     PRINT \"inner out\"
     EPRINT \"inner err\"
     RETURN 1
 END FUNCTION
 
-ASYNC FUNCTION Outer() AS INTEGER OR Error
+FUNCTION Outer() AS INTEGER OR Error
     PRINT \"outer before\"
     LET t AS Task OR Error = ASYNC(Inner)
     IF t IS Error THEN
@@ -289,7 +289,7 @@ fn a_nested_task_output_joins_the_outer_task_in_order() {
 /// `Start` waits until `Work` has finished and ends without an `AWAIT`.
 const UNAWAITED_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     PRINT \"task out\"
     EPRINT \"task err\"
     RETURN 1
@@ -329,7 +329,7 @@ fn a_finished_task_output_is_forwarded_without_an_await() {
     }
 }
 
-const LOUD_TASK_PROGRAM: &str = "ASYNC FUNCTION Loud() AS INTEGER OR Error
+const LOUD_TASK_PROGRAM: &str = "FUNCTION Loud() AS INTEGER OR Error
     LET wide AS STRING = \"x\"
     FOR i AS INTEGER = 1 TO 10
         wide = wide + wide
@@ -399,7 +399,7 @@ fn a_session_turn_keeps_its_last_256_kib() {
 /// bytes) are dropped.
 const FINISHED_TOGETHER_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Loud() AS INTEGER OR Error
+FUNCTION Loud() AS INTEGER OR Error
     LET wide AS STRING = \"x\"
     FOR i AS INTEGER = 1 TO 10
         wide = wide + wide
@@ -448,7 +448,7 @@ fn finished_tasks_keep_their_last_256_kib_in_total() {
 /// error report, on both backends.
 const FAILED_START_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     PRINT \"task out\"
     RETURN 1
 END FUNCTION

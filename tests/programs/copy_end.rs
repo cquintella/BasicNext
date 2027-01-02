@@ -52,7 +52,7 @@ CLASS S
     PUBLIC STATIC failure AS INTEGER OR Error = 0
 END CLASS
 
-ASYNC FUNCTION Fill(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Fill(n AS INTEGER) AS INTEGER OR Error
     LET text AS STRING = STR(n) + "0123456789"
     FOR k AS INTEGER = 1 TO 8
         text = text + text

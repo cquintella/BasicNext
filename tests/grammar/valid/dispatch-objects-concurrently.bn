@@ -13,7 +13,7 @@ CLASS Cell
     END FUNCTION
 END CLASS
 
-ASYNC FUNCTION Churn() AS VOID OR Error
+FUNCTION Churn() AS VOID OR Error
     LET round AS INTEGER = 0
     LET total AS INTEGER = 0
     WHILE round < 2000

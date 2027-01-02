@@ -157,6 +157,7 @@ fn test_analysis(module: &Module, values: HashMap<ValueId, Type>) -> LoweringAna
         symbols: HashMap::new(),
         functions: HashMap::new(),
         strings: Vec::new(),
+        constant_literals: crate::vector_literals::ConstantLiterals::default(),
         input_count: 0,
         released_symbols: HashSet::new(),
         caller_struct_results: HashSet::new(),

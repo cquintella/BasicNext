@@ -97,7 +97,11 @@ pub(crate) fn emit_shift(
         bn_diag::DiagId::INVALID_SHIFT_COUNT,
         vec![(
             "detail",
-            Fact::Text(format!("shift count must be in 0..{width}")),
+            Fact::Text(bn_catalog::fill(
+                "frontend",
+                "msg.shift_count_range",
+                &[("width", &width)],
+            )),
         )],
     );
     text.assign(

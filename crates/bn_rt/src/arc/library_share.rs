@@ -54,7 +54,10 @@ pub struct LibraryShare {
 impl Drop for LibraryShare {
     fn drop(&mut self) {
         if self.holders.leave() {
-            bn_abi::run_library_destructor(self.destructor, self.payload);
+            let (destructor, payload) = (self.destructor, self.payload);
+            crate::ffi_boundary_abi::completes(|| {
+                bn_abi::run_library_destructor(destructor, payload);
+            });
         }
     }
 }

@@ -641,7 +641,7 @@ fn invalid_error_arguments_stop_in_all_modes() {
 #[test]
 fn hierarchical_domains_in_all_modes() {
     assert_source_modes(
-        r#"ASYNC FUNCTION Halt() AS INTEGER OR Error
+        r#"FUNCTION Halt() AS INTEGER OR Error
     STOP 7
 END FUNCTION
 

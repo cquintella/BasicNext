@@ -817,3 +817,19 @@ END FUNCTION
         );
     }
 }
+
+/// The prefix `VAL` reads is an optional sign, decimal digits, then an
+/// optional fraction (0.7.md, Core `VAL` and `STR` built-ins), so a fraction
+/// alone is no number.
+#[test]
+fn val_leading_digit_is_required_before_a_fraction() {
+    support::assert_all_print(
+        "val-leading-digit",
+        r#"FUNCTION Start() AS VOID
+    PRINT VAL(".5"), VAL("-.5"), VAL("+.5"), VAL("  .5abc"), VAL(".")
+    PRINT VAL("0.5"), VAL("-0.5"), VAL("5."), VAL("5.x"), VAL("00.25")
+END FUNCTION
+"#,
+        "0.0 0.0 0.0 0.0 0.0\n0.5 -0.5 5.0 5.0 0.25\n",
+    );
+}

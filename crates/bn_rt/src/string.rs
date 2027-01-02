@@ -20,13 +20,14 @@ use std::io::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{LibcStdout, trap_abi};
+use crate::ffi_boundary_abi::{guarded, guarded_or_end};
 
 mod registry;
 
 pub use registry::live_error_record_count;
 pub(crate) use registry::register_error_record;
 use registry::{
-    LIVE_ERROR_RECORDS, clear_freed_error_record, clear_string_capacity,
+    LIVE_ERROR_RECORDS, clear_freed_error_record, clear_string_capacity, error_records_exist,
     is_registered_error_record, record_string_capacity, take_string_capacity,
     unregister_error_record, was_freed_error_record,
 };
@@ -89,7 +90,7 @@ pub fn live_string_count() -> u64 {
 #[allow(unsafe_code, reason = "C ABI diagnostic/test hook")]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_live_count() -> u64 {
-    live_string_count()
+    guarded_or_end(live_string_count)
 }
 
 /// The header of a STRING payload.
@@ -127,9 +128,10 @@ fn header_mut<'a>(ptr: *mut c_char) -> Option<&'a StringHeader> {
     reason = "a runtime trap ends the program: the language's defined outcome of this failure"
 )]
 fn trap_count(key: &'static str) -> ! {
-    trap_abi::mark_trapped();
-    let message = bn_catalog::text("string", key);
-    trap_abi::write_report(message);
+    guarded((), || {
+        trap_abi::mark_trapped();
+        trap_abi::write_report(bn_catalog::text("string", key));
+    });
     std::process::exit(1);
 }
 
@@ -137,7 +139,10 @@ fn trap_count(key: &'static str) -> ! {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
-    let Some(header) = header_mut(ptr.cast_mut()).or_else(|| live_record_header(ptr)) else {
+    // Every copy of a text comes here, so only the step that can panic runs in
+    // the boundary: a reference that was not counted would be used after the end.
+    let record = || guarded_or_end(|| live_record_header(ptr));
+    let Some(header) = header_mut(ptr.cast_mut()).or_else(record) else {
         return 0;
     };
     loop {
@@ -166,39 +171,10 @@ pub extern "C" fn bn_rt_str_retain(ptr: *const c_char) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
-    if !ptr.is_null() && was_freed_error_record(ptr) {
-        trap_count("release-of-zero");
-    }
-    if let Some(header) = record_header_for_release(ptr) {
-        loop {
-            let current = header.ref_count.load(Ordering::Relaxed);
-            if current == IMMORTAL_REF_COUNT {
-                return 0;
-            }
-            if current == 0 {
-                trap_count("release-of-zero");
-            }
-            if !is_registered_error_record(ptr) {
-                trap_count("release-of-zero");
-            }
-            if header
-                .ref_count
-                .compare_exchange_weak(current, current - 1, Ordering::Release, Ordering::Relaxed)
-                .is_err()
-            {
-                continue;
-            }
-            if current == 1 {
-                std::sync::atomic::fence(Ordering::Acquire);
-                if !unregister_error_record(ptr) {
-                    trap_count("release-of-zero");
-                }
-                LIVE_ERROR_RECORDS.fetch_sub(1, Ordering::Release);
-                // SAFETY: `ptr` is a live `ErrorRecord` whose reference count dropped 1 -> 0.
-                unsafe { free_record(ptr) };
-            }
-            return 0;
-        }
+    // Every assignment of a text comes here, so only the steps that can panic
+    // run in the boundary; one that does leaks the buffer.
+    if error_records_exist() && guarded(true, || released_record(ptr)) {
+        return 0;
     }
     let Some(header) = header_mut(ptr.cast_mut()) else {
         return 0;
@@ -224,21 +200,69 @@ pub extern "C" fn bn_rt_str_release(ptr: *const c_char) -> i32 {
         }
         if current == 1 {
             std::sync::atomic::fence(Ordering::Acquire);
-            #[cfg(debug_assertions)]
-            if !unregister_heap_string(ptr) {
-                trap_count("release-of-zero");
-            }
-            scalar_index::forget(ptr, header.len);
-            clear_string_capacity(ptr);
-            LIVE_STRINGS.fetch_sub(1, Ordering::Release);
-            // SAFETY: a non-null STRING is preceded by its header; the allocation is the header, the payload and a trailing NUL, and a null allocation is not read.
-            let base = unsafe { ptr.cast::<u8>().sub(HEADER_SIZE) };
-            // SAFETY: `base` is the block `c_string_from_bytes` allocated, and
-            // this thread observed the count fall from 1 to 0.
-            unsafe { libc::free(base.cast::<libc::c_void>().cast_mut()) };
+            guarded((), || free_string(ptr, header.len));
         }
         return 0;
     }
+}
+
+/// Releases `ptr` when it is an error record, and tells whether it is one. A
+/// record that was freed traps.
+#[allow(unsafe_code, reason = "frees a record whose count reached 0")]
+fn released_record(ptr: *const c_char) -> bool {
+    if !ptr.is_null() && was_freed_error_record(ptr) {
+        trap_count("release-of-zero");
+    }
+    let Some(header) = record_header_for_release(ptr) else {
+        return false;
+    };
+    loop {
+        let current = header.ref_count.load(Ordering::Relaxed);
+        if current == IMMORTAL_REF_COUNT {
+            return true;
+        }
+        if current == 0 {
+            trap_count("release-of-zero");
+        }
+        if !is_registered_error_record(ptr) {
+            trap_count("release-of-zero");
+        }
+        if header
+            .ref_count
+            .compare_exchange_weak(current, current - 1, Ordering::Release, Ordering::Relaxed)
+            .is_err()
+        {
+            continue;
+        }
+        if current == 1 {
+            std::sync::atomic::fence(Ordering::Acquire);
+            if !unregister_error_record(ptr) {
+                trap_count("release-of-zero");
+            }
+            LIVE_ERROR_RECORDS.fetch_sub(1, Ordering::Release);
+            // SAFETY: `ptr` is a live `ErrorRecord` whose reference count dropped 1 -> 0.
+            unsafe { free_record(ptr) };
+        }
+        return true;
+    }
+}
+
+/// Frees the buffer of `ptr`, a text of `len` bytes, after this thread saw its
+/// count fall from 1 to 0.
+#[allow(unsafe_code, reason = "frees the block of a STRING")]
+fn free_string(ptr: *const c_char, len: u64) {
+    #[cfg(debug_assertions)]
+    if !unregister_heap_string(ptr) {
+        trap_count("release-of-zero");
+    }
+    scalar_index::forget(ptr, len);
+    clear_string_capacity(ptr);
+    LIVE_STRINGS.fetch_sub(1, Ordering::Release);
+    // SAFETY: a non-null STRING is preceded by its header; the allocation is the header, the payload and a trailing NUL, and a null allocation is not read.
+    let base = unsafe { ptr.cast::<u8>().sub(HEADER_SIZE) };
+    // SAFETY: `base` is the block `c_string_from_bytes` allocated, and
+    // this thread observed the count fall from 1 to 0.
+    unsafe { libc::free(base.cast::<libc::c_void>().cast_mut()) };
 }
 
 /// Maximum UTF-8 byte length of a `STRING` (matches `INTEGER` `LEN` ceiling).
@@ -391,13 +415,15 @@ pub fn c_string_from_bytes(bytes: &[u8]) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_cstr_copy(ptr: *const c_char) -> *mut c_char {
-    if ptr.is_null() {
-        return std::ptr::null_mut();
-    }
-    // SAFETY: `ptr` is a NUL-terminated C string owned by the process image
-    // (`main`'s argv), not a STRING payload.
-    let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
-    c_string_from_bytes(bytes)
+    guarded_or_end(|| {
+        if ptr.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: `ptr` is a NUL-terminated C string owned by the process image
+        // (`main`'s argv), not a STRING payload.
+        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
+        c_string_from_bytes(bytes)
+    })
 }
 
 /// The payload bytes of a STRING. The length is the header's, so a NUL inside
@@ -430,12 +456,14 @@ pub(crate) fn pack_utf8(character: char) -> u64 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_from_char(code: i64) -> *mut c_char {
-    let Some(character) = u32::try_from(code).ok().and_then(char::from_u32) else {
-        return std::ptr::null_mut();
-    };
-    let mut buf = [0_u8; 4];
-    let encoded = character.encode_utf8(&mut buf);
-    c_string_from_bytes(encoded.as_bytes())
+    guarded_or_end(|| {
+        let Some(character) = u32::try_from(code).ok().and_then(char::from_u32) else {
+            return std::ptr::null_mut();
+        };
+        let mut buf = [0_u8; 4];
+        let encoded = character.encode_utf8(&mut buf);
+        c_string_from_bytes(encoded.as_bytes())
+    })
 }
 
 /// A STRING of one scalar packed by [`pack_utf8`]. Zero is U+0000, one byte,
@@ -443,15 +471,17 @@ pub extern "C" fn bn_rt_str_from_char(code: i64) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
-    if packed == 0 {
-        return c_string_from_bytes(&[0]);
-    }
-    let bytes = packed.to_ne_bytes();
-    let end = bytes
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(bytes.len());
-    c_string_from_bytes(&bytes[..end])
+    guarded_or_end(|| {
+        if packed == 0 {
+            return c_string_from_bytes(&[0]);
+        }
+        let bytes = packed.to_ne_bytes();
+        let end = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(bytes.len());
+        c_string_from_bytes(&bytes[..end])
+    })
 }
 
 /// Allocates a heap STRING from a C byte buffer so external libraries cross via C ABI.
@@ -460,7 +490,7 @@ pub extern "C" fn bn_rt_str_from_packed(packed: u64) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_from_bytes(bytes: *const u8, len: usize) -> *mut c_char {
-    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+    guarded(std::ptr::null_mut(), || {
         if bytes.is_null() || len == 0 {
             return try_c_string_from_bytes(&[]).unwrap_or(std::ptr::null_mut());
         }
@@ -478,17 +508,19 @@ pub extern "C" fn bn_rt_str_from_bytes(bytes: *const u8, len: usize) -> *mut c_c
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_utf8_bytes(ptr: *const c_char, out_len: *mut usize) -> *const u8 {
-    let Some(bytes) = slice_from_raw(ptr) else {
-        return std::ptr::null();
-    };
-    if std::str::from_utf8(bytes).is_err() {
-        return std::ptr::null();
-    }
-    if !out_len.is_null() {
-        // SAFETY: `out_len` was checked non-null and points to a caller-owned slot.
-        unsafe { out_len.write(bytes.len()) };
-    }
-    bytes.as_ptr()
+    guarded(std::ptr::null(), || {
+        let Some(bytes) = slice_from_raw(ptr) else {
+            return std::ptr::null();
+        };
+        if std::str::from_utf8(bytes).is_err() {
+            return std::ptr::null();
+        }
+        if !out_len.is_null() {
+            // SAFETY: `out_len` was checked non-null and points to a caller-owned slot.
+            unsafe { out_len.write(bytes.len()) };
+        }
+        bytes.as_ptr()
+    })
 }
 
 /// Concatenates two native strings `(left_ptr, left_len)` and `(right_ptr, right_len)`
@@ -502,7 +534,7 @@ pub extern "C" fn bn_rt_str_concat(
     right_ptr: *const c_char,
     _right_len: i64,
 ) -> *mut c_char {
-    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+    guarded(std::ptr::null_mut(), || {
         string_concat(left_ptr, right_ptr, false)
     })
 }
@@ -520,7 +552,7 @@ pub extern "C" fn bn_rt_str_concat_owned(
     right_ptr: *const c_char,
     _right_len: i64,
 ) -> *mut c_char {
-    crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+    guarded(std::ptr::null_mut(), || {
         string_concat(left_ptr, right_ptr, true)
     })
 }
@@ -609,6 +641,7 @@ fn string_concat(
 
 /// Orders two strings by Unicode scalar (`-1`, `0`, `1`). Valid UTF-8 byte
 /// order is scalar order (0.7.md, STRING comparisons).
+/// Without a panic boundary, as [`bn_rt_str_len`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_cmp(left: *const c_char, right: *const c_char) -> i32 {
@@ -627,6 +660,7 @@ pub extern "C" fn bn_rt_str_cmp(left: *const c_char, right: *const c_char) -> i3
 }
 
 /// Returns equality of two strings (1 if equal, 0 if not).
+/// Without a panic boundary, as [`bn_rt_str_len`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_eq(left: *const c_char, right: *const c_char) -> i32 {
@@ -640,6 +674,7 @@ pub extern "C" fn bn_rt_str_eq(left: *const c_char, right: *const c_char) -> i32
 }
 
 /// Returns the number of Unicode scalar values in the string.
+/// Only reads bytes, so no step can panic: it has no panic boundary, whose cost a loop would show.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_len(text: *const c_char) -> i32 {
@@ -656,33 +691,39 @@ pub extern "C" fn bn_rt_str_len(text: *const c_char) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_asc(text: *const c_char) -> i64 {
-    let Some(bytes) = slice_from_raw(text) else {
-        return -1;
-    };
-    std::str::from_utf8(bytes)
-        .ok()
-        .and_then(|text| text.chars().next())
-        .map_or(-1, |character| i64::from(u32::from(character)))
+    guarded_or_end(|| {
+        let Some(bytes) = slice_from_raw(text) else {
+            return -1;
+        };
+        std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.chars().next())
+            .map_or(-1, |character| i64::from(u32::from(character)))
+    })
 }
 
 /// Classic BASIC numeric prefix conversion (`VAL(text AS STRING) AS FLOAT`).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_val(text: *const c_char) -> f64 {
-    let Some(bytes) = slice_from_raw(text) else {
-        return 0.0;
-    };
-    std::str::from_utf8(bytes).map_or(0.0, bn_core_text::parse_val)
+    guarded_or_end(|| {
+        let Some(bytes) = slice_from_raw(text) else {
+            return 0.0;
+        };
+        std::str::from_utf8(bytes).map_or(0.0, bn_core_text::parse_val)
+    })
 }
 
 /// Returns one UTF-8 scalar packed in native byte order. U+0000 is allowed.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_str_char_utf8(code: i64) -> u64 {
-    let Some(character) = u32::try_from(code).ok().and_then(char::from_u32) else {
-        return u64::MAX;
-    };
-    pack_utf8(character)
+    guarded_or_end(|| {
+        let Some(character) = u32::try_from(code).ok().and_then(char::from_u32) else {
+            return u64::MAX;
+        };
+        pack_utf8(character)
+    })
 }
 
 mod scalar_index;
@@ -701,26 +742,30 @@ pub extern "C" fn bn_rt_str_index_utf8(
     index: i32,
     trap: *const c_char,
 ) -> u64 {
-    let bytes = slice_from_raw(text).unwrap_or_default();
-    let character = usize::try_from(index)
-        .ok()
-        .and_then(|position| scalar_index::read(bytes, position));
-    let Some(character) = character else {
-        let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
-        let length = i128::try_from(valid_text.chars().count()).unwrap_or(i128::MAX);
-        trap_abi::report(trap, [index.into(), length]);
-        return NO_CHARACTER;
-    };
-    pack_utf8(character)
+    guarded(NO_CHARACTER, || {
+        let bytes = slice_from_raw(text).unwrap_or_default();
+        let character = usize::try_from(index)
+            .ok()
+            .and_then(|position| scalar_index::read(bytes, position));
+        let Some(character) = character else {
+            let valid_text = std::str::from_utf8(bytes).unwrap_or_default();
+            let length = i128::try_from(valid_text.chars().count()).unwrap_or(i128::MAX);
+            trap_abi::report(trap, [index.into(), length]);
+            return NO_CHARACTER;
+        };
+        pack_utf8(character)
+    })
 }
 
 /// Emits the exact UTF-8 bytes of a string to stdout without terminating early at NUL.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_str(text: *const c_char, _len: i64) {
-    if let Some(bytes) = slice_from_raw(text) {
-        let _ = LibcStdout.write_all(bytes);
-    }
+    guarded_or_end(|| {
+        if let Some(bytes) = slice_from_raw(text) {
+            let _ = LibcStdout.write_all(bytes);
+        }
+    });
 }
 
 thread_local! {
@@ -737,30 +782,32 @@ thread_local! {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_input_line(_reusable: *mut c_char) -> *mut c_char {
-    crate::keyboard_abi::restore_process_keyboard();
-    let _ = crate::console::flush_process_console();
-    let mut line = String::new();
-    let read = std::io::stdin().read_line(&mut line);
-    INPUT_FAILED.with(|failed| failed.set(read.is_err()));
-    match read {
-        Ok(0) => std::ptr::null_mut(),
-        Err(error) => {
-            crate::trap_abi::record_failure(crate::RuntimeFailure {
-                code: bn_catalog::text("console", "input.error_code"),
-                facts: vec![("detail", crate::cannot_read_input(&error))],
-            });
-            std::ptr::null_mut()
-        }
-        Ok(_) => {
-            if line.ends_with('\n') {
-                line.pop();
-                if line.ends_with('\r') {
-                    line.pop();
-                }
+    guarded_or_end(|| {
+        crate::keyboard_abi::restore_process_keyboard();
+        let _ = crate::console::flush_process_console();
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line);
+        INPUT_FAILED.with(|failed| failed.set(read.is_err()));
+        match read {
+            Ok(0) => std::ptr::null_mut(),
+            Err(error) => {
+                crate::trap_abi::record_failure(crate::RuntimeFailure {
+                    code: bn_catalog::text("console", "input.error_code"),
+                    facts: vec![("detail", crate::cannot_read_input(&error))],
+                });
+                std::ptr::null_mut()
             }
-            c_string_from_bytes(line.as_bytes())
+            Ok(_) => {
+                if line.ends_with('\n') {
+                    line.pop();
+                    if line.ends_with('\r') {
+                        line.pop();
+                    }
+                }
+                c_string_from_bytes(line.as_bytes())
+            }
         }
-    }
+    })
 }
 
 /// Nonzero when this thread's last `bn_rt_input_line` failed to read; its
@@ -768,7 +815,7 @@ pub extern "C" fn bn_rt_input_line(_reusable: *mut c_char) -> *mut c_char {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_input_failed() -> i32 {
-    i32::from(INPUT_FAILED.with(std::cell::Cell::get))
+    guarded(1, || i32::from(INPUT_FAILED.with(std::cell::Cell::get)))
 }
 
 // The error record shares the STRING header and its release path: a STRING

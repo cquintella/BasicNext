@@ -72,12 +72,13 @@ pub(crate) fn emit_new(
     });
 }
 
-/// `void bn_arc_drop_STRING(ptr object)`: releases the texts in index order.
+/// `i64 bn_arc_drop_STRING(ptr object)`: releases the texts in index order.
+/// None of them waits in the release queue.
 pub(crate) fn emit_drop(text: &mut LlvmModule) {
     crate::ir::write_declarations(text, &[&STR_RELEASE]);
     let mut function = LlvmFunction::new_definition(
         super::arc_runtime::drop_symbol(STRING_REGION),
-        T::Void,
+        T::I64,
         vec![(T::Ptr, "object".into())],
     );
     function.set_linkage("private");
@@ -119,7 +120,9 @@ pub(crate) fn emit_drop(text: &mut LlvmModule) {
     step.terminate(I::Br {
         dest: "head".into(),
     });
-    function.add_block("end").terminate(I::Ret { val: None });
+    function.add_block("end").terminate(I::Ret {
+        val: Some((T::I64, O::int(super::arc_runtime::NONE_WAITS))),
+    });
     text.blank();
     text.function(function);
 }

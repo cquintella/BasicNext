@@ -211,7 +211,7 @@ CLASS EntryHolder
     END FUNCTION
 END CLASS
 
-ASYNC FUNCTION TaskStaticAlternative() AS INTEGER OR Error
+FUNCTION TaskStaticAlternative() AS INTEGER OR Error
     LET local AS Entry
     local.name = "t" + "ask"
     local.at = [7, 8]

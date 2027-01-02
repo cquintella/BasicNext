@@ -38,7 +38,7 @@ fn contained(declarations: &str, body: &str, code: &str, text: &str) {
     let source = format!(
         r#"{COMMON}
 {declarations}
-ASYNC FUNCTION Work(zero AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(zero AS INTEGER) AS INTEGER OR Error
     LET loud AS Loud = NEW Loud()
     loud.Touch()
     PRINT "in the task"
@@ -187,11 +187,11 @@ fn an_initializer() {
 fn a_task_inside_a_task() {
     let source = format!(
         r#"{COMMON}
-ASYNC FUNCTION Inner(zero AS INTEGER) AS INTEGER OR Error
+FUNCTION Inner(zero AS INTEGER) AS INTEGER OR Error
     RETURN 7 % zero
 END FUNCTION
 
-ASYNC FUNCTION Outer(zero AS INTEGER) AS INTEGER OR Error
+FUNCTION Outer(zero AS INTEGER) AS INTEGER OR Error
     LET task AS Task OR Error = ASYNC(Inner, zero)
     IF task IS Error THEN
         RETURN 1
@@ -235,7 +235,7 @@ END FUNCTION
 fn the_program_itself_still_ends() {
     let source = format!(
         r#"{COMMON}
-ASYNC FUNCTION Work(zero AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(zero AS INTEGER) AS INTEGER OR Error
     RETURN 7 % zero
 END FUNCTION
 

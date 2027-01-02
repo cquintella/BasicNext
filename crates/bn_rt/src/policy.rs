@@ -702,34 +702,40 @@ pub(crate) fn install_artifact_policy(version: u32, ceiling: u64) -> i32 {
     reason = "an invalid execution policy ends the compiled program before Start"
 )]
 pub extern "C" fn bn_rt_policy_check(status: i32) {
-    if status != POLICY_OK {
-        std::process::exit(2);
-    }
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if status != POLICY_OK {
+            std::process::exit(2);
+        }
+    });
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
-    let mut guard = current_mut();
-    guard.fs = FsPolicy {
-        read_only: guard.fs.read_only,
-        ..FsPolicy::denied()
-    };
-    POLICY_OK
+    crate::ffi_boundary_abi::guarded(POLICY_INVALID, || {
+        let mut guard = current_mut();
+        guard.fs = FsPolicy {
+            read_only: guard.fs.read_only,
+            ..FsPolicy::denied()
+        };
+        POLICY_OK
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_root(write: i32, path: *const c_char) -> i32 {
-    let Some(path) = path_text(path) else {
-        return POLICY_INVALID;
-    };
-    let Ok(root) = RootedDir::new(Path::new(&path)) else {
-        return POLICY_INVALID;
-    };
-    let mut guard = current_mut();
-    if !guard.startup_filesystem_denied {
-        guard.fs_mut().add_root(write != 0, root);
-    }
-    POLICY_OK
+    crate::ffi_boundary_abi::guarded(POLICY_INVALID, || {
+        let Some(path) = path_text(path) else {
+            return POLICY_INVALID;
+        };
+        let Ok(root) = RootedDir::new(Path::new(&path)) else {
+            return POLICY_INVALID;
+        };
+        let mut guard = current_mut();
+        if !guard.startup_filesystem_denied {
+            guard.fs_mut().add_root(write != 0, root);
+        }
+        POLICY_OK
+    })
 }
 
 fn path_text(path: *const c_char) -> Option<String> {
@@ -791,49 +797,61 @@ impl RegistryError {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_config_get(key: *const c_char, out: Option<&mut *mut c_char>) -> i32 {
-    const OPERATION: &str = bn_types::HOST_CONFIG_GET;
-    let Some(out) = out else {
-        return RegistryError::Io.code();
-    };
-    *out = std::ptr::null_mut();
-    let path = current().config_path.clone();
-    let result = crate::string::slice_from_raw(key)
-        .and_then(|bytes| str::from_utf8(bytes).ok())
-        .ok_or(RegistryError::InvalidKey)
-        .and_then(|key| read_registry(path.as_deref(), key));
-    let error = match result {
-        Ok(value) => {
-            *out = crate::string::c_string_from_bytes(value.as_bytes());
-            if !out.is_null() {
-                return 0;
-            }
-            RegistryError::Io
-        }
-        Err(error) => error,
-    };
-    crate::set_error_report(error.code(), OPERATION, error.message(), "");
-    error.code()
+    crate::ffi_boundary_abi::guarded_or_report(
+        RegistryError::Io.code(),
+        std::panic::AssertUnwindSafe(|| {
+            const OPERATION: &str = bn_types::HOST_CONFIG_GET;
+            let Some(out) = out else {
+                return RegistryError::Io.code();
+            };
+            *out = std::ptr::null_mut();
+            let path = current().config_path.clone();
+            let result = crate::string::slice_from_raw(key)
+                .and_then(|bytes| str::from_utf8(bytes).ok())
+                .ok_or(RegistryError::InvalidKey)
+                .and_then(|key| read_registry(path.as_deref(), key));
+            let error = match result {
+                Ok(value) => {
+                    *out = crate::string::c_string_from_bytes(value.as_bytes());
+                    if !out.is_null() {
+                        return 0;
+                    }
+                    RegistryError::Io
+                }
+                Err(error) => error,
+            };
+            crate::set_error_report(error.code(), OPERATION, error.message(), "");
+            error.code()
+        }),
+    )
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_config_set(key: *const c_char, value: *const c_char) -> i32 {
-    let policy = current().clone();
-    let result = (|| {
-        let key = crate::string::slice_from_raw(key)
-            .and_then(|bytes| str::from_utf8(bytes).ok())
-            .ok_or(RegistryError::InvalidKey)?;
-        let value = crate::string::slice_from_raw(value)
-            .and_then(|bytes| str::from_utf8(bytes).ok())
-            .ok_or(RegistryError::Io)?;
-        policy.registry_set(key, value)
-    })();
-    match result {
-        Ok(()) => 0,
-        Err(error) => {
-            crate::set_error_report(error.code(), bn_types::HOST_CONFIG_SET, error.message(), "");
-            error.code()
+    crate::ffi_boundary_abi::guarded_or_report(RegistryError::Io.code(), || {
+        let policy = current().clone();
+        let result = (|| {
+            let key = crate::string::slice_from_raw(key)
+                .and_then(|bytes| str::from_utf8(bytes).ok())
+                .ok_or(RegistryError::InvalidKey)?;
+            let value = crate::string::slice_from_raw(value)
+                .and_then(|bytes| str::from_utf8(bytes).ok())
+                .ok_or(RegistryError::Io)?;
+            policy.registry_set(key, value)
+        })();
+        match result {
+            Ok(()) => 0,
+            Err(error) => {
+                crate::set_error_report(
+                    error.code(),
+                    bn_types::HOST_CONFIG_SET,
+                    error.message(),
+                    "",
+                );
+                error.code()
+            }
         }
-    }
+    })
 }
 
 // HOST configuration adapter: the environment selects the file and names

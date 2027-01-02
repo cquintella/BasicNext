@@ -19,7 +19,8 @@ use bn_ir::{FunctionKind, Module};
 use super::{llvm_function_symbol, sanitize_symbol};
 use crate::ir::{BasicBlock, ICmpCond, LlvmFunction, LlvmInst, LlvmOperand, LlvmType};
 use crate::runtime_abi::{
-    ARC_ADDRESS, ARC_DECLARATIONS, ARC_FINISH_DESTROY, ARC_RELEASE, ARC_RETAIN, TRAP_REPORT_FAILURE,
+    ARC_ADDRESS, ARC_DECLARATIONS, ARC_FINISH_DESTROY, ARC_RELEASE, ARC_RETAIN, RELEASE_CLOSE,
+    RELEASE_DRAIN, RELEASE_OPEN, TRAP_REPORT_FAILURE,
 };
 
 /// Byte offset of the core id in an object or region header.
@@ -126,6 +127,8 @@ pub(crate) const RETAIN: &str = "bn_arc_retain";
 pub(crate) const RELEASE: &str = "bn_arc_release";
 pub(crate) const WEAK_ID: &str = "bn_arc_weak_id";
 pub(crate) use crate::weak_ref::WEAK_READ;
+/// What a destruction returns when none of its releases waits.
+pub(crate) const NONE_WAITS: i64 = -1;
 const DESTROY: &str = "bn_arc_destroy";
 
 fn reg(name: &str) -> LlvmOperand {
@@ -227,41 +230,149 @@ fn retain() -> LlvmFunction {
     function
 }
 
-fn release() -> LlvmFunction {
+/// The name `release` gives the position its queued releases start at.
+const WAITS_FROM: &str = "from";
+/// The parameter with the location of the release.
+const SITE: &str = "site";
+
+/// `void bn_arc_release(ptr object, i32 line, i32 column, ptr site)`. `sited`: the
+/// program has a `DESTRUCTOR`, whose guarded entry reads `site`; those that run
+/// from the queue read it too, for this release started them.
+fn release(sited: bool) -> LlvmFunction {
+    use super::frame_guard::{RELEASE_SITE, set_entry_site, set_site};
     let mut function = on_object(RELEASE, |function| {
-        let live = function.current_block_mut().expect("live block");
-        live.push_assign(
-            "status",
-            ARC_RELEASE.call([reg("id"), reg("line"), reg("column")]),
-        );
-        check_status(live, "counted");
-        let counted = function.add_block("counted");
-        counted.push_assign(
-            "last",
-            LlvmInst::icmp(
-                ICmpCond::Eq,
-                LlvmType::I32,
-                reg("status"),
-                LlvmOperand::int(1),
-            ),
-        );
-        counted.terminate(LlvmInst::CondBr {
-            cond: reg("last"),
-            true_dest: "destroy".into(),
-            false_dest: "done".into(),
-        });
+        function.params.push((LlvmType::Ptr, SITE.into()));
+        count_release(function);
         let destroy = function.add_block("destroy");
-        destroy.push(LlvmInst::call(
-            LlvmType::Void,
-            DESTROY,
-            vec![(LlvmType::Ptr, reg("object"))],
-        ));
+        if sited {
+            destroy.push(set_entry_site(reg(SITE)));
+        }
+        destroy.push_assign(WAITS_FROM, call_destroy());
+        if !sited {
+            drain_waiting(function, "done");
+            return;
+        }
+        destroy.push(set_entry_site(LlvmOperand::null()));
+        drain_around(
+            function,
+            "done",
+            |drain| {
+                let outer = LlvmInst::load(LlvmType::Ptr, LlvmOperand::global(RELEASE_SITE));
+                drain.push_assign("outer", outer);
+                drain.push(set_site(RELEASE_SITE, reg(SITE)));
+            },
+            |drain| drain.push(set_site(RELEASE_SITE, reg("outer"))),
+        );
+    });
+    invariant_block(&mut function);
+    function
+}
+
+/// `void symbol(ptr payload, i32 line, i32 column)`: one reference to an
+/// object or a region fewer, from the release queue. What the object held
+/// waits in the same queue, whose loop called this step. `sited`: as in
+/// `release`.
+pub(crate) fn object_step(symbol: &str, sited: bool) -> LlvmFunction {
+    use super::frame_guard::{RELEASE_SITE, set_entry_site};
+    let mut function = on_object(symbol, |function| {
+        count_release(function);
+        let destroy = function.add_block("destroy");
+        if sited {
+            let site = LlvmInst::load(LlvmType::Ptr, LlvmOperand::global(RELEASE_SITE));
+            destroy.push_assign(SITE, site);
+            destroy.push(set_entry_site(reg(SITE)));
+        }
+        destroy.push_assign(WAITS_FROM, call_destroy());
+        if sited {
+            destroy.push(set_entry_site(LlvmOperand::null()));
+        }
         destroy.terminate(LlvmInst::Br {
             dest: "done".into(),
         });
     });
     invariant_block(&mut function);
     function
+}
+
+/// destroys it, and nothing it held waits.
+pub(crate) fn library_step(symbol: &str) -> LlvmFunction {
+    let mut function = crate::deferred_release::step_header(symbol);
+    let entry = function.add_block("entry");
+    entry.push_assign("id", crate::deferred_release::payload_handle());
+    entry.push_assign(
+        "status",
+        ARC_RELEASE.call([reg("id"), reg("line"), reg("column")]),
+    );
+    check_status(entry, "done");
+    function
+        .add_block("done")
+        .terminate(LlvmInst::Ret { val: None });
+    invariant_block(&mut function);
+    function
+}
+
+/// One reference fewer to the object `%id`: to `destroy` when it was the last.
+fn count_release(function: &mut LlvmFunction) {
+    let live = function.current_block_mut().expect("live block");
+    live.push_assign(
+        "status",
+        ARC_RELEASE.call([reg("id"), reg("line"), reg("column")]),
+    );
+    check_status(live, "counted");
+    let counted = function.add_block("counted");
+    counted.push_assign(
+        "last",
+        LlvmInst::icmp(
+            ICmpCond::Eq,
+            LlvmType::I32,
+            reg("status"),
+            LlvmOperand::int(1),
+        ),
+    );
+    counted.terminate(LlvmInst::CondBr {
+        cond: reg("last"),
+        true_dest: "destroy".into(),
+        false_dest: "done".into(),
+    });
+}
+
+fn call_destroy() -> LlvmInst {
+    LlvmInst::call(LlvmType::I64, DESTROY, vec![(LlvmType::Ptr, reg("object"))])
+}
+
+/// Ends the current block of `function`: releases what waits from `%from` on,
+/// unless it is negative (nothing waits), and goes to `next`.
+pub(crate) fn drain_waiting(function: &mut LlvmFunction, next: &str) {
+    drain_around(function, next, |_| {}, |_| {});
+}
+
+/// As [`drain_waiting`], with `before` and `after` around the drain.
+fn drain_around(
+    function: &mut LlvmFunction,
+    next: &str,
+    before: impl FnOnce(&mut BasicBlock),
+    after: impl FnOnce(&mut BasicBlock),
+) {
+    let block = function.current_block_mut().expect("open block");
+    block.push_assign(
+        "waits",
+        LlvmInst::icmp(
+            ICmpCond::Sge,
+            LlvmType::I64,
+            reg(WAITS_FROM),
+            LlvmOperand::int(0),
+        ),
+    );
+    block.terminate(LlvmInst::CondBr {
+        cond: reg("waits"),
+        true_dest: "drain".into(),
+        false_dest: next.into(),
+    });
+    let drain = function.add_block("drain");
+    before(drain);
+    drain.push(RELEASE_DRAIN.call([reg(WAITS_FROM)]));
+    after(drain);
+    drain.terminate(LlvmInst::Br { dest: next.into() });
 }
 
 /// The classes whose objects have a destruction of their own: those `NEW`
@@ -354,6 +465,8 @@ fn call_destructor(
 
 /// The destruction of an object of `class`: its `DESTRUCTOR`, then its
 /// `$release`, then heap vector buffers in the class and its inline fields.
+/// Returns where the releases of its fields start in the release queue, or
+/// `NONE_WAITS`.
 fn drop_function(
     text: &mut crate::ir::LlvmModule,
     module: &Module,
@@ -362,7 +475,7 @@ fn drop_function(
 ) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         drop_symbol(class),
-        LlvmType::Void,
+        LlvmType::I64,
         vec![(LlvmType::Ptr, "object".into())],
     );
     function.set_linkage("private");
@@ -385,12 +498,21 @@ fn drop_function(
         );
     }
     let run = function.add_block("fields");
+    let defers = crate::deferred_release::defers(module, class);
+    if defers {
+        run.push_assign("opened", RELEASE_OPEN.call([]));
+    }
     if let Some(callee) = module.function_of_kind(FunctionKind::ReleaseFields, class) {
         run.push(LlvmInst::call(
             LlvmType::Void,
             &llvm_function_symbol(&callee.name),
             vec![(LlvmType::Ptr, reg("object"))],
         ));
+    }
+    let mut waits = LlvmOperand::int(NONE_WAITS);
+    if defers {
+        run.push_assign(WAITS_FROM, RELEASE_CLOSE.call([reg("opened")]));
+        waits = reg(WAITS_FROM);
     }
     for (v_idx, (offset, ty)) in super::layout::vector_fields(module, class)
         .into_iter()
@@ -435,7 +557,9 @@ fn drop_function(
         }
         run.push(free);
     }
-    run.terminate(LlvmInst::Ret { val: None });
+    run.terminate(LlvmInst::Ret {
+        val: Some((LlvmType::I64, waits)),
+    });
     function
 }
 
@@ -445,10 +569,11 @@ fn drop_function(
 /// table, one indexed load (`vtables`); then the core frees the id and the
 /// memory is freed. A region of numbers (null class) and a class without a
 /// destruction of its own (a null slot) have none.
+/// Returns what the class's destruction does, for the caller to drain.
 fn destroy(string_regions: bool) -> LlvmFunction {
     let mut function = LlvmFunction::new_definition(
         DESTROY,
-        LlvmType::Void,
+        LlvmType::I64,
         vec![(LlvmType::Ptr, "object".into())],
     );
     function.set_linkage("private");
@@ -497,15 +622,30 @@ fn destroy(string_regions: bool) -> LlvmFunction {
         false_dest: "run".into(),
     });
     let run = function.add_block("run");
-    run.push(LlvmInst::call_operand(
-        LlvmType::Void,
-        reg("drop"),
-        vec![(LlvmType::Ptr, reg("object"))],
-    ));
+    run.push_assign(
+        "waiting",
+        LlvmInst::call_operand(
+            LlvmType::I64,
+            reg("drop"),
+            vec![(LlvmType::Ptr, reg("object"))],
+        ),
+    );
     run.terminate(LlvmInst::Br {
         dest: "free".into(),
     });
     let free = function.add_block("free");
+    let none = || LlvmOperand::int(NONE_WAITS);
+    free.push_assign(
+        WAITS_FROM,
+        LlvmInst::Phi {
+            ty: LlvmType::I64,
+            incoming: vec![
+                (none(), "entry".into()),
+                (none(), "lookup".into()),
+                (reg("waiting"), "run".into()),
+            ],
+        },
+    );
     load_id(free);
     free.push_assign("status", ARC_FINISH_DESTROY.call([reg("id")]));
     check_status(free, "freed");
@@ -533,7 +673,9 @@ fn destroy(string_regions: bool) -> LlvmFunction {
         "free",
         vec![(LlvmType::Ptr, allocation)],
     ));
-    freed.terminate(LlvmInst::Ret { val: None });
+    freed.terminate(LlvmInst::Ret {
+        val: Some((LlvmType::I64, reg(WAITS_FROM))),
+    });
     invariant_block(&mut function);
     function
 }
@@ -606,7 +748,7 @@ pub(crate) fn emit_glue(
     crate::ir::write_declarations(text, ARC_DECLARATIONS);
     for function in [
         retain(),
-        release(),
+        release(super::frame_guard::has_destructors(module)),
         destroy(string_regions),
         weak_id(),
         weak_read(),

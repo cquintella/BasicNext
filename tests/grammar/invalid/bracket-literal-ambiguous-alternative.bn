@@ -1,0 +1,9 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// The literal is an INTEGER[2], which is neither, and both accept it.
+FUNCTION Start() AS VOID
+    LET e AS INT16[2] OR INT64[2] = [1, 2]
+END FUNCTION

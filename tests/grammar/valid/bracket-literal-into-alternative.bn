@@ -1,0 +1,67 @@
+// Author: Carlos Quintella
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+// A bracket literal takes the alternative it is with no destination, or else
+// the only one that accepts it.
+STRUCT P
+    x AS INTEGER
+    y AS INTEGER
+END STRUCT
+STRUCT Name
+    first AS STRING
+    age AS INTEGER
+END STRUCT
+STRUCT Bag
+    items AS INTEGER[2]
+END STRUCT
+CLASS Holder
+    PUBLIC v AS INT16[2] OR NULL = [5, 6]
+    PUBLIC p AS P OR NULL = [7, 8]
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+FUNCTION Ret() AS INT16[2] OR Error
+    RETURN [11, 22]
+END FUNCTION
+FUNCTION Take(a AS INT16[2] OR NULL, b AS P OR NULL) AS VOID
+    IF a IS INT16[2] THEN
+        PRINT "a", a
+    END IF
+    IF b IS P THEN
+        PRINT "b", b.x, b.y
+    END IF
+END FUNCTION
+FUNCTION Start() AS VOID
+    LET m AS INT16[2] OR NULL = [11, 22]
+    PRINT m IS INT16[2]
+    LET r AS INT16[2] OR Error = Ret()
+    IF r IS INT16[2] THEN
+        PRINT r
+    END IF
+    Take([1, 2], [3, 4])
+    LET ps AS P[2] OR NULL = [[1, 2], [3, 4]]
+    IF ps IS P[2] THEN
+        PRINT ps[1].x
+    END IF
+    ps = [[9, 8], [7, 6]]
+    IF ps IS P[2] THEN
+        PRINT ps[1].x
+    END IF
+    LET bags AS Bag[2] OR NULL = [[[1, 2]], [[3, 4]]]
+    IF bags IS Bag[2] THEN
+        PRINT bags[1].items
+    END IF
+    LET h AS Holder = NEW Holder()
+    LET hv AS INT16[2] OR NULL = h.v
+    IF hv IS INT16[2] THEN
+        PRINT hv
+    END IF
+    LET e AS INTEGER[2] OR INT64[2] = [1, 2]
+    PRINT e IS INTEGER[2], e IS INT64[2]
+    LET big AS INTEGER[2] OR INT64[2] = [1, 3000000000]
+    PRINT big IS INTEGER[2], big IS INT64[2]
+    LET q AS P OR INTEGER[2] = [1, 2]
+    PRINT q IS P
+END FUNCTION

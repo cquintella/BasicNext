@@ -823,8 +823,16 @@ fn write_message(output: &mut impl Write, value: &Value) -> Result<(), String> {
     if payload.len() > MAX_MESSAGE_BYTES {
         return Err("DAP response exceeds 1 MiB".into());
     }
-    write!(output, "Content-Length: {}\r\n\r\n", payload.len())
-        .map_err(|error| error.to_string())?;
+    write!(
+        output,
+        "{}\r\n\r\n",
+        bn_catalog::fill(
+            "protocol",
+            "transport.content_length",
+            &[("bytes", &payload.len())]
+        )
+    )
+    .map_err(|error| error.to_string())?;
     output
         .write_all(&payload)
         .map_err(|error| error.to_string())?;

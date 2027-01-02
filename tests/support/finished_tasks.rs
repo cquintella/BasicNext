@@ -14,7 +14,7 @@
 
 /// The task that never ends; it goes with the functions of the program.
 pub const HOLD_FUNCTION: &str = r"
-ASYNC FUNCTION Hold(started AS STRING) AS INTEGER OR Error
+FUNCTION Hold(started AS STRING) AS INTEGER OR Error
     LET file AS FS.File OR Error = FS.Open(started, FS.WRITE)
     IF file IS Error THEN
         RETURN 0

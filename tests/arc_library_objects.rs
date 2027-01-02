@@ -364,7 +364,7 @@ END FUNCTION
 fn arc_audit_task_library_handle_result_is_rejected() {
     let program = "\
 IMPORT BNAbiShapes AS S
-ASYNC FUNCTION MakeCounter() AS S.Counter OR Error
+FUNCTION MakeCounter() AS S.Counter OR Error
     RETURN NEW S.Counter(12)
 END FUNCTION
 FUNCTION Start() AS VOID
@@ -387,4 +387,282 @@ END FUNCTION
         "{}",
         String::from_utf8_lossy(&checked.stderr)
     );
+}
+
+/// Runs `program` on both backends and compares what it writes with `expected`.
+fn assert_output_on_both_backends(name: &str, program: &str, expected: &str) {
+    let directory = setup_shapes_program(name, program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{backend}: {errors}");
+        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(text, expected, "{backend}: {errors}");
+    }
+}
+
+#[test]
+fn deep_chain_release_takes_the_stack_of_one_object() {
+    let program = "\
+CLASS Plain
+    PUBLIC next AS Plain OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Ended
+    PUBLIC STATIC count AS INTEGER = 0
+    PUBLIC other AS Ended OR NULL = NULL
+    PUBLIC next AS Ended OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        Ended.count += 1
+    END FUNCTION
+END CLASS
+
+STRUCT Link
+    next AS Mixed OR NULL = NULL
+END STRUCT
+
+CLASS Root
+    PUBLIC row AS Link[2]
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+CLASS Mixed EXTENDS Root
+    PUBLIC STATIC count AS INTEGER = 0
+    PUBLIC link AS Link
+    PUBLIC FUNCTION CONSTRUCTOR()
+        SUPER()
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        Mixed.count += 1
+    END FUNCTION
+END CLASS
+
+FUNCTION PlainChain() AS VOID
+    LET head AS Plain OR NULL = NULL
+    FOR i AS INTEGER = 1 TO COUNT
+        LET node AS Plain = NEW Plain()
+        node.next = head
+        head = node
+    END FOR
+END FUNCTION
+
+FUNCTION EndedChain(count AS INTEGER) AS VOID
+    LET head AS Ended OR NULL = NULL
+    FOR i AS INTEGER = 1 TO count
+        LET node AS Ended = NEW Ended()
+        node.next = head
+        head = node
+    END FOR
+END FUNCTION
+
+FUNCTION MixedChain() AS VOID
+    LET head AS Mixed OR NULL = NULL
+    FOR i AS INTEGER = 1 TO COUNT
+        LET node AS Mixed = NEW Mixed()
+        IF i % 2 = 0 THEN
+            node.link.next = head
+        ELSE
+            node.row[1].next = head
+        END IF
+        head = node
+    END FOR
+END FUNCTION
+
+FUNCTION InTask() AS INTEGER
+    LET before AS INTEGER = Ended.count
+    EndedChain(1000000)
+    RETURN Ended.count - before
+END FUNCTION
+
+FUNCTION Start() AS VOID OR Error
+    PlainChain()
+    PRINT \"plain\"
+    EndedChain(COUNT)
+    PRINT Ended.count
+    MixedChain()
+    PRINT Mixed.count
+    LET task AS Task OR Error = ASYNC(InTask)
+    IF task IS Error THEN
+        RETURN task
+    END IF
+    LET ended AS INTEGER OR Error = AWAIT(task, 60000)
+    IF ended IS Error THEN
+        RETURN ended
+    END IF
+    PRINT ended
+END FUNCTION
+";
+    // A task has a smaller stack than the program, so its chain is the one
+    // that ends a recursive release on `bnc`.
+    let program = program.replace("COUNT", "100000");
+    let expected = "plain\n100000\n100000\n1000000\n";
+    assert_output_on_both_backends("deep-chain", &program, expected);
+}
+
+#[test]
+fn deep_chain_release_keeps_the_order_of_destructors() {
+    let program = "\
+CLASS Leaf
+    PUBLIC name AS STRING = \"\"
+    PUBLIC FUNCTION CONSTRUCTOR(name AS STRING)
+        SELF.name = name
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        PRINT \"end\", SELF.name
+    END FUNCTION
+END CLASS
+
+STRUCT Pair
+    first AS Leaf OR NULL = NULL
+    second AS Leaf OR NULL = NULL
+END STRUCT
+
+CLASS Base
+    PUBLIC b1 AS Leaf = NEW Leaf(\"b1\")
+    PUBLIC b2 AS Leaf = NEW Leaf(\"b2\")
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        PRINT \"end Base\"
+    END FUNCTION
+END CLASS
+
+CLASS Tree EXTENDS Base
+    PUBLIC one AS Leaf = NEW Leaf(\"one\")
+    PUBLIC pair AS Pair = [NEW Leaf(\"first\"), NEW Leaf(\"second\")]
+    PUBLIC child AS Tree OR NULL = NULL
+    PUBLIC row AS Leaf[2] = [NEW Leaf(\"r0\"), NEW Leaf(\"r1\")]
+    PUBLIC name AS STRING = \"\"
+    PUBLIC FUNCTION CONSTRUCTOR(name AS STRING)
+        SUPER()
+        SELF.name = name
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        LET own AS Leaf = NEW Leaf(\"own\")
+        PRINT \"end Tree\", SELF.name, own.name
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET kept AS Leaf = NEW Leaf(\"kept\")
+    LET weak AS WEAK Tree OR NULL = NULL
+    LET top AS Tree = NEW Tree(\"top\")
+    LET under AS Tree = NEW Tree(\"under\")
+    under.one = kept
+    top.child = under
+    weak = under
+    RELEASE under
+    PRINT \"release\"
+    RELEASE top
+    PRINT weak IS NULL, kept.name
+END FUNCTION
+";
+    let expected = "\
+end one
+release
+end Tree top own
+end own
+end Base
+end r0
+end r1
+end Tree under own
+end own
+end Base
+end r0
+end r1
+end second
+end first
+end b2
+end b1
+end second
+end first
+end one
+end b2
+end b1
+TRUE kept
+end kept
+";
+    assert_output_on_both_backends("deep-chain-order", program, expected);
+}
+
+#[test]
+fn deep_chain_release_frees_library_handles_and_files() {
+    let program = "\
+IMPORT BNAbiShapes AS S
+IMPORT HOST.FileSystem AS FS
+
+CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC counter AS S.Counter OR NULL = NULL
+    PUBLIC file AS FS.File = NEW FS.File()
+    PUBLIC FUNCTION CONSTRUCTOR()
+    END FUNCTION
+END CLASS
+
+FUNCTION Chain() AS VOID
+    LET head AS Node OR NULL = NULL
+    LET shared AS S.Counter = NEW S.Counter(7)
+    FOR i AS INTEGER = 1 TO 100000
+        LET node AS Node = NEW Node()
+        node.counter = shared
+        IF i % 50000 = 0 THEN
+            node.counter = NEW S.Counter(5)
+        END IF
+        node.next = head
+        head = node
+    END FOR
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Chain()
+    PRINT \"live\", S.Shapes.LiveCounters()
+END FUNCTION
+";
+    assert_output_on_both_backends("deep-chain-handles", program, "live 0\n");
+}
+
+#[test]
+fn deep_chain_release_goes_on_after_a_stop() {
+    let program = "\
+CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC id AS INTEGER = 0
+    PUBLIC FUNCTION CONSTRUCTOR(id AS INTEGER)
+        SELF.id = id
+    END FUNCTION
+    FUNCTION DESTRUCTOR()
+        PRINT \"end\", SELF.id
+        IF SELF.id = 2 THEN
+            STOP 3
+        END IF
+    END FUNCTION
+END CLASS
+
+FUNCTION Chain() AS VOID
+    LET head AS Node OR NULL = NULL
+    FOR i AS INTEGER = 1 TO 3
+        LET node AS Node = NEW Node(i)
+        node.next = head
+        head = node
+    END FOR
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    Chain()
+    PRINT \"not reached\"
+END FUNCTION
+";
+    let directory = setup_shapes_program("deep-chain-stop", program);
+    for backend in ["bni", "bnc"] {
+        let out = run_on_backend(&directory, backend);
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{backend}: {errors}");
+        let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        assert_eq!(text, "end 3\nend 2\nend 1\n", "{backend}: {errors}");
+    }
 }

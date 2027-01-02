@@ -694,8 +694,15 @@ pub(crate) fn analyze_function<'a>(
         .filter(|(_, name)| module.functions.iter().any(|known| known.name == *name))
         .map(|(value, _)| value)
         .collect();
+    let multi_defs = def_counts
+        .into_iter()
+        .filter_map(|(value, count)| (count > 1).then_some(value))
+        .collect();
+    let constant_literals =
+        crate::vector_literals::ConstantLiterals::of(function, &value_uses, &multi_defs);
     Ok(LoweringAnalysis {
         module,
+        constant_literals,
         function_values,
         values,
         symbols,
@@ -716,10 +723,7 @@ pub(crate) fn analyze_function<'a>(
         uses_temporal_print,
         uses_heap: uses_heap || uses_arc,
         uses_arc,
-        multi_defs: def_counts
-            .into_iter()
-            .filter_map(|(value, count)| (count > 1).then_some(value))
-            .collect(),
+        multi_defs,
         intrinsics,
     })
 }

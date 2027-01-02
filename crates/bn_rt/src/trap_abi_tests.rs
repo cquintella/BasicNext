@@ -124,3 +124,27 @@ fn an_explicit_library_member_takes_priority_over_an_implicit_destructor() {
     super::bn_rt_library_call_site(std::ptr::null());
     super::bn_rt_library_destructor(std::ptr::null());
 }
+
+#[test]
+fn panic_boundary_core_trap_entries_answer_a_failure() {
+    super::LAST_FAILURE.with(|last| {
+        let _held = last.borrow_mut();
+        assert_eq!(super::bn_rt_failed(), 1);
+        assert_eq!(super::bn_rt_region_length(u64::MAX, -1, 4), 1);
+        super::bn_rt_trap_report_failure(std::ptr::null());
+    });
+    super::RUNS.with(|runs| {
+        let _held = runs.borrow_mut();
+        super::bn_rt_run_enter();
+        super::bn_rt_run_leave();
+    });
+    super::ENDED.with(|ended| {
+        let _held = ended.borrow_mut();
+        assert_eq!(super::bn_rt_run_ended(), 0);
+        let mut error = super::BnCallbackError::empty();
+        assert_eq!(
+            super::bn_rt_task_failed(&raw mut error),
+            super::STATUS_TASK_FAILED.cast_unsigned()
+        );
+    });
+}

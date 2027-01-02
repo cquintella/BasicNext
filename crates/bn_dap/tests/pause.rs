@@ -48,7 +48,7 @@ END FUNCTION
 /// `Listen` waits a minute for a peer, `Middle` for `Listen`, `Start` for
 /// `Middle`.
 const THREE_WAITS: &str = "IMPORT HOST.Net AS Net
-ASYNC FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
+FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
     LET address AS Net.Address OR Error = Net.Address.Parse(\"127.0.0.1\")
     IF address IS Error THEN
         RETURN 1
@@ -64,7 +64,7 @@ ASYNC FUNCTION Listen(own AS INTEGER) AS INTEGER OR Error
     END WHILE
     RETURN 3
 END FUNCTION
-ASYNC FUNCTION Middle(note AS INTEGER) AS INTEGER OR Error
+FUNCTION Middle(note AS INTEGER) AS INTEGER OR Error
     LET task AS Task OR Error = ASYNC(Listen, 5)
     IF task IS Task THEN
         LET ended AS INTEGER OR Error = AWAIT(task, 60000)

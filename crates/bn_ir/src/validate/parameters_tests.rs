@@ -30,7 +30,6 @@ fn accepts(declared: Type, use_of: impl Fn(SymbolId, Span) -> Instruction) -> bo
         name: "Show".into(),
         kind: FunctionKind::User,
         owner: None,
-        asynchronous: false,
         parameters: vec![Parameter {
             symbol: SymbolId(0),
             ty: declared,

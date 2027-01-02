@@ -168,8 +168,8 @@ fn object_release() -> LlvmFunction {
     lookup.terminate(I::cond_br(reg("nodrop"), "done", "run"));
     let run = function.add_block("run");
     let object = vec![(T::Ptr, reg("object"))];
-    run.push(I::call_operand(T::Void, reg("drop"), object));
-    run.terminate(I::br("done"));
+    run.push_assign("from", I::call_operand(T::I64, reg("drop"), object));
+    super::arc_runtime::drain_waiting(&mut function, "done");
     function.add_block("done").terminate(I::Ret { val: None });
     function
 }

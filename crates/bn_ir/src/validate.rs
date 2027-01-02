@@ -518,20 +518,11 @@ fn validate_instruction_types(
             }
         }
         super::Instruction::DispatchSubmit { queue, task, .. } => {
-            if let Some(queue) = queue
-                && let Some(queue_type) = value_types.get(queue)
-                && !contains_named_type(queue_type, "Queue")
-            {
-                return Err(invalid_ir("dispatch submission requires a Queue", span));
-            }
-            if let Some(task_type) = value_types.get(task)
-                && !matches!(task_type, Type::Function { .. } | Type::Unknown)
-            {
-                return Err(invalid_ir(
-                    "dispatch submission task must be a function",
-                    span,
-                ));
-            }
+            kinds::task_submission(
+                queue.and_then(|queue| value_types.get(&queue)),
+                value_types.get(task),
+                span,
+            )?;
         }
         super::Instruction::DispatchAwait {
             ticket, timeout, ..

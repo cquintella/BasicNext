@@ -58,6 +58,7 @@ pub use bn_core_net as net;
 #[cfg(feature = "net")]
 mod net_abi;
 pub mod policy;
+mod release_queue_abi;
 pub mod secure_fs;
 mod socket_quota_abi;
 pub mod static_file;
@@ -151,33 +152,39 @@ pub fn c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.NumProcs.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_host_num_procs(out: *mut i32) -> i32 {
-    let count = std::thread::available_parallelism()
-        .map_or(1, |c| i32::try_from(c.get()).unwrap_or(i32::MAX));
-    if !out.is_null() {
-        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-        unsafe { *out = count };
-    }
-    0
+    crate::ffi_boundary_abi::guarded_or_report(1, || {
+        let count = std::thread::available_parallelism()
+            .map_or(1, |c| i32::try_from(c.get()).unwrap_or(i32::MAX));
+        if !out.is_null() {
+            // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+            unsafe { *out = count };
+        }
+        0
+    })
 }
 
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Clock.Now.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_clock_now() -> i64 {
-    if !policy::allows(policy::POLICY_CLOCK) {
-        denied("HOST.Clock");
-        return -1;
-    }
-    timestamp_ms()
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !policy::allows(policy::POLICY_CLOCK) {
+            denied("HOST.Clock");
+            return -1;
+        }
+        timestamp_ms()
+    })
 }
 
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Clock.Timer.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_clock_timer() -> i64 {
-    if !policy::allows(policy::POLICY_CLOCK) {
-        denied("HOST.Clock");
-        return -1;
-    }
-    monotonic_ns()
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !policy::allows(policy::POLICY_CLOCK) {
+            denied("HOST.Clock");
+            return -1;
+        }
+        monotonic_ns()
+    })
 }
 
 static COMPILED_RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
@@ -185,44 +192,51 @@ static COMPILED_RANDOM_STATE: AtomicU64 = AtomicU64::new(0);
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Random.Seed.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_random_seed(seed: i64) -> i32 {
-    if !policy::allows(policy::POLICY_RANDOM) {
-        denied("HOST.Random");
-        return 2;
-    }
-    COMPILED_RANDOM_STATE.store(bn_types::random::seed_state(seed), Ordering::Relaxed);
-    0
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !policy::allows(policy::POLICY_RANDOM) {
+            denied("HOST.Random");
+            return 2;
+        }
+        COMPILED_RANDOM_STATE.store(bn_types::random::seed_state(seed), Ordering::Relaxed);
+        0
+    })
 }
 
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Random.Random.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_random_next() -> f64 {
-    if !policy::allows(policy::POLICY_RANDOM) {
-        denied("HOST.Random");
-        return f64::NAN;
-    }
-    let mut current = COMPILED_RANDOM_STATE.load(Ordering::Relaxed);
-    if current == 0 {
-        let initial = (monotonic_ns().cast_unsigned() ^ u64::from(std::process::id())).max(1);
-        if let Err(observed) =
-            COMPILED_RANDOM_STATE.compare_exchange(0, initial, Ordering::Relaxed, Ordering::Relaxed)
-        {
-            current = observed;
-        } else {
-            current = initial;
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if !policy::allows(policy::POLICY_RANDOM) {
+            denied("HOST.Random");
+            return f64::NAN;
         }
-    }
-    loop {
-        let next = bn_types::random::next_state(current);
-        match COMPILED_RANDOM_STATE.compare_exchange_weak(
-            current,
-            next,
-            Ordering::Relaxed,
-            Ordering::Relaxed,
-        ) {
-            Ok(_) => return bn_types::random::unit_interval(next),
-            Err(observed) => current = observed,
+        let mut current = COMPILED_RANDOM_STATE.load(Ordering::Relaxed);
+        if current == 0 {
+            let initial = (monotonic_ns().cast_unsigned() ^ u64::from(std::process::id())).max(1);
+            if let Err(observed) = COMPILED_RANDOM_STATE.compare_exchange(
+                0,
+                initial,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                current = observed;
+            } else {
+                current = initial;
+            }
         }
-    }
+        loop {
+            let next = bn_types::random::next_state(current);
+            match COMPILED_RANDOM_STATE.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return bn_types::random::unit_interval(next),
+                Err(observed) => current = observed,
+            }
+        }
+    })
 }
 
 fn console_status(result: Result<(), ConsoleError>) -> i32 {
@@ -419,13 +433,18 @@ pub extern "C" fn bn_rt_console_num_cols() -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_date(days: i32) {
-    let _ = LibcStdout.write_all(civil::format_date(days).as_bytes());
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let _ = LibcStdout.write_all(civil::format_date(days).as_bytes());
+    });
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_print_time(millis: i32) {
-    let _ = LibcStdout.write_all(civil::format_time(u32::try_from(millis).unwrap_or(0)).as_bytes());
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        let _ =
+            LibcStdout.write_all(civil::format_time(u32::try_from(millis).unwrap_or(0)).as_bytes());
+    });
 }
 
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.Console.NumRows.
@@ -449,65 +468,69 @@ pub extern "C" fn bn_rt_static_file_read_under_policy(
     err_cap: usize,
     err_len: *mut usize,
 ) -> i32 {
-    if path_ptr.is_null() {
-        return 1;
-    }
-    // SAFETY: `path_ptr` was checked non-null and holds `path_len` bytes from the caller.
-    let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr, path_len) };
-    let Ok(path_text) = std::str::from_utf8(path_bytes) else {
-        return 1;
-    };
-    match static_file::read_under_policy(std::path::Path::new(path_text), max_bytes) {
-        Ok(file) => {
-            if !out_mtime.is_null() {
-                // SAFETY: `out_mtime` was checked non-null and is caller-owned.
-                unsafe { out_mtime.write(file.mtime_secs) };
-            }
-            let len = file.bytes.len();
-            let raw = if len == 0 {
-                std::ptr::null_mut()
-            } else {
-                Box::into_raw(file.bytes.into_boxed_slice()).cast::<u8>()
-            };
-            if !out_ptr.is_null() {
-                // SAFETY: `out_ptr` was checked non-null and is caller-owned.
-                unsafe { out_ptr.write(raw) };
-            }
-            if !out_len.is_null() {
-                // SAFETY: `out_len` was checked non-null and is caller-owned.
-                unsafe { out_len.write(len) };
-            }
-            0
+    crate::ffi_boundary_abi::guarded(4, || {
+        if path_ptr.is_null() {
+            return 1;
         }
-        Err(static_file::StaticReadError::NotFound) => 1,
-        Err(static_file::StaticReadError::Forbidden) => 2,
-        Err(static_file::StaticReadError::TooLarge) => 3,
-        Err(static_file::StaticReadError::Io(message)) => {
-            let bytes = message.as_bytes();
-            let count = bytes.len().min(err_cap);
-            if !err_ptr.is_null() && count > 0 {
-                // SAFETY: `err_ptr` holds at least `err_cap >= count` writable bytes.
-                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), err_ptr, count) };
+        // SAFETY: `path_ptr` was checked non-null and holds `path_len` bytes from the caller.
+        let path_bytes = unsafe { std::slice::from_raw_parts(path_ptr, path_len) };
+        let Ok(path_text) = std::str::from_utf8(path_bytes) else {
+            return 1;
+        };
+        match static_file::read_under_policy(std::path::Path::new(path_text), max_bytes) {
+            Ok(file) => {
+                if !out_mtime.is_null() {
+                    // SAFETY: `out_mtime` was checked non-null and is caller-owned.
+                    unsafe { out_mtime.write(file.mtime_secs) };
+                }
+                let len = file.bytes.len();
+                let raw = if len == 0 {
+                    std::ptr::null_mut()
+                } else {
+                    Box::into_raw(file.bytes.into_boxed_slice()).cast::<u8>()
+                };
+                if !out_ptr.is_null() {
+                    // SAFETY: `out_ptr` was checked non-null and is caller-owned.
+                    unsafe { out_ptr.write(raw) };
+                }
+                if !out_len.is_null() {
+                    // SAFETY: `out_len` was checked non-null and is caller-owned.
+                    unsafe { out_len.write(len) };
+                }
+                0
             }
-            if !err_len.is_null() {
-                // SAFETY: `err_len` was checked non-null and is caller-owned.
-                unsafe { err_len.write(count) };
+            Err(static_file::StaticReadError::NotFound) => 1,
+            Err(static_file::StaticReadError::Forbidden) => 2,
+            Err(static_file::StaticReadError::TooLarge) => 3,
+            Err(static_file::StaticReadError::Io(message)) => {
+                let bytes = message.as_bytes();
+                let count = bytes.len().min(err_cap);
+                if !err_ptr.is_null() && count > 0 {
+                    // SAFETY: `err_ptr` holds at least `err_cap >= count` writable bytes.
+                    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), err_ptr, count) };
+                }
+                if !err_len.is_null() {
+                    // SAFETY: `err_len` was checked non-null and is caller-owned.
+                    unsafe { err_len.write(count) };
+                }
+                4
             }
-            4
         }
-    }
+    })
 }
 
 /// Frees a byte buffer returned by [`bn_rt_static_file_read_under_policy`].
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_static_file_free(ptr: *mut u8, len: usize) {
-    if !ptr.is_null() && len > 0 {
-        let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
-        // SAFETY: `(ptr, len)` was allocated via `Box<[u8]>::into_raw` in
-        // `bn_rt_static_file_read_under_policy` and has not yet been freed.
-        drop(unsafe { Box::from_raw(slice) });
-    }
+    crate::ffi_boundary_abi::guarded((), || {
+        if !ptr.is_null() && len > 0 {
+            let slice = std::ptr::slice_from_raw_parts_mut(ptr, len);
+            // SAFETY: `(ptr, len)` was allocated via `Box<[u8]>::into_raw` in
+            // `bn_rt_static_file_read_under_policy` and has not yet been freed.
+            drop(unsafe { Box::from_raw(slice) });
+        }
+    });
 }
 
 #[allow(unsafe_code)] // Validated out-slot write inside guarded C ABI helper.

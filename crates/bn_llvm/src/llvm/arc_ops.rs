@@ -11,6 +11,7 @@
 
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::deferred_release::{self, Step};
 use crate::ir::{
     CastOp, ICmpCond, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, I32, I64, Ptr},
@@ -54,7 +55,7 @@ fn llvm(ty: &Type) -> LlvmType {
 
 /// The `line` and `column` of the instruction being emitted, for the
 /// `BN_ARC_TRACE` lines the core writes.
-fn site(state: &EmissionState) -> (i64, i64) {
+pub(crate) fn site(state: &EmissionState) -> (i64, i64) {
     (
         i64::try_from(state.span.start().line).unwrap_or(i64::MAX),
         i64::try_from(state.span.start().column).unwrap_or(i64::MAX),
@@ -112,20 +113,24 @@ fn emit_arc_count(
     operand: &LlvmOperand,
     state: &EmissionState,
 ) {
+    if op == Ownership::Release && state.defers_releases {
+        deferred_release::defer(text, Step::Object, operand, state);
+        return;
+    }
     let glue = match op {
         Ownership::Retain => arc_runtime::RETAIN,
         Ownership::Release => arc_runtime::RELEASE,
     };
     let (line, column) = site(state);
-    text.emit(LlvmInst::call(
-        LlvmType::Void,
-        glue,
-        vec![
-            (Ptr, operand.clone()),
-            (I32, LlvmOperand::int(line)),
-            (I32, LlvmOperand::int(column)),
-        ],
-    ));
+    let mut arguments = vec![
+        (Ptr, operand.clone()),
+        (I32, LlvmOperand::int(line)),
+        (I32, LlvmOperand::int(column)),
+    ];
+    if op == Ownership::Release {
+        arguments.push((Ptr, crate::frame_guard::release_site(state)));
+    }
+    text.emit(LlvmInst::call(LlvmType::Void, glue, arguments));
 }
 
 /// A library destructor reached by a release can report the location of
@@ -551,11 +556,12 @@ fn emit_file_count(
         dest: format!("{tag}_done"),
     });
     state.control_flow.label(text, format!("{tag}_walk"));
-    text.emit(LlvmInst::call(
-        I32,
-        symbol,
-        vec![(I64, LlvmOperand::reg(format!("{tag}_handle")))],
-    ));
+    let handle = LlvmOperand::reg(format!("{tag}_handle"));
+    if op == Ownership::Release && state.defers_releases {
+        deferred_release::defer_handle(text, Step::File, &handle, state);
+    } else {
+        text.emit(LlvmInst::call(I32, symbol, vec![(I64, handle)]));
+    }
     text.emit(LlvmInst::Br {
         dest: format!("{tag}_done"),
     });

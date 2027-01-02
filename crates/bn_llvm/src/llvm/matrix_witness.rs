@@ -57,7 +57,7 @@ pub(super) fn emit(text: &mut LlvmModule, module: &Module, name: String, ty: &Ty
     if copy {
         // The field still holds the bytes of the source: nothing of it ends.
         let (field, held) = (reg("field"), reg("held"));
-        vectors::emit_vector_field_store(text, module, field, held, ty, true, &mut state);
+        crate::members::emit_vector_field_store(text, module, field, held, ty, true, &mut state);
     } else {
         vectors::free_vector(text, module, ty, "held", reg("held_buffer"));
         text.emit(I::store(vector_ty(), O::zero_initializer(), reg("field")));

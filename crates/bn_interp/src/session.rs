@@ -282,6 +282,7 @@ impl InteractiveSession {
             unwinding: None,
             statics,
             class_init,
+            releases: crate::executor::ReleaseQueue::default(),
             arc,
             objects,
             memory,
@@ -418,7 +419,9 @@ impl InteractiveSession {
             if !backup_live.contains(bits) {
                 let oid = bn_rt::arc::ObjectId::from_bits(*bits);
                 if let Some((destructor, payload)) = failed_arc.end_library_object(oid) {
-                    bn_abi::run_library_destructor(destructor, payload);
+                    bn_rt::ffi_boundary_abi::completes(|| {
+                        bn_abi::run_library_destructor(destructor, payload);
+                    });
                 }
             }
         }

@@ -15,7 +15,6 @@ fn function(kind: FunctionKind, owner: Option<&str>, blocks: Vec<BasicBlock>) ->
         name: owner.map_or_else(|| "Start".into(), |owner| format!("{owner}.$fields")),
         kind,
         owner: owner.map(str::to_owned),
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: std::collections::HashSet::default(),
         return_type: Type::Named("VOID".into()),

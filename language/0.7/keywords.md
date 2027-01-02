@@ -11,7 +11,7 @@ except as amended below.
 | **Removed** | `DELETE` — purged from language DNA (not class-only deprecation). |
 | **Added** | `WEAK` — weak class-type qualifier: `AS WEAK ClassName` (typically with `OR NULL`); dead weak reads as `NULL`. |
 | **Added** | `RELEASE` — optional advanced: early end of a binding (primary, fixed vector, struct, or class object); class = drop one strong; use-after-release is an error; not element-remove on fixed vectors. |
-| **Retained** | `ASYNC`, `AWAIT` — typed `AWAIT` yields `T OR Error` when the ticket comes from `FUNCTION … AS T OR Error` (semantics in 0.7.md). |
+| **Retained** | `ASYNC`, `AWAIT` — `ASYNC(Fn, …)` submits a task and modifies no declaration (`ASYNC FUNCTION` removed; BDFL decision, 2026-12-31); typed `AWAIT` yields `T OR Error` when the ticket comes from `FUNCTION … AS T` or `… AS T OR Error` (semantics in 0.7.md). |
 | **Retained** | `NEW`, `DESTRUCTOR` — allocation and destructor bodies remain; lifetime is ARC, not manual dispose. |
 
 `ASYNC` and `AWAIT` remain exact-uppercase reserved words. `BNDispatch` remains an

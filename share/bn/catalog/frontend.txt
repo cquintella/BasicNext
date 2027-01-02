@@ -31,14 +31,10 @@ msg.expected_binding_name = expected binding name
 msg.expected_type = expected type
 msg.expected_parenthesized_function_type = expected a parenthesized FUNCTION type
 msg.type_separator_needs_two_types = expected a type on each side of OR and of a comma
-msg.async_function_parameter = ASYNC FUNCTION parameter
-msg.async_function_parameter_count = ASYNC FUNCTION parameter count
-msg.at_most_8_worker_parameters = at most 8 worker parameters
 msg.receiver_required = a constructor or destructor needs its receiver
 msg.field_missing_at_end = the CONSTRUCTOR ends here without a value for the field {name}
 msg.field_missing_read = the field {name} has no value yet
 msg.field_missing_self = SELF cannot be used while the field {name} has no value
-msg.scalar_string_date_time_or_dispatch_handle = scalar, string, date/time, or dispatch handle
 msg.struct_literal = STRUCT literal
 msg.struct_literal_element = STRUCT literal element
 msg.counted_for_bound = counted FOR bound
@@ -51,7 +47,7 @@ msg.narrowed_value = narrowed value
 msg.tested_name_needs_alternative = "AS {name}" needs a value of an alternative type, not {type}
 msg.tested_name_unusable = no code can use {name}: this test narrows nothing here
 msg.tested_name_constant = {name}, the name of a tested value (it is constant)
-msg.scalar_string_date_time_or_dispatch_handle_2 = scalar, string, date/time, or dispatch handle
+msg.scalar_string_date_time_or_dispatch_handle = scalar, string, date/time, or dispatch handle
 msg.open_dimension_after_a_fixed_dimension = open dimension after a fixed dimension
 msg.open_dimension_in_the_first_position_only = open dimension in the first position only
 msg.vector_type = vector type
@@ -111,13 +107,16 @@ msg.parameter_component = component of parameter '{name}' (parameters are consta
 msg.parameter_help = copy the parameter into a local and change the copy: LET copy AS {type} = {name}
 msg.open_parameter_help = declare a local vector of the length you need, copy the elements of {name} into it and change the local
 
+# INVALID_SHIFT_COUNT detail, shared by bni and bnc.
+msg.shift_count_range = shift count must be in 0..{width}
 # Interpreter runtime texts.
 msg.integer_overflow_cause = integer overflow
 msg.mutable_binding = mutable binding
 msg.assignment_target = assignment target
 msg.library_handle_unbound = no binding descriptor of a loaded library counts this handle
-msg.async_result_type = an ASYNC FUNCTION result is VOID, INTEGER, FLOAT, STRING or BOOLEAN, optionally OR Error; found {found}
+msg.async_result_type = the result of a task function is VOID, INTEGER, FLOAT, STRING or BOOLEAN, optionally OR Error; found {found}
 msg.async_requires_named_target = ASYNC requires a named function target
+msg.async_modifier = expected FUNCTION: remove ASYNC, since ASYNC(Name, ...) alone makes a task
 msg.await_invalid_operands = AWAIT has invalid operands
 msg.await_requires_task = AWAIT requires a Task handle
 msg.await_timeout_integer = AWAIT timeout must be an INTEGER
@@ -140,7 +139,6 @@ msg.core_task_failure_cause = worker error {code}: {message}
 msg.core_task_stopped = task stopped with STOP {code}
 
 # Native declarations and HOST.NativeHandle (0.7.0).
-msg.native_bodyless_async = ASYNC FUNCTION '{name}' cannot be a native declaration
 msg.start_parameters = FUNCTION Start cannot declare parameters
 msg.start_return_type = FUNCTION Start must return VOID, INTEGER or VOID OR Error
 msg.native_handle_no_fields = native handle class '{class}' cannot declare instance field '{field}'
@@ -163,7 +161,9 @@ ir.weak_static_type = weak static field must have a class or interface reference
 ir.weak_static_name = weak static class and field names cannot be empty
 ir.weak_store_previous = a weak store cannot capture a previous owned value
 ir.returned_storage_ended = a returned vector or STRUCT is read from an object that ended before the return
-ir.async_result_type = asynchronous function result must be VOID, INT32, FLOAT64, STRING or BOOLEAN, optionally OR Error
+ir.task_queue = dispatch submission requires a Queue
+ir.task_function = dispatch submission task must be a function
+ir.async_result_type = the result of a submitted function must be VOID, INT32, FLOAT64, STRING or BOOLEAN, optionally OR Error
 ir.parameter_type = a parameter is used with a type its declaration does not have
 ir.await_handle = dispatch await requires a Task or a Ticket
 ir.checked_dimensions = checked dimensions must be integers, one for each of the vector

@@ -32,23 +32,12 @@ const KNOWN_BNI_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_FAILURES: KnownFailures = &[];
 const KNOWN_BNC_DYNAMIC_FAILURES: KnownFailures = &[];
 
-const KNOWN_ELEMENT_FAILURES: KnownFailures = &[
-    ("element INT16 / alternative", "TYPE_MISMATCH"),
-    ("element Point / alternative", "TYPE_MISMATCH"),
-];
-
-const DESTRUCTURED_NAMES: &str = "a session keeps no name of a destructuring LET";
-const LITERAL_IN_ALTERNATIVE: &str =
-    "a literal takes its type from its elements in an alternative destination";
+const KNOWN_ELEMENT_FAILURES: KnownFailures = &[];
 
 /// Why each known failure of the matrix is there (a cell is one known failure
 /// when any mode lists it). The test below refuses a ratchet entry without a
 /// reason and a reason without its entry.
-const KNOWN_REASONS: &[(&str, &str)] = &[
-    ("destructure / session", DESTRUCTURED_NAMES),
-    ("element INT16 / alternative", LITERAL_IN_ALTERNATIVE),
-    ("element Point / alternative", LITERAL_IN_ALTERNATIVE),
-];
+const KNOWN_REASONS: &[(&str, &str)] = &[];
 
 /// Session cells: `bnr` input lines and the exact standard output.
 const SESSION_CELLS: &[(&str, &str, &str)] = &[
@@ -169,7 +158,7 @@ const SESSION_CELLS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-const KNOWN_SESSION_FAILURES: KnownFailures = &[("destructure / session", "NAME_NOT_FOUND")];
+const KNOWN_SESSION_FAILURES: KnownFailures = &[];
 
 #[test]
 fn every_known_failure_states_its_reason() {
@@ -245,7 +234,10 @@ fn elements_in_every_place_match_the_rules_on_three_modes() {
 #[test]
 fn dimensions_ranks_and_lengths_are_covered_for_every_operation() {
     let directory = TestDir::new("vector-dimensions").expect("create test directory");
-    let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
+    let cells = selected(
+        support::vector_dimension_cells::dimension_cells(),
+        "BN_VECTOR_CELL",
+    );
     assert!(cells.len() >= 40, "the cover has {} cells", cells.len());
     run_three_mode_matrix(&cells, &directory, &[], &[], &[]);
 }
@@ -334,12 +326,6 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
     ));
     let (no_statics, statics): (Vec<Cell>, Vec<Cell>) = cells
         .into_iter()
-        .filter(|cell| {
-            !matches!(
-                cell.name.as_str(),
-                "element INT16 / alternative" | "element Point / alternative"
-            )
-        })
         .partition(|cell| !cell.source.contains("STATIC"));
     let failures = sanitizer_failures(&statics, "vector-asan");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -352,7 +338,10 @@ fn address_sanitizer_finds_no_fault_in_the_matrix() {
 #[cfg(unix)]
 #[test]
 fn address_sanitizer_finds_no_fault_in_the_dimension_cells() {
-    let cells = selected(support::vector_cells::dimension_cells(), "BN_VECTOR_CELL");
+    let cells = selected(
+        support::vector_dimension_cells::dimension_cells(),
+        "BN_VECTOR_CELL",
+    );
     let failures = leak_failures(&cells, "vector-dimension-leaks");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -36,7 +36,7 @@ FUNCTION Describe() AS STRING
     RETURN (State.hits AS STRING) + " " + State.label + " " + (State.row[2] AS STRING) + " " + (State.grid[1][1] AS STRING) + " " + (State.point.x AS STRING) + " " + tagged
 END FUNCTION
 
-ASYNC FUNCTION Observe() AS STRING OR Error
+FUNCTION Observe() AS STRING OR Error
     LET seen AS STRING = Describe()
     State.hits = State.hits + 1
     State.label = "task"

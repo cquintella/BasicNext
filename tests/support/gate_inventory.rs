@@ -849,7 +849,7 @@ pub const GATE_INVENTORY: &[GateRow] = &[
         GATES_TARGET,
         "extern \"C\" entries",
         NONE,
-        &[],
+        &["panic_boundary_finds_a_planted_entry"],
     ),
     rust(
         "PUBLIC-REFERENCES",

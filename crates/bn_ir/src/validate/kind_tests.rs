@@ -38,7 +38,6 @@ fn function(
         name: name.into(),
         kind,
         owner: owner.map(str::to_string),
-        asynchronous: false,
         parameters: (0..params)
             .map(|i| crate::Parameter {
                 symbol: SymbolId(u32::try_from(i).expect("small")),
@@ -546,47 +545,70 @@ fn null_is_not_indexable_and_a_nullable_pointer_indexes_its_element() {
     );
 }
 
-/// The task channel carries only the primitive scalar MVP set: an
-/// asynchronous function returning anything else is invalid IR, so no
-/// backend meets it.
+/// The task channel carries only the primitive scalar MVP set: to submit a
+/// function that returns anything else is invalid IR, so no backend meets it.
 #[test]
-fn asynchronous_results_are_limited_to_the_task_scalars() {
+fn submitted_results_are_limited_to_the_task_scalars() {
     use bn_types::{FloatType, IntegerType};
-    let error = || Type::Named("Error".into());
-    let task = |return_type: Type| {
+    const REFUSAL: &str = "the result of a submitted function";
+    let named = |name: &str| Type::Named(name.into());
+    let or_error = |ty: Type| Type::Alternative(vec![ty, Type::Named("Error".into())]);
+    let submits = |return_type: Type| {
         let mut worker = function("W", FunctionKind::User, None, 0, "VOID");
-        worker.asynchronous = true;
-        worker.return_type = return_type;
-        module(vec![worker])
+        worker.return_type = return_type.clone();
+        // A body that never ends needs no value of each type to return.
+        worker.blocks[0].terminator = Terminator::Jump { target: BlockId(0) };
+        let mut start = function("Start", FunctionKind::Entry, None, 0, "VOID");
+        start.blocks[0].instructions = vec![
+            crate::Instruction::Constant {
+                destination: crate::ValueId(0),
+                value: crate::Constant::Function("W".into()),
+                ty: Type::Function {
+                    parameters: Vec::new(),
+                    return_type: Box::new(return_type),
+                },
+                span: span(),
+            },
+            crate::Instruction::DispatchSubmit {
+                destination: crate::ValueId(1),
+                callee: None,
+                queue: None,
+                task: crate::ValueId(0),
+                arguments: Box::default(),
+                ty: or_error(named("Task")),
+                span: span(),
+            },
+            crate::Instruction::Release {
+                value: crate::ValueId(1),
+                destructor: None,
+                span: span(),
+            },
+        ];
+        super::super::validate(&module(vec![worker, start]))
     };
-    for accepted in [
-        Type::Named("VOID".into()),
-        Type::Alternative(vec![Type::Named("VOID".into()), error()]),
-        Type::Alternative(vec![Type::Integer(IntegerType::Int32), error()]),
-        Type::Alternative(vec![Type::Float(FloatType::Float64), error()]),
-        Type::Alternative(vec![Type::String, error()]),
-        Type::Alternative(vec![Type::Boolean, error()]),
+    for value in [
+        named("VOID"),
+        Type::Integer(IntegerType::Int32),
+        Type::Float(FloatType::Float64),
+        Type::String,
+        Type::Boolean,
     ] {
-        let verdict = super::super::validate(&task(accepted.clone()));
-        assert!(
-            verdict.as_ref().map_or_else(
-                |error| !error.message.contains("asynchronous function result"),
-                |()| true
-            ),
-            "{accepted:?}: {verdict:?}"
-        );
+        for accepted in [value.clone(), or_error(value)] {
+            let verdict = submits(accepted.clone());
+            assert!(verdict.is_ok(), "{accepted:?}: {verdict:?}");
+        }
     }
     for rejected in [
-        Type::Alternative(vec![Type::Integer(IntegerType::Int64), error()]),
-        Type::Alternative(vec![Type::Float(FloatType::Float32), error()]),
-        Type::Alternative(vec![Type::Named("Box".into()), error()]),
-        Type::Alternative(vec![Type::Named("Task".into()), error()]),
-        Type::Alternative(vec![Type::String, Type::Boolean, error()]),
-        error(),
+        Type::Integer(IntegerType::Int64),
+        or_error(Type::Integer(IntegerType::Int64)),
+        or_error(Type::Float(FloatType::Float32)),
+        or_error(named("Box")),
+        or_error(named("Task")),
+        Type::Alternative(vec![Type::String, Type::Boolean, named("Error")]),
+        named("Error"),
     ] {
         assert!(
-            detail(super::super::validate(&task(rejected.clone())))
-                .contains("asynchronous function result"),
+            detail(submits(rejected.clone())).contains(REFUSAL),
             "{rejected:?}"
         );
     }

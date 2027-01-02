@@ -40,7 +40,7 @@ fn counting(log: &Path) -> String {
     let log = log.to_str().expect("a text path").replace('\\', "\\\\");
     format!(
         "IMPORT HOST.FileSystem AS FS
-ASYNC FUNCTION Mark(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Mark(n AS INTEGER) AS INTEGER OR Error
     LET file AS FS.File OR Error = FS.Open(\"{log}\", FS.APPEND)
     IF file IS Error THEN
         RETURN file
@@ -77,8 +77,13 @@ fn a_client_that_does_not_read_holds_the_next_thread() {
     client.send("configurationDone", &json!({}));
     let begun = Instant::now();
     let (mut count, mut since) = (0, Instant::now());
-    while count == 0 || since.elapsed() < SETTLED {
-        assert!(begun.elapsed() < MESSAGE_WAIT, "{count} tasks and more");
+    // A machine that stands still for a moment stops the count too: only a count
+    // that reached the limit says that the program is held.
+    while count * 2 < THREAD_EVENTS_PENDING || since.elapsed() < SETTLED {
+        assert!(
+            begun.elapsed() < MESSAGE_WAIT,
+            "{count} tasks after the wait"
+        );
         std::thread::sleep(Duration::from_millis(50));
         let now = marks(&log);
         if now != count {
@@ -86,10 +91,6 @@ fn a_client_that_does_not_read_holds_the_next_thread() {
         }
     }
     assert!(count < TASKS, "every task ran with nothing read: {count}");
-    assert!(
-        count * 2 >= THREAD_EVENTS_PENDING,
-        "held before the limit: {count} tasks"
-    );
     read.send(()).expect("the reader");
     client.event("terminated");
     assert_eq!(marks(&log), TASKS, "the threads go on once it reads");
@@ -97,10 +98,13 @@ fn a_client_that_does_not_read_holds_the_next_thread() {
 }
 
 /// `Start` writes to a console nobody reads: it is in no wait and comes to no
-/// statement while `Turning` holds the program.
+/// statement while `Turning` holds the program. Each `PRINT` writes more than the
+/// buffers of any system hold, so `Start` stays in one of the first two whatever
+/// the speed of the machine (Windows takes one write of any size into an empty
+/// buffer); with short lines, each pause gave it time for a few of them only.
 #[test]
 fn a_thread_that_comes_to_no_statement_shows_its_stack_alone() {
-    let source = "ASYNC FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
+    let source = "FUNCTION Turning(own AS INTEGER) AS INTEGER OR Error
     LET turns AS INTEGER = 0
     WHILE TRUE
         turns = 1 - turns
@@ -110,8 +114,11 @@ END FUNCTION
 FUNCTION Start() AS VOID
     LET task AS Task OR Error = ASYNC(Turning, 5)
     LET line AS STRING = \"0123456789012345678901234567890123456789\"
+    FOR doubled AS INTEGER = 1 TO 20
+        line = line + line
+    END FOR
     WHILE TRUE
-        PRINT line, line, line, line, line, line, line, line, line, line
+        PRINT line
     END WHILE
 END FUNCTION
 ";

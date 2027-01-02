@@ -57,6 +57,14 @@ pub(crate) fn string_global(function_name: &str, value: u32) -> String {
     }
 }
 
+/// The constant that holds the elements of the vector literal `value`.
+pub(crate) fn literal_global(function_name: &str, value: u32) -> String {
+    format!(
+        ".bn_literal_{}_{value}",
+        llvm_function_symbol(function_name)
+    )
+}
+
 /// Replaces any non-identifier character with `_` for emitted LLVM symbols.
 pub(crate) fn sanitize_symbol(name: &str) -> String {
     name.chars()

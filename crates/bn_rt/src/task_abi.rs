@@ -383,11 +383,13 @@ fn core_pool() -> &'static CoreTaskPool {
     reason = "ARC destructor reclaiming a heap-allocated CoreTask payload"
 )]
 extern "C" fn bn_rt_core_task_destroy(payload: *mut c_void) {
-    if payload.is_null() {
-        return;
-    }
-    // SAFETY: `payload` was allocated via `Box::into_raw(Box::new(CoreTask { ... }))`.
-    drop(unsafe { Box::from_raw(payload.cast::<CoreTask>()) });
+    crate::ffi_boundary_abi::guarded((), || {
+        if payload.is_null() {
+            return;
+        }
+        // SAFETY: `payload` was allocated via `Box::into_raw(Box::new(CoreTask { ... }))`.
+        drop(unsafe { Box::from_raw(payload.cast::<CoreTask>()) });
+    });
 }
 
 struct ArgsGuard(Vec<SendValue>);
@@ -495,110 +497,112 @@ pub extern "C" fn bn_rt_core_async_submit(
     argument_count: u32,
     out_task: *mut u64,
 ) -> i32 {
-    const OPERATION: &str = "ASYNC";
-    crate::console::forward_task_output_at_exit();
-    let guard = ContextGuard {
-        context,
-        drop_fn: drop_context,
-    };
-    if out_task.is_null()
-        || !out_task.is_aligned()
-        || task.is_none()
-        || argument_count > CORE_TASK_MAX_ARGUMENTS
-        || (argument_count > 0 && (arguments.is_null() || !arguments.is_aligned()))
-    {
-        return record_error(
-            ctx,
-            STATUS_INVALID_ARGUMENT,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.core_task_invalid_args"),
-        );
-    }
-    let Some(task_fn) = task else {
-        return record_error(
-            ctx,
-            STATUS_INVALID_ARGUMENT,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.core_task_missing_entry"),
-        );
-    };
-    let args: Vec<SendValue> = if argument_count == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: `arguments` is non-null and holds `argument_count` items for the duration of this call.
-        unsafe { std::slice::from_raw_parts(arguments, argument_count as usize) }
-            .iter()
-            .copied()
-            .map(SendValue)
-            .collect()
-    };
-    retain_string_args(&args);
-    let args_guard = ArgsGuard(args);
-
-    let state = new_task_cell();
-    let publisher = TaskPublisher::new(Arc::clone(&state));
-
-    let submit_res = core_pool().try_submit(Box::new(move || {
-        publisher.start();
-        let context_guard = guard;
-        let args_guard = args_guard;
-        let mut slots = TaskSlots::new();
-        let result = slots.result_ptr();
-        let error = slots.error_ptr();
-        // The task's output is handed to its caller before it is marked
-        // done, so the `AWAIT` that sees it done forwards that output.
-        let mut status = 0;
-        crate::console::run_task_capturing(|| {
-            status = bn_copy_abi::run(|| {
-                crate::arc_abi::run_in_fresh_core(|| {
-                    task_fn(
-                        context_guard.context,
-                        args_guard.0.as_ptr().cast::<BnCallbackValue>(),
-                        u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
-                        result,
-                        error,
-                    )
-                })
-            });
-        });
-        drop(args_guard);
-        let (result, mut error) = slots.take();
-        if status != 0 && error.code == 0 {
-            error.code = status;
-        }
-        if status == STATUS_STOPPED.cast_unsigned() {
-            publisher.stop(result, error);
-        } else if status == STATUS_TASK_FAILED.cast_unsigned() {
-            publisher.interrupt(result, error);
-        } else {
-            publisher.publish(result, error);
-        }
-    }));
-
-    if let Err(code) = submit_res {
-        let key = if code == STATUS_SATURATED {
-            "msg.core_task_saturated"
-        } else {
-            "msg.core_task_no_workers"
+    crate::ffi_boundary_abi::guarded_or_report(STATUS_TASK_FAILED, || {
+        const OPERATION: &str = "ASYNC";
+        crate::console::forward_task_output_at_exit();
+        let guard = ContextGuard {
+            context,
+            drop_fn: drop_context,
         };
-        return record_error(ctx, code, OPERATION, bn_catalog::text("frontend", key));
-    }
+        if out_task.is_null()
+            || !out_task.is_aligned()
+            || task.is_none()
+            || argument_count > CORE_TASK_MAX_ARGUMENTS
+            || (argument_count > 0 && (arguments.is_null() || !arguments.is_aligned()))
+        {
+            return record_error(
+                ctx,
+                STATUS_INVALID_ARGUMENT,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.core_task_invalid_args"),
+            );
+        }
+        let Some(task_fn) = task else {
+            return record_error(
+                ctx,
+                STATUS_INVALID_ARGUMENT,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.core_task_missing_entry"),
+            );
+        };
+        let args: Vec<SendValue> = if argument_count == 0 {
+            Vec::new()
+        } else {
+            // SAFETY: `arguments` is non-null and holds `argument_count` items for the duration of this call.
+            unsafe { std::slice::from_raw_parts(arguments, argument_count as usize) }
+                .iter()
+                .copied()
+                .map(SendValue)
+                .collect()
+        };
+        retain_string_args(&args);
+        let args_guard = ArgsGuard(args);
 
-    let boxed = Box::into_raw(Box::new(CoreTask { state })).cast::<c_void>();
-    let handle = register_task_handle(ctx, boxed);
-    if handle == 0 {
-        // SAFETY: registration failed, reclaim `boxed`.
-        drop(unsafe { Box::from_raw(boxed.cast::<CoreTask>()) });
-        return record_error(
-            ctx,
-            STATUS_TASK_FAILED,
-            OPERATION,
-            bn_catalog::text("frontend", "msg.core_task_register_failed"),
-        );
-    }
-    // SAFETY: `out_task` was checked non-null.
-    unsafe { *out_task = handle };
-    STATUS_OK
+        let state = new_task_cell();
+        let publisher = TaskPublisher::new(Arc::clone(&state));
+
+        let submit_res = core_pool().try_submit(Box::new(move || {
+            publisher.start();
+            let context_guard = guard;
+            let args_guard = args_guard;
+            let mut slots = TaskSlots::new();
+            let result = slots.result_ptr();
+            let error = slots.error_ptr();
+            // The task's output is handed to its caller before it is marked
+            // done, so the `AWAIT` that sees it done forwards that output.
+            let mut status = 0;
+            crate::console::run_task_capturing(|| {
+                status = bn_copy_abi::run(|| {
+                    crate::arc_abi::run_in_fresh_core(|| {
+                        task_fn(
+                            context_guard.context,
+                            args_guard.0.as_ptr().cast::<BnCallbackValue>(),
+                            u32::try_from(args_guard.0.len()).unwrap_or(u32::MAX),
+                            result,
+                            error,
+                        )
+                    })
+                });
+            });
+            drop(args_guard);
+            let (result, mut error) = slots.take();
+            if status != 0 && error.code == 0 {
+                error.code = status;
+            }
+            if status == STATUS_STOPPED.cast_unsigned() {
+                publisher.stop(result, error);
+            } else if status == STATUS_TASK_FAILED.cast_unsigned() {
+                publisher.interrupt(result, error);
+            } else {
+                publisher.publish(result, error);
+            }
+        }));
+
+        if let Err(code) = submit_res {
+            let key = if code == STATUS_SATURATED {
+                "msg.core_task_saturated"
+            } else {
+                "msg.core_task_no_workers"
+            };
+            return record_error(ctx, code, OPERATION, bn_catalog::text("frontend", key));
+        }
+
+        let boxed = Box::into_raw(Box::new(CoreTask { state })).cast::<c_void>();
+        let handle = register_task_handle(ctx, boxed);
+        if handle == 0 {
+            // SAFETY: registration failed, reclaim `boxed`.
+            drop(unsafe { Box::from_raw(boxed.cast::<CoreTask>()) });
+            return record_error(
+                ctx,
+                STATUS_TASK_FAILED,
+                OPERATION,
+                bn_catalog::text("frontend", "msg.core_task_register_failed"),
+            );
+        }
+        // SAFETY: `out_task` was checked non-null.
+        unsafe { *out_task = handle };
+        STATUS_OK
+    })
 }
 
 /// Gives the `AWAIT` caller its own reference to a string result.
@@ -626,14 +630,16 @@ pub extern "C" fn bn_rt_core_async_await(
     out_result: *mut BnCallbackValue,
     out_error: *mut BnCallbackError,
 ) -> i32 {
-    bn_rt_core_async_await_typed(
-        ctx,
-        task_handle,
-        timeout_ms,
-        bn_types::task_result::DISCARD,
-        out_result,
-        out_error,
-    )
+    crate::ffi_boundary_abi::guarded(STATUS_TASK_FAILED, || {
+        bn_rt_core_async_await_typed(
+            ctx,
+            task_handle,
+            timeout_ms,
+            bn_types::task_result::DISCARD,
+            out_result,
+            out_error,
+        )
+    })
 }
 
 /// As `bn_rt_core_async_await`, with the caller's scalar result tag.

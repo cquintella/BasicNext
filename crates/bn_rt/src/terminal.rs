@@ -204,7 +204,7 @@ mod win32 {
     }
 
     unsafe extern "system" fn console_ctrl_handler(_ctrl_type: u32) -> i32 {
-        restore_published();
+        crate::ffi_boundary_abi::guarded((), restore_published);
         // Return FALSE (0) so default process termination proceeds.
         0
     }
@@ -521,13 +521,15 @@ const ERROR_STATUS: libc::c_int = 1;
     reason = "ends the process inside an exit handler; no safe API"
 )]
 extern "C" fn flush_at_exit() {
-    let _ = crate::console::libc_fflush();
-    // A program that already stopped has its report and its status.
-    if !crate::trap_abi::has_trapped() && crate::console::report_lost_output() {
-        // SAFETY: `_exit` takes an integer and does not return. The handlers
-        // registered after this one have run, and the streams are flushed.
-        unsafe { libc::_exit(ERROR_STATUS) };
-    }
+    crate::ffi_boundary_abi::guarded((), || {
+        let _ = crate::console::libc_fflush();
+        // A program that already stopped has its report and its status.
+        if !crate::trap_abi::has_trapped() && crate::console::report_lost_output() {
+            // SAFETY: `_exit` takes an integer and does not return. The handlers
+            // registered after this one have run, and the streams are flushed.
+            unsafe { libc::_exit(ERROR_STATUS) };
+        }
+    });
 }
 
 /// Raises `SIGINT` on POSIX after restoring keyboard mode (used for Kitty-encoded `Ctrl+C`).
@@ -676,6 +678,15 @@ fn read_stdin_within(buf: &mut [u8], timeout_ms: i32) -> std::io::Result<StdinRe
     }
 }
 
+/// The part of `chunk` the next read may fill when `received` bytes came: never
+/// past [`KITTY_QUERY_MAX_BYTES`] in all.
+#[cfg(unix)]
+fn probe_room(chunk: &mut [u8], received: usize) -> &mut [u8] {
+    let left = KITTY_QUERY_MAX_BYTES.saturating_sub(received);
+    let size = chunk.len().min(left);
+    chunk.split_at_mut(size).0
+}
+
 /// Asks the terminal whether it speaks the Kitty Keyboard Protocol. Returns the
 /// answer and every other byte read while waiting, for the decoder.
 #[cfg(unix)]
@@ -703,7 +714,7 @@ fn probe_kitty_support() -> (bool, Vec<u8>) {
         let timeout_ms = i32::try_from(remaining.as_millis())
             .unwrap_or(i32::MAX)
             .max(1);
-        match read_stdin_within(&mut chunk, timeout_ms) {
+        match read_stdin_within(probe_room(&mut chunk, received.len()), timeout_ms) {
             Ok(StdinRead::Bytes(count)) => {
                 received.extend_from_slice(chunk.get(..count).unwrap_or_default());
             }
@@ -791,6 +802,9 @@ fn release_terminal(original: &libc::termios, kitty_enabled: bool) {
         let mut stdout = std::io::stdout().lock();
         let _ = stdout.write_all(KITTY_POP_EVENTS);
         let _ = stdout.flush();
+        if owned {
+            posix_signal::kitty_popped();
+        }
     }
     // SAFETY: best-effort restore of the stdin termios captured before raw entry.
     let _ = unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, original) };
@@ -877,3 +891,7 @@ pub(crate) fn drain_keyboard_input(
 ) -> std::io::Result<()> {
     Ok(())
 }
+
+#[cfg(all(test, unix))]
+#[path = "terminal_tests.rs"]
+mod tests;

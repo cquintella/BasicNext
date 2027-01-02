@@ -75,125 +75,135 @@ pub extern "C" fn bn_rt_exec_run(
     arg_count: u32,
     out_result: *mut u64,
 ) -> i32 {
-    if out_result.is_null() {
-        return INVALID_ARGUMENT;
-    }
-    // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
-    unsafe { *out_result = 0 };
-    let Some(program) = input(program) else {
-        return INVALID_ARGUMENT;
-    };
-    if arg_count > 0 && args.is_null() {
-        return INVALID_ARGUMENT;
-    }
-    let mut arguments = Vec::with_capacity(arg_count as usize);
-    if arg_count > 0 {
-        // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
-        let values = unsafe { std::slice::from_raw_parts(args, arg_count as usize) };
-        for value in values {
-            let Some(value) = input(*value) else {
-                return INVALID_ARGUMENT;
-            };
-            arguments.push(value);
+    crate::ffi_boundary_abi::guarded_or_report(bn_abi::REPORT_FALLBACK_CODE, || {
+        if out_result.is_null() {
+            return INVALID_ARGUMENT;
         }
-    }
-    let output = match bn_host_exec::run(
-        program,
-        &arguments,
-        &crate::policy::exec_policy(),
-        &bn_os_process::OsProcessControl,
-    ) {
-        Ok(output) => output,
-        Err(failure) => {
-            crate::set_error_report(
-                failure.code,
-                failure.operation(),
-                failure.message(),
-                failure.cause(),
+        // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
+        unsafe { *out_result = 0 };
+        let Some(program) = input(program) else {
+            return INVALID_ARGUMENT;
+        };
+        if arg_count > 0 && args.is_null() {
+            return INVALID_ARGUMENT;
+        }
+        let mut arguments = Vec::with_capacity(arg_count as usize);
+        if arg_count > 0 {
+            // SAFETY: the pointer and the length describe a buffer the caller allocated and keeps alive for this call.
+            let values = unsafe { std::slice::from_raw_parts(args, arg_count as usize) };
+            for value in values {
+                let Some(value) = input(*value) else {
+                    return INVALID_ARGUMENT;
+                };
+                arguments.push(value);
+            }
+        }
+        let output = match bn_host_exec::run(
+            program,
+            &arguments,
+            &crate::policy::exec_policy(),
+            &bn_os_process::OsProcessControl,
+        ) {
+            Ok(output) => output,
+            Err(failure) => {
+                crate::set_error_report(
+                    failure.code,
+                    failure.operation(),
+                    failure.message(),
+                    failure.cause(),
+                );
+                return failure.code;
+            }
+        };
+        let stdout = OwnedText::new(output.stdout.as_bytes());
+        let stderr = OwnedText::new(output.stderr.as_bytes());
+        let result = ExecResult {
+            return_code: output.return_code,
+            stdout,
+            stderr,
+            holders: 1,
+        };
+        let Some(id) = RESULTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(result, usize::MAX)
+        else {
+            crate::error_abi::set_error_report(
+                1,
+                bn_catalog::text("exec", "run.operation"),
+                bn_catalog::text("exec", "run.table_exhausted"),
+                bn_catalog::text("memory", "allocation.too_large_code"),
             );
-            return failure.code;
-        }
-    };
-    let stdout = OwnedText::new(output.stdout.as_bytes());
-    let stderr = OwnedText::new(output.stderr.as_bytes());
-    let result = ExecResult {
-        return_code: output.return_code,
-        stdout,
-        stderr,
-        holders: 1,
-    };
-    let Some(id) = RESULTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(result, usize::MAX)
-    else {
-        crate::error_abi::set_error_report(
-            1,
-            bn_catalog::text("exec", "run.operation"),
-            bn_catalog::text("exec", "run.table_exhausted"),
-            bn_catalog::text("memory", "allocation.too_large_code"),
-        );
-        return 1;
-    };
-    // SAFETY: `out_result` was checked non-null above and points to the
-    // caller's result slot.
-    unsafe { *out_result = id.cast_unsigned() };
-    0
+            return 1;
+        };
+        // SAFETY: `out_result` was checked non-null above and points to the
+        // caller's result slot.
+        unsafe { *out_result = id.cast_unsigned() };
+        0
+    })
 }
 
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_exec_result_return_code(handle: u64) -> i64 {
-    if handle == 0 {
-        return 0;
-    }
-    with_result(handle, |result| result.return_code)
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if handle == 0 {
+            return 0;
+        }
+        with_result(handle, |result| result.return_code)
+    })
 }
 
 /// `Result.Stdout`: lends the STRING the result owns (a field read borrows).
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_exec_result_stdout(handle: u64) -> *const c_char {
-    if handle == 0 {
-        return std::ptr::null();
-    }
-    with_result(handle, |result| result.stdout.lend())
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if handle == 0 {
+            return std::ptr::null();
+        }
+        with_result(handle, |result| result.stdout.lend())
+    })
 }
 
 /// `Result.Stderr`: lends the STRING the result owns.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_exec_result_stderr(handle: u64) -> *const c_char {
-    if handle == 0 {
-        return std::ptr::null();
-    }
-    with_result(handle, |result| result.stderr.lend())
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if handle == 0 {
+            return std::ptr::null();
+        }
+        with_result(handle, |result| result.stderr.lend())
+    })
 }
 
 /// One more binding holds the result.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_exec_result_retain(handle: u64) -> i32 {
-    if handle == 0 {
-        return 0;
-    }
-    let mut results = RESULTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    match i64::try_from(handle)
-        .ok()
-        .and_then(|id| results.get_mut(id))
-    {
-        Some(result) => {
-            let Some(next) = result.holders.checked_add(1) else {
-                drop(results);
-                crate::arc_abi::abort_retain_overflow();
-            };
-            result.holders = next;
-            0
+    crate::ffi_boundary_abi::guarded_or_end(|| {
+        if handle == 0 {
+            return 0;
         }
-        None => crate::arc_abi::abort_use_after_release(),
-    }
+        let mut results = RESULTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match i64::try_from(handle)
+            .ok()
+            .and_then(|id| results.get_mut(id))
+        {
+            Some(result) => {
+                let Some(next) = result.holders.checked_add(1) else {
+                    drop(results);
+                    crate::arc_abi::abort_retain_overflow();
+                };
+                result.holders = next;
+                0
+            }
+            None => crate::arc_abi::abort_use_after_release(),
+        }
+    })
 }
 
 /// One binding fewer: the last one frees the result and its texts. A
@@ -201,23 +211,25 @@ pub extern "C" fn bn_rt_exec_result_retain(handle: u64) -> i32 {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_exec_result_close(handle: u64) -> i32 {
-    let Ok(id) = i64::try_from(handle) else {
-        return 0;
-    };
-    let mut results = RESULTS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let last = results.get_mut(id).is_some_and(|result| {
-        result.holders -= 1;
-        result.holders == 0
-    });
-    if last {
-        let result = results.remove(id);
-        // The texts are released after the lock is given back.
-        drop(results);
-        drop(result);
-    }
-    0
+    crate::ffi_boundary_abi::guarded(0, || {
+        let Ok(id) = i64::try_from(handle) else {
+            return 0;
+        };
+        let mut results = RESULTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = results.get_mut(id).is_some_and(|result| {
+            result.holders -= 1;
+            result.holders == 0
+        });
+        if last {
+            let result = results.remove(id);
+            // The texts are released after the lock is given back.
+            drop(results);
+            drop(result);
+        }
+        0
+    })
 }
 
 #[cfg(test)]

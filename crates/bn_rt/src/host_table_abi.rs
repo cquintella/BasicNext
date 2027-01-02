@@ -819,8 +819,11 @@ extern "C" fn arc_release<S: HostServices>(host: *mut c_void, handle: u64) -> i3
                 payload,
             } => {
                 // Outside the services: the destructor may call this table again.
-                bn_abi::run_library_destructor(destructor, payload);
-                with_services::<S, _>(host, |services| services.arc_destroyed(handle))
+                crate::ffi_boundary_abi::end_after(
+                    || bn_abi::run_library_destructor(destructor, payload),
+                    || with_services::<S, _>(host, |services| services.arc_destroyed(handle)),
+                )
+                .unwrap_or(ARC_FAILED)
             }
         }
     })

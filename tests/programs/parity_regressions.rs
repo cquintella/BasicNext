@@ -1386,7 +1386,7 @@ fn core_inline_1_inline_struct_fields_are_destroyed_once() {
     assert_success(&emitted, "emit LLVM");
     let llvm = String::from_utf8_lossy(&emitted.stdout);
     let drop = llvm
-        .split_once("define private void @bn_arc_drop_Wrapper(")
+        .split_once("define private i64 @bn_arc_drop_Wrapper(")
         .expect("wrapper drop definition")
         .1
         .split_once("\n}")
@@ -1701,7 +1701,7 @@ fn narrowed_resources_store_into_nullable_and_error_alternatives() {
         &path,
         r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Work() AS INTEGER OR Error
+FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 
@@ -1792,7 +1792,7 @@ fn standard_library_handles_are_released_at_end_of_binding() {
     let path = directory.join("handles.bn");
     fs::write(
         &path,
-        r#"ASYNC FUNCTION Work() AS INTEGER OR Error
+        r#"FUNCTION Work() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 

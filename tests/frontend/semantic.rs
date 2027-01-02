@@ -277,6 +277,7 @@ fn semantic_fixtures_are_rejected() {
         "tests/grammar/invalid/float-binding-integer-variable.bn",
         "tests/grammar/invalid/as-string-from-alternative.bn",
         "tests/grammar/invalid/literal-ambiguous-numeric-alternative.bn",
+        "tests/grammar/invalid/bracket-literal-ambiguous-alternative.bn",
         "tests/grammar/invalid/alternative-duplicate-member.bn",
         "tests/grammar/invalid/alternative-narrowing-without-is.bn",
         "tests/grammar/invalid/invalid-alternative-cast.bn",
@@ -1010,44 +1011,48 @@ fn vector_literal_elements_are_checked_against_the_declared_destination() {
 }
 
 #[test]
-fn async_function_parameter_count_and_types_are_validated() {
-    let too_many = "ASYNC FUNCTION Nine(a AS INT32, b AS INT32, c AS INT32, d AS INT32, e AS INT32, f AS INT32, g AS INT32, h AS INT32, i AS INT32) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n";
-    let error = analyze_text(too_many).expect_err("more than 8 parameters must fail");
-    assert_eq!(error.code, "TYPE_MISMATCH");
-    let start = error.span.start().offset;
-    let end = error.span.end().offset;
-    assert!(too_many[start..end].starts_with("ASYNC FUNCTION Nine"));
+fn task_parameter_count_and_types_are_validated_where_the_function_is_submitted() {
+    let refused = |source: &str, at: &str| {
+        let error = analyze_text(source).expect_err(at);
+        assert_eq!(error.code, "TYPE_MISMATCH", "{at}");
+        let found = &source[error.span.start().offset..error.span.end().offset];
+        assert_eq!(found, at, "{source}");
+    };
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    refused(
+        &format!(
+            "FUNCTION Nine({}) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nLET t AS Task OR Error = ASYNC(Nine, 1, 2, 3, 4, 5, 6, 7, 8, 9)\nEND FUNCTION\n",
+            names.map(|name| format!("{name} AS INT32")).join(", ")
+        ),
+        "ASYNC(Nine, 1, 2, 3, 4, 5, 6, 7, 8, 9)",
+    );
 
-    for (body, bad_param) in [
+    for (prelude, parameter) in [
+        ("", "INT32[4]"),
+        ("CLASS Person\nPUBLIC name AS STRING\nEND CLASS\n", "Person"),
         (
-            "ASYNC FUNCTION BadVec(v AS INT32[4]) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "v AS INT32[4]",
+            "STRUCT Point\nx AS INTEGER\ny AS INTEGER\nEND STRUCT\n",
+            "Point",
         ),
-        (
-            "CLASS Person\nPUBLIC name AS STRING\nEND CLASS\nASYNC FUNCTION BadObj(p AS Person) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "p AS Person",
-        ),
-        (
-            "STRUCT Point\nx AS INTEGER\ny AS INTEGER\nEND STRUCT\nASYNC FUNCTION BadStruct(p AS Point) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "p AS Point",
-        ),
-        (
-            "ASYNC FUNCTION BadAlt(a AS INT32 OR STRING) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "a AS INT32 OR STRING",
-        ),
-        (
-            "IMPORT HOST.FileSystem AS FS\nASYNC FUNCTION BadHandle(f AS FS.File) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n",
-            "f AS FS.File",
-        ),
+        ("", "INT32 OR STRING"),
+        ("IMPORT HOST.FileSystem AS FS\n", "FS.File"),
     ] {
-        let error = analyze_text(body).expect_err(bad_param);
-        assert_eq!(error.code, "TYPE_MISMATCH", "{bad_param}");
-        let start = error.span.start().offset;
-        let end = error.span.end().offset;
-        assert_eq!(&body[start..end], bad_param, "{bad_param}");
+        let declared = format!(
+            "{prelude}FUNCTION Bad(v AS {parameter}) AS VOID OR Error\nRETURN\nEND FUNCTION\n"
+        );
+        analyze_text(&format!(
+            "{declared}FUNCTION Start() AS VOID\nEND FUNCTION\n"
+        ))
+        .expect("a function that nobody submits takes any parameter");
+        refused(
+            &format!(
+                "{declared}FUNCTION Again(given AS {parameter}) AS VOID\nLET t AS Task OR Error = ASYNC(Bad, given)\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n"
+            ),
+            "given",
+        );
     }
 
-    let valid = "ASYNC FUNCTION Good(a AS INT8, b AS FLOAT64, c AS STRING, d AS BOOLEAN) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nEND FUNCTION\n";
+    let valid = "FUNCTION Good(a AS INT8, b AS FLOAT64, c AS STRING, d AS BOOLEAN) AS VOID OR Error\nRETURN\nEND FUNCTION\nFUNCTION Start() AS VOID\nLET t AS Task OR Error = ASYNC(Good, 1, 2.5, \"c\", TRUE)\nEND FUNCTION\n";
     analyze_text(valid).expect("valid parameters must pass semantic analysis");
 
     analyze_path("tests/grammar/valid/dispatch-handle-arguments.bn");

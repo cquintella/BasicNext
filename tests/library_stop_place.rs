@@ -158,7 +158,7 @@ fn an_object_in_a_static_field_replaced_by_a_new_value() {
 #[test]
 fn a_library_task_keeps_its_origin_after_the_public_call_returns() {
     Library(
-        r"ASYNC FUNCTION Work(divisor AS INTEGER) AS INTEGER OR Error
+        r"FUNCTION Work(divisor AS INTEGER) AS INTEGER OR Error
     RETURN 10 DIV divisor
 END FUNCTION
 

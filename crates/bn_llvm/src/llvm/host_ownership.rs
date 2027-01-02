@@ -8,6 +8,7 @@
 //! when the result is not an error.
 
 use super::{Ownership, emit_string_buffer};
+use crate::deferred_release::{self, Step};
 use crate::ir::{
     CastOp, InstSink, LlvmInst, LlvmOperand,
     LlvmType::{self, I32, I64, Ptr},
@@ -151,7 +152,21 @@ pub(super) fn emit_host_handle_count(
         }
         (HostHandle::Addresses, false) => (Ptr, operand.clone()),
     };
-    text.emit(LlvmInst::call(returns, symbol, vec![argument]));
+    if op == Ownership::Release && state.defers_releases {
+        let payload = &argument.1;
+        match handle {
+            HostHandle::NetText => {}
+            HostHandle::UdpPacket => {
+                deferred_release::defer_handle(text, Step::UdpPacket, payload, state);
+            }
+            HostHandle::ExecResult => {
+                deferred_release::defer_handle(text, Step::ExecResult, payload, state);
+            }
+            HostHandle::Addresses => deferred_release::defer(text, Step::Addresses, payload, state),
+        }
+    } else {
+        text.emit(LlvmInst::call(returns, symbol, vec![argument]));
+    }
     if alternative {
         text.emit(LlvmInst::Br {
             dest: format!("{tag}_done"),

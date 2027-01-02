@@ -13,7 +13,7 @@ CLASS Keep
     PUBLIC STATIC file AS FS.File OR Error = FS.Open("seed.txt", FS.WRITE)
 END CLASS
 
-ASYNC FUNCTION Hold(round AS INTEGER) AS INTEGER OR Error
+FUNCTION Hold(round AS INTEGER) AS INTEGER OR Error
     LET output AS FS.File OR Error = FS.Open("fd.txt", FS.WRITE)
     IF output IS Error THEN
         RETURN output

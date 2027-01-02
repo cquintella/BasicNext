@@ -47,7 +47,7 @@ pub(crate) fn native_binding<'a>(module: &'a Module, name: &str) -> Option<&'a N
 
 /// Whether `name` is the constructor call that follows `NEW`. A native
 /// constructor's symbol runs at the object's `Allocate`
-/// (`vectors::emit_allocate`), which owns the handle it returns; the call
+/// (`allocation::emit_allocate`), which owns the handle it returns; the call
 /// passes the new object first, then the constructor's arguments, and
 /// lowers to nothing.
 #[must_use]

@@ -128,7 +128,9 @@ impl Drop for ThreadCore {
 /// platform (Windows), so the end of `Start` is checked here too. A second
 /// check (the destructor where it runs) finds the same state.
 extern "C" fn report_live_library_objects_at_exit() {
-    let _ = CORE.try_with(ThreadCore::report_live_library_objects);
+    crate::ffi_boundary_abi::guarded((), || {
+        let _ = CORE.try_with(ThreadCore::report_live_library_objects);
+    });
 }
 
 /// Registers [`report_live_library_objects_at_exit`] once per process.
@@ -348,7 +350,7 @@ pub extern "C" fn bn_rt_arc_register(
     clippy::exit,
     reason = "a runtime trap ends the program with the recorded diagnostic"
 )]
-fn abort_recorded_failure() -> ! {
+pub(crate) fn abort_recorded_failure() -> ! {
     crate::trap_abi::mark_trapped();
     crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());
     std::process::exit(1);
@@ -618,11 +620,16 @@ pub extern "C" fn bn_rt_arc_release(id: u64, line: u32, column: u32) -> i32 {
         };
         match outcome {
             Ok((true, Some((destructor, payload, box_address)))) => {
-                bn_abi::run_library_destructor(destructor, payload);
-                if box_address != 0 {
-                    free_object(box_address);
-                }
-                let Some(finished) = try_with_core(|core| core.finish_destroy(id)) else {
+                let finished = crate::ffi_boundary_abi::end_after(
+                    || bn_abi::run_library_destructor(destructor, payload),
+                    || {
+                        if box_address != 0 {
+                            free_object(box_address);
+                        }
+                        try_with_core(|core| core.finish_destroy(id))
+                    },
+                );
+                let Some(Some(finished)) = finished else {
                     report_core_unavailable();
                     return -1;
                 };
@@ -676,7 +683,7 @@ pub extern "C" fn bn_rt_alloc_checked(bytes: u64) -> *mut c_void {
     clippy::exit,
     reason = "an allocation failure trap ends the program with ALLOCATION_TOO_LARGE"
 )]
-fn abort_allocation_failed(bytes: u64) -> ! {
+pub(crate) fn abort_allocation_failed(bytes: u64) -> ! {
     crate::trap_abi::mark_trapped();
     record_failure(RuntimeFailure {
         code: bn_catalog::text("memory", "allocation.too_large_code"),
@@ -979,7 +986,7 @@ pub fn abort_use_after_release() -> ! {
         code: "USE_AFTER_RELEASE",
         facts: vec![(
             "detail",
-            "allocation handle refers to released memory".to_string(),
+            bn_catalog::text("memory", "allocation.released").to_owned(),
         )],
     });
     crate::trap_abi::bn_rt_trap_report_failure(std::ptr::null());

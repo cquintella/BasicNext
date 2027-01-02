@@ -20,7 +20,6 @@ fn a_synthetic_value_is_above_every_defined_value() {
         name: "f".into(),
         kind: FunctionKind::User,
         owner: None,
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: std::collections::HashSet::new(),
         return_type: Type::Null,

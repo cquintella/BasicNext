@@ -24,7 +24,7 @@ mod dap_client;
 use dap_client::{Client, MESSAGE_WAIT, TestDirectory, line_of};
 
 /// Two tasks of one function, one after the other.
-const TWO_TASKS: &str = "ASYNC FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
+const TWO_TASKS: &str = "FUNCTION Worker(n AS INTEGER) AS INTEGER OR Error
     LET d AS INTEGER = n * 2
     RETURN d
 END FUNCTION
@@ -44,7 +44,7 @@ END FUNCTION
 const RETURN: u64 = 3;
 
 /// A task that never ends by itself, and a `Start` that waits for it.
-const ENDLESS: &str = "ASYNC FUNCTION Worker() AS INTEGER OR Error
+const ENDLESS: &str = "FUNCTION Worker() AS INTEGER OR Error
     LET n AS INTEGER = 0
     WHILE TRUE
         n = 1 - n

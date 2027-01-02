@@ -600,8 +600,8 @@ fn loops_and_branches_run_every_form_with_break_continue_and_steps() {
 
 #[test]
 fn async_functions_return_their_results_to_each_await_and_replay_them() {
-    let source = "ASYNC FUNCTION DoubleInt(n AS INTEGER) AS INTEGER OR Error\n    RETURN n * 2\nEND FUNCTION\n\n\
-ASYNC FUNCTION Greet(name AS STRING) AS STRING OR Error\n    RETURN \"hi \" + name\nEND FUNCTION\n\n\
+    let source = "FUNCTION DoubleInt(n AS INTEGER) AS INTEGER OR Error\n    RETURN n * 2\nEND FUNCTION\n\n\
+FUNCTION Greet(name AS STRING) AS STRING OR Error\n    RETURN \"hi \" + name\nEND FUNCTION\n\n\
 FUNCTION Start() AS VOID OR Error\n\
     LET t1 AS Task OR Error = ASYNC(DoubleInt, 21)\n\
     IF t1 IS Error THEN\n        RETURN t1\n    END IF\n\

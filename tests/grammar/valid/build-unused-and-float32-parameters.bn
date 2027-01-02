@@ -7,7 +7,7 @@
 // call and in an ASYNC task; a FLOAT32 argument crosses ASYNC exactly. A task
 // result is a task scalar, so the FLOAT32 product returns as FLOAT.
 
-ASYNC FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
+FUNCTION Scale(x AS FLOAT32, unused AS INT16) AS FLOAT OR Error
     RETURN (x * 2.0) AS FLOAT
 END FUNCTION
 

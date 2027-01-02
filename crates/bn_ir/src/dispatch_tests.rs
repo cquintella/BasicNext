@@ -38,7 +38,6 @@ fn add_fn(module: &mut Module, name: &str) {
         name: name.to_string(),
         kind: FunctionKind::User,
         owner: None,
-        asynchronous: false,
         parameters: Vec::new(),
         weak_symbols: HashSet::new(),
         return_type: Type::Unknown,

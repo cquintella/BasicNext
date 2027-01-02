@@ -624,10 +624,7 @@ pub(crate) fn enter_library_call(
     targets: &[LibraryTarget],
     selector: impl FnOnce(&mut crate::ir::LlvmModule) -> O,
 ) -> String {
-    let site = |member: &str| {
-        let payload = format!("{}{FIELD}{member}", span_payload(state));
-        O::global(format!("{CALL_SITE_PREFIX}{}", hex(&payload)))
-    };
+    let site = |member: &str| call_site(state, member);
     let first = targets.first().map_or("", |target| target.name.as_str());
     let mut current = site(first);
     if targets.iter().any(|target| target.name != first) {
@@ -658,6 +655,13 @@ pub(crate) fn enter_library_call(
         crate::runtime_abi::LIBRARY_CALL_SITE.call([current]),
     );
     previous
+}
+
+/// The constant that holds the location of the current instruction, a call of
+/// the library `member`, or of none.
+pub(crate) fn call_site(state: &EmissionState, member: &str) -> O {
+    let payload = format!("{}{FIELD}{member}", span_payload(state));
+    O::global(format!("{CALL_SITE_PREFIX}{}", hex(&payload)))
 }
 
 /// Restores the call site [`enter_library_call`] replaced.

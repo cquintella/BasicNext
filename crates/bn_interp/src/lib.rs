@@ -406,8 +406,7 @@ impl<'a> OwnershipFrame<'a> {
         }
     }
 
-    /// Most functions have no `AS WEAK` local; their empty set answers
-    /// without hashing.
+    /// Most functions have no `AS WEAK` local: no hashing for those.
     #[inline]
     fn is_weak(&self, symbol: SymbolId) -> bool {
         !self.weak_symbols.is_empty() && self.weak_symbols.contains(&symbol)
@@ -429,14 +428,14 @@ pub(crate) struct Executor<'a, 'debug> {
     /// What callbacks of the library call in progress wrote.
     pub(crate) callback_output: crate::task_output::TaskOutput,
     pub(crate) host: &'a HostEnv,
-    /// The host policy narrowed to the program's capability ceiling
-    /// ([`HostEnv::policy_for`]): what every library call carries.
+    /// The policy every library call carries ([`HostEnv::policy_for`]).
     pub(crate) policy: bn_rt::Policy,
     pub(crate) stop_code: Option<i128>,
     pub(crate) unwinding: Option<i128>,
     pub(crate) statics: crate::static_table::StaticTable,
     pub(crate) class_init: HashMap<String, ClassInit>,
     pub(crate) arc: bn_rt::arc::ArcCore,
+    pub(crate) releases: executor::ReleaseQueue,
     pub(crate) objects: Heap<Instance>,
     pub(crate) memory: Heap<Value>,
     pub(crate) pinned_dispatch: Vec<(Handle, String)>,
@@ -495,6 +494,7 @@ impl<'a, 'debug> Executor<'a, 'debug> {
             unwinding: None,
             statics: crate::static_table::StaticTable::default(),
             class_init: HashMap::new(),
+            releases: executor::ReleaseQueue::default(),
             arc: {
                 let mut arc = bn_rt::arc::ArcCore::new();
                 arc.set_trace(bn_rt::arc::trace_enabled(

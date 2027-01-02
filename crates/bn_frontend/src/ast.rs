@@ -54,7 +54,6 @@ pub enum Item {
     },
     Declaration {
         exported: bool,
-        asynchronous: bool,
         bodyless: bool,
         kind: DeclarationKind,
         name: String,
@@ -409,6 +408,26 @@ pub fn compound_binary_operator(operator: &str) -> Option<&'static str> {
 }
 
 impl Statement {
+    /// The names this statement binds in the block it is in, in order.
+    #[must_use]
+    pub fn bound_names(&self) -> Vec<&str> {
+        match self {
+            Self::Binding {
+                name,
+                additional_names,
+                ..
+            } => std::iter::once(name)
+                .chain(additional_names)
+                .map(String::as_str)
+                .collect(),
+            Self::Destructuring { bindings, .. } => bindings
+                .iter()
+                .map(|binding| binding.name.as_str())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// `target op= value` is `target = target op value` (0.7.md, "Compound
     /// assignment"), so analysis applies the one rule of `=`. The statement
     /// keeps the compound `operator` because lowering still evaluates the

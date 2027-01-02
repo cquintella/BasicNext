@@ -132,9 +132,7 @@ fn every_suppression_is_listed_with_its_reason() {
             continue;
         }
         let text = fs::read_to_string(&path).expect("read source");
-        let production = text
-            .find("\n#[cfg(test)]")
-            .map_or(text.as_str(), |end| &text[..end]);
+        let production = bn_duplication_gate::production(&text);
         for (line_no, line) in production.lines().enumerate() {
             let trimmed = line.trim();
             if !trimmed.starts_with("//")

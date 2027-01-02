@@ -8,6 +8,7 @@
 //! this module only applies one operation to a value and runs a destruction.
 
 #![allow(clippy::wildcard_imports)]
+use super::release_queue::Work;
 use super::*;
 use bn_rt::arc::{ArcError, ObjectId, Site};
 
@@ -101,15 +102,12 @@ impl Executor<'_, '_> {
         }
     }
 
-    /// `Release`: one strong reference fewer to every object and region
-    /// `value` holds; the last one destroys it (0.7.md, "Zero strong →
-    /// destructor"). A vector releases its elements in index order, a
-    /// `STRUCT` its fields in reverse declaration order, as an object.
-    pub(crate) fn release_owned_value(
-        &mut self,
-        value: Value,
-        span: Span,
-    ) -> Result<(), Diagnostic> {
+    /// One strong reference fewer to what `value` holds; the last one destroys
+    /// an object (0.7.md, "Zero strong → destructor"). What a vector, a
+    /// `STRUCT` or a destroyed object holds waits in the `ReleaseQueue`: a
+    /// vector releases its elements in index order, a `STRUCT` its fields in
+    /// reverse declaration order, as an object.
+    pub(super) fn release_held(&mut self, value: Value, span: Span) -> Result<(), Diagnostic> {
         match value {
             Value::Object { handle, class } => {
                 if !self.module.field_layouts.contains_key(class.as_ref()) {
@@ -144,19 +142,14 @@ impl Executor<'_, '_> {
                 }
                 Ok(())
             }
-            Value::Vector(values) => {
-                // Each logical copy owns its retains, so it releases each element once,
-                // whether or not the elements are physically shared.
-                for value in values.iter().cloned() {
-                    self.release_owned_value(value, span)?;
-                }
-                Ok(())
-            }
+            // Each logical copy owns its retains, so it releases each element
+            // once, whether or not the elements are physically shared.
+            Value::Vector(values) => self.release_elements(values, 0, span),
             Value::Record { record } => {
                 let owner = record.type_name().clone();
-                for (slot, value) in record.into_fields().into_iter().enumerate().rev() {
+                for (slot, value) in record.into_fields().into_iter().enumerate() {
                     if !self.record_field_is_weak(&owner, slot) {
-                        self.release_owned_value(value, span)?;
+                        self.wait(Work::Held(value), span);
                     }
                 }
                 Ok(())
@@ -189,32 +182,28 @@ impl Executor<'_, '_> {
             class: shared_string(class),
         };
         let mut destroyed = Ok(());
-        for kind in [
-            bn_ir::FunctionKind::Destructor,
-            bn_ir::FunctionKind::ReleaseFields,
-        ] {
-            if let Some(function) = self.module.function_of_kind(kind, class) {
-                let name = function.name.clone();
-                // A `STOP` already on its way is put aside for the call, or the
-                // checks inside the `DESTRUCTOR` would take it as theirs.
-                let stopping = if kind == bn_ir::FunctionKind::Destructor {
-                    self.stop_code.take()
-                } else {
-                    None
-                };
-                destroyed = self
-                    .call_named(&name, vec![target.clone()], span)
-                    .map(|_| ());
-                self.stop_code = self.stop_code.or(stopping);
-            }
-            if kind == bn_ir::FunctionKind::Destructor {
-                self.notify_object_destroyed(handle);
-            }
-            // A diagnostic ends the run: no other `DESTRUCTOR` runs (0.7.md).
-            if destroyed.is_err() {
-                break;
-            }
+        let destructor = bn_ir::FunctionKind::Destructor;
+        if let Some(function) = self.module.function_of_kind(destructor, class) {
+            let name = function.name.clone();
+            // A `STOP` already on its way is put aside for the call, or the
+            // checks inside the `DESTRUCTOR` would take it as theirs.
+            let stopping = self.stop_code.take();
+            destroyed = self
+                .call_named(&name, vec![target.clone()], span)
+                .map(|_| ());
+            self.stop_code = self.stop_code.or(stopping);
         }
+        self.notify_object_destroyed(handle);
+        // A diagnostic ends the run: no other `DESTRUCTOR` runs (0.7.md).
+        let fields = bn_ir::FunctionKind::ReleaseFields;
+        if destroyed.is_ok()
+            && let Some(function) = self.module.function_of_kind(fields, class)
+        {
+            let name = function.name.clone();
+            destroyed = self.collect_field_releases(&name, target, span);
+        }
+        // What the fields held waits in the `ReleaseQueue`, so nothing reads
+        // the object again.
         self.objects.remove(handle);
         self.arc
             .finish_destroy(id_of(handle))

@@ -176,7 +176,7 @@ fn a_large_fixed_vector_runs_on_the_stack_of_the_program() {
 fn a_large_fixed_vector_runs_in_a_task() {
     let program = Program::new(
         "large-fixed-task",
-        "ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+        "FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     LET v AS INTEGER[3000000]
     v[2999999] = n
     RETURN v[2999999]
@@ -354,7 +354,7 @@ fn a_call_through_a_function_value_stops_in_every_mode() {
     RETURN f(n - 1) + 1
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     LET f AS FUNCTION(INTEGER) AS INTEGER = Again
     RETURN f(n)
 END FUNCTION
@@ -429,7 +429,7 @@ FUNCTION Large(n AS INTEGER) AS INTEGER
     RETURN v[9999999]
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     RETURN Large(n)
 END FUNCTION
 
@@ -465,7 +465,7 @@ fn a_recursion_in_a_task_stops_that_task_in_every_mode() {
     RETURN Down(n - 1) + v[n % 2000] - n
 END FUNCTION
 
-ASYNC FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Work(n AS INTEGER) AS INTEGER OR Error
     RETURN Down(n)
 END FUNCTION
 
@@ -501,7 +501,7 @@ END FUNCTION
 fn a_frame_too_large_for_a_task_never_reaches_another_task() {
     let program = Program::new(
         "large-neighbour",
-        "ASYNC FUNCTION Victim(rounds AS INTEGER) AS INTEGER OR Error
+        "FUNCTION Victim(rounds AS INTEGER) AS INTEGER OR Error
     LET v AS INTEGER[100000]
     FOR i AS INTEGER = 0 TO 99999
         v[i] = 1
@@ -517,7 +517,7 @@ fn a_frame_too_large_for_a_task_never_reaches_another_task() {
     RETURN changed
 END FUNCTION
 
-ASYNC FUNCTION Clash(k AS INTEGER) AS INTEGER OR Error
+FUNCTION Clash(k AS INTEGER) AS INTEGER OR Error
     IF k = 1 THEN
         LET huge AS INTEGER[600000]
         huge[k] = k
@@ -597,5 +597,118 @@ END FUNCTION
         assert!(stderr.contains("error[CONFIG_INVALID]"), "{how}: {stderr}");
         assert!(stderr.contains("program.stack_bytes"), "{how}: {stderr}");
         assert_eq!(text(&output.stdout), "", "{how}");
+    }
+}
+
+/// The line that the diagnostic of a call that exhausts the stack names is the
+/// same in every mode, whoever makes the call: a `FUNCTION` value, or the
+/// statement that releases the last reference to an object.
+#[test]
+fn vector_large_fixed_stack_overflow_names_the_line_of_the_call() {
+    const LIST: &str = "CLASS Node
+    PUBLIC next AS Node OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR(next AS Node OR NULL)
+        SELF.next = next
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        LET n AS Node OR NULL = SELF.next
+        SELF.next = NULL
+        RELEASING
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET head AS Node OR NULL = NULL
+    FOR i AS INTEGER = 1 TO 60000
+        head = NEW Node(head)
+    END FOR
+    PRINT \"in\"
+    head = NULL
+END FUNCTION
+";
+    let value = "FUNCTION Again(n AS INTEGER) AS INTEGER
+    LET f AS FUNCTION(INTEGER) AS INTEGER = Again
+    RETURN f(n + 1)
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    PRINT \"in\"
+    PRINT Again(1)
+END FUNCTION
+";
+    for (label, source, callee, place) in [
+        ("value", value.to_owned(), "Again", "main.bn:3:12"),
+        (
+            "released",
+            LIST.replace(
+                "RELEASING",
+                "IF n IS Node THEN\n            RELEASE n\n        END IF",
+            ),
+            "Node.DESTRUCTOR",
+            "main.bn:10:13",
+        ),
+        (
+            "replaced",
+            LIST.replace("RELEASING", "n = NULL"),
+            "Node.DESTRUCTOR",
+            "main.bn:9:9",
+        ),
+        (
+            "end of the scope",
+            LIST.replace(
+                "RELEASING",
+                "IF n IS NULL THEN\n            PRINT \"last\"\n        END IF",
+            ),
+            "Node.DESTRUCTOR",
+            "main.bn:7:9",
+        ),
+    ] {
+        let program = Program::new("overflow-line", &source);
+        let outputs = program.outputs(program.every_mode(), Some(SMALL));
+        let reports: Vec<String> = outputs.iter().map(|(_, output)| text_of(output)).collect();
+        assert_overflows(outputs, "in\n", callee);
+        for report in &reports {
+            assert!(report.contains(place), "{label}: {report}");
+            assert_eq!(report, &reports[0], "{label}");
+        }
+    }
+}
+
+/// A `DESTRUCTOR` that runs for what another object held is reported at the
+/// statement that started the destruction. `bni` may stop one call earlier, so
+/// only the place is the same in every mode.
+#[test]
+fn vector_large_fixed_stack_overflow_of_a_held_object_names_the_release() {
+    let source = "CLASS Holder
+    PUBLIC node AS Node OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR(node AS Node OR NULL)
+        SELF.node = node
+    END FUNCTION
+END CLASS
+
+CLASS Node
+    PUBLIC held AS Holder OR NULL = NULL
+    PUBLIC FUNCTION CONSTRUCTOR(held AS Holder OR NULL)
+        SELF.held = held
+    END FUNCTION
+    PUBLIC FUNCTION DESTRUCTOR()
+        SELF.held = NULL
+    END FUNCTION
+END CLASS
+
+FUNCTION Start() AS VOID
+    LET head AS Holder OR NULL = NULL
+    FOR i AS INTEGER = 1 TO 60000
+        head = NEW Holder(NEW Node(head))
+    END FOR
+    PRINT \"in\"
+    head = NULL
+END FUNCTION
+";
+    let program = Program::new("overflow-held", source);
+    for (mode, output) in program.outputs(program.every_mode(), Some(SMALL)) {
+        let report = text_of(&output);
+        assert!(report.contains("STACK_OVERFLOW"), "{mode}: {report}");
+        assert!(report.contains("main.bn:14:9"), "{mode}: {report}");
     }
 }

@@ -30,7 +30,7 @@ FUNCTION Loopback(port AS INTEGER) AS Net.Endpoint OR Error
     RETURN Net.Endpoint.Create(loopback, port AS UINT16)
 END FUNCTION
 
-ASYNC FUNCTION Hold() AS INTEGER OR Error
+FUNCTION Hold() AS INTEGER OR Error
     LET wanted AS Net.Endpoint OR Error = Loopback(0)
     IF wanted IS Error THEN
         RETURN wanted

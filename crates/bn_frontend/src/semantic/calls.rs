@@ -147,8 +147,8 @@ impl Analyzer {
                 target.span,
             ));
         };
-        // An `ASYNC FUNCTION` was checked where it is declared; any other
-        // worker is checked here, by the same rule.
+        // `AWAIT` carries `T OR Error`, whether the worker returns `T` alone
+        // or with `Error`.
         if !return_type.is_task_result() {
             return Err(error(
                 DiagId::ASYNC_RETURN_TYPE,
@@ -183,10 +183,7 @@ impl Analyzer {
                 self.is_standard_module,
             ) {
                 return Err(type_mismatch(
-                    bn_catalog::text(
-                        "frontend",
-                        "msg.scalar_string_date_time_or_dispatch_handle_2",
-                    ),
+                    bn_catalog::text("frontend", "msg.scalar_string_date_time_or_dispatch_handle"),
                     display(&parameter),
                     bn_catalog::text("frontend", "msg.async_worker_argument"),
                     argument.span,

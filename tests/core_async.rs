@@ -22,15 +22,15 @@ use bn_frontend::{lexer::lex, parser::parse, semantic::analyze};
 fn core_async_and_await_without_bndispatch_match_across_backends() {
     let source = r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION DoubleInt(n AS INTEGER) AS INTEGER OR Error
+FUNCTION DoubleInt(n AS INTEGER) AS INTEGER OR Error
     RETURN n * 2
 END FUNCTION
 
-ASYNC FUNCTION Greet(name AS STRING) AS STRING OR Error
+FUNCTION Greet(name AS STRING) AS STRING OR Error
     RETURN "hi " + name
 END FUNCTION
 
-ASYNC FUNCTION FailTask() AS INTEGER OR Error
+FUNCTION FailTask() AS INTEGER OR Error
     LET f AS FS.File OR Error = FS.Open("/nonexistent-core-async-task-file", 0)
     IF f IS Error THEN
         RETURN f
@@ -38,11 +38,11 @@ ASYNC FUNCTION FailTask() AS INTEGER OR Error
     RETURN 0
 END FUNCTION
 
-ASYNC FUNCTION CheckBool(flag AS BOOLEAN, x AS FLOAT) AS BOOLEAN OR Error
+FUNCTION CheckBool(flag AS BOOLEAN, x AS FLOAT) AS BOOLEAN OR Error
     RETURN flag AND x > 1.0
 END FUNCTION
 
-ASYNC FUNCTION Quiet() AS VOID OR Error
+FUNCTION Quiet() AS VOID OR Error
     RETURN
 END FUNCTION
 
@@ -127,7 +127,7 @@ fn core_async_rejects_invalid_surface_uses() {
         ),
         (
             "await timeout zero",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\nRETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID OR Error\nLET t AS Task OR Error = ASYNC(Work)\nIF t IS Error THEN\nRETURN t\nEND IF\nLET r AS INTEGER OR Error = AWAIT(t, 0)\nEND FUNCTION\n",
+            "FUNCTION Work() AS INTEGER OR Error\nRETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID OR Error\nLET t AS Task OR Error = ASYNC(Work)\nIF t IS Error THEN\nRETURN t\nEND IF\nLET r AS INTEGER OR Error = AWAIT(t, 0)\nEND FUNCTION\n",
         ),
     ];
     for (label, source) in cases {
@@ -148,7 +148,7 @@ fn core_async_rejects_invalid_surface_uses() {
 fn core_async_concurrent_fan_out_and_reverse_await_match_across_backends() {
     let source = r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION Compute(n AS INTEGER) AS INTEGER OR Error
+FUNCTION Compute(n AS INTEGER) AS INTEGER OR Error
     LET acc AS INTEGER = 0
     FOR i AS INTEGER = 1 TO n
         acc = acc + i
@@ -156,11 +156,11 @@ ASYNC FUNCTION Compute(n AS INTEGER) AS INTEGER OR Error
     RETURN acc
 END FUNCTION
 
-ASYNC FUNCTION Tag(prefix AS STRING, suffix AS STRING) AS STRING OR Error
+FUNCTION Tag(prefix AS STRING, suffix AS STRING) AS STRING OR Error
     RETURN prefix + "-" + suffix
 END FUNCTION
 
-ASYNC FUNCTION MaybeFail(fail AS BOOLEAN) AS INTEGER OR Error
+FUNCTION MaybeFail(fail AS BOOLEAN) AS INTEGER OR Error
     IF fail THEN
         LET f AS FS.File OR Error = FS.Open("/nonexistent-core-async-fanout-file", 0)
         IF f IS Error THEN
@@ -224,7 +224,7 @@ CLASS Box
     END FUNCTION
 END CLASS
 
-ASYNC FUNCTION UseArc(fail AS BOOLEAN) AS STRING OR Error
+FUNCTION UseArc(fail AS BOOLEAN) AS STRING OR Error
     LET b1 AS Box = NEW Box("alpha")
     LET b2 AS Box = NEW Box("beta")
     IF fail THEN
@@ -263,7 +263,7 @@ fn core_async_await_timeout_returns_typed_error_then_completes_on_both_backends(
     let folder = directory.path().display().to_string().replace('\\', "/");
     let source = r#"IMPORT HOST.FileSystem AS FS
 
-ASYNC FUNCTION AfterSignal(path AS STRING) AS INTEGER OR Error
+FUNCTION AfterSignal(path AS STRING) AS INTEGER OR Error
     LET seen AS BOOLEAN = FALSE
     WHILE NOT seen
         LET exists AS BOOLEAN OR Error = FS.Exists(path)
@@ -317,7 +317,7 @@ END FUNCTION
 
 #[test]
 fn core_async_unawaited_and_released_tasks_clean_up_without_leaks() {
-    let source = r#"ASYNC FUNCTION Background(n AS INTEGER) AS INTEGER OR Error
+    let source = r#"FUNCTION Background(n AS INTEGER) AS INTEGER OR Error
     RETURN n + 1
 END FUNCTION
 

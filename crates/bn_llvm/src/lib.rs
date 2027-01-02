@@ -80,6 +80,7 @@ pub(crate) struct LoweringAnalysis<'a> {
     /// their name.
     function_values: HashSet<ValueId>,
     strings: Vec<(ValueId, String)>,
+    constant_literals: vector_literals::ConstantLiterals,
     input_count: usize,
     released_symbols: HashSet<SymbolId>,
     /// Calls whose STRUCT result is written into storage of this frame
@@ -125,6 +126,11 @@ struct EmissionState {
     /// reported at the program's call (`traps::enter_library_call`).
     library_body: Option<String>,
     has_library_destructors: bool,
+    /// The program has a `DESTRUCTOR` of its own (`frame_guard::release_site`).
+    has_destructors: bool,
+    /// The function releases the fields of an object: what it releases waits
+    /// (`deferred_release`).
+    defers_releases: bool,
     print_count: usize,
     input_cleanup_count: usize,
     continuation_count: usize,
@@ -159,6 +165,8 @@ impl EmissionState {
         Self {
             library_body: None,
             has_library_destructors: false,
+            has_destructors: false,
+            defers_releases: false,
             print_count: 0,
             input_cleanup_count: 0,
             continuation_count: 0,
@@ -356,19 +364,14 @@ pub fn lower_validated_module_with_link_metadata(
             debug.is_some(),
         )?;
         if frame_guard::is_guarded(function, &runs) {
-            frame_guard::emit(
-                &mut text,
-                module,
-                function,
-                analysis,
-                policy,
-                !runs.is_empty(),
-            );
+            frame_guard::emit(&mut text, module, function, analysis, policy, &runs);
         }
     }
     text.resolve_frames();
+    deferred_release::define_steps(&mut text, module);
     declare_error_abi(&mut text);
     define_type_name_globals(&mut text);
+    frame_guard::define_sites(&mut text);
     define_trap_globals(&mut text, render);
     let referenced = text.referenced_globals();
     if policy.dynamic_libraries {
@@ -532,6 +535,8 @@ mod arc;
 mod arc_ops;
 #[path = "llvm/arc_runtime.rs"]
 mod arc_runtime;
+#[path = "llvm/deferred_release.rs"]
+mod deferred_release;
 #[path = "llvm/direct_defaults.rs"]
 mod direct_defaults;
 #[path = "llvm/frame_guard.rs"]
@@ -659,10 +664,18 @@ use host_results::{
 #[path = "llvm/vectors.rs"]
 mod vectors;
 use vectors::{
-    emit_allocate, emit_free_vector_buffer, emit_is, emit_member, emit_optional_float_default,
-    emit_set_member, emit_store_object_class, emit_vector, emit_vector_index, emit_vector_length,
-    extract_optional_float,
+    emit_free_vector_buffer, emit_is, emit_optional_float_default, emit_vector_index,
+    emit_vector_length, extract_optional_float,
 };
+#[path = "llvm/vector_literals.rs"]
+mod vector_literals;
+use vector_literals::emit_vector;
+#[path = "llvm/allocation.rs"]
+mod allocation;
+use allocation::emit_allocate;
+#[path = "llvm/members.rs"]
+mod members;
+use members::{emit_member, emit_set_member, emit_store_object_class};
 #[path = "llvm/indexed_store.rs"]
 mod indexed_store;
 #[path = "llvm/struct_elements.rs"]

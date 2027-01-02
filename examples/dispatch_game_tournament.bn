@@ -1,7 +1,7 @@
 // Bounded parallel payoff analysis for the Prisoner's Dilemma.
 // Each task evaluates 1,000 rounds of one strategy pairing.
 
-ASYNC FUNCTION MutualCooperation() AS VOID OR Error
+FUNCTION MutualCooperation() AS VOID OR Error
     LET rounds AS INTEGER = 0
     LET left AS INTEGER = 0
     LET right AS INTEGER = 0
@@ -13,7 +13,7 @@ ASYNC FUNCTION MutualCooperation() AS VOID OR Error
     PRINT "CC: A=", left, " B=", right
 END FUNCTION
 
-ASYNC FUNCTION CooperateDefect() AS VOID OR Error
+FUNCTION CooperateDefect() AS VOID OR Error
     LET rounds AS INTEGER = 0
     LET left AS INTEGER = 0
     LET right AS INTEGER = 0
@@ -24,7 +24,7 @@ ASYNC FUNCTION CooperateDefect() AS VOID OR Error
     PRINT "CD: A=", left, " B=", right
 END FUNCTION
 
-ASYNC FUNCTION DefectCooperate() AS VOID OR Error
+FUNCTION DefectCooperate() AS VOID OR Error
     LET rounds AS INTEGER = 0
     LET left AS INTEGER = 0
     LET right AS INTEGER = 0
@@ -35,7 +35,7 @@ ASYNC FUNCTION DefectCooperate() AS VOID OR Error
     PRINT "DC: A=", left, " B=", right
 END FUNCTION
 
-ASYNC FUNCTION MutualDefection() AS VOID OR Error
+FUNCTION MutualDefection() AS VOID OR Error
     LET rounds AS INTEGER = 0
     LET left AS INTEGER = 0
     LET right AS INTEGER = 0

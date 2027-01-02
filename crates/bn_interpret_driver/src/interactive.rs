@@ -258,14 +258,14 @@ fn turn_bindings(
         }
         if let Some(sym) = model.symbols.iter().rev().find(|s| &s.name == name) {
             accumulator.set_variable_constant(name, sym.constant);
-            // A turn that only carries the variable evaluates nothing for it.
-            let held = (name == LAST_VALUE).then(|| held_dimensions(&sym.ty, value));
+            // A turn that only carries the variable evaluates nothing for it, and
+            // no declaration does for the last value or a destructured one.
+            let unwritten = name == LAST_VALUE || accumulator.redefined().contains(name);
+            let held = unwritten.then(|| held_dimensions(&sym.ty, value));
             if let Some(evaluated) = declared.get(name).or(held.as_ref()) {
                 let text =
                     bn_frontend::semantic::carried_type_text(&sym.ty, &prepared.graph, evaluated);
                 accumulator.set_evaluated_type(name, text);
-            } else if accumulator.redefined().contains(name) {
-                accumulator.set_evaluated_type(name, None);
             }
             types.insert(
                 name.clone(),
@@ -327,17 +327,11 @@ fn top_level_bindings(program: &bn_frontend::ast::Program) -> std::collections::
         if name != bn_ir::names::SESSION_ENTRY {
             continue;
         }
-        for statement in statements {
-            if let bn_frontend::ast::Statement::Binding {
-                name,
-                additional_names,
-                ..
-            } = statement
-            {
-                names.insert(name.as_str());
-                names.extend(additional_names.iter().map(String::as_str));
-            }
-        }
+        names.extend(
+            statements
+                .iter()
+                .flat_map(bn_frontend::ast::Statement::bound_names),
+        );
     }
     names
 }

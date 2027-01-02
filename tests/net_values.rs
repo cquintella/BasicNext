@@ -72,7 +72,7 @@ FUNCTION To(text AS STRING) AS Net.Endpoint
     RETURN target
 END FUNCTION
 
-ASYNC FUNCTION Kept(text AS STRING) AS INTEGER OR Error
+FUNCTION Kept(text AS STRING) AS INTEGER OR Error
     LET address AS Net.Address = Known(text)
     Holder.last = address
     RETURN LEN(address.ToString())
@@ -197,7 +197,7 @@ END FUNCTION
 const PRINTED: &str = r#"IMPORT HOST.FileSystem AS FS
 IMPORT HOST.Net AS Net
 
-ASYNC FUNCTION One() AS INTEGER OR Error
+FUNCTION One() AS INTEGER OR Error
     RETURN 1
 END FUNCTION
 

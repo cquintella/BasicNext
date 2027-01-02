@@ -628,19 +628,6 @@ fn classify_top_level_tokens(tokens: &[Token]) -> (TopLevelKind, Option<String>)
             });
             (TopLevelKind::Constant, name)
         }
-        TokenKind::Keyword(w) if *w == "ASYNC" => {
-            if let Some(next_tok) = meaningful.get(idx + 1)
-                && matches!(&next_tok.kind, TokenKind::Keyword(fn_kw) if *fn_kw == "FUNCTION")
-            {
-                let name = meaningful.get(idx + 2).and_then(|t| match &t.kind {
-                    TokenKind::Identifier(name) => Some(name.clone()),
-                    _ => None,
-                });
-                (TopLevelKind::Declaration, name)
-            } else {
-                (TopLevelKind::Other, None)
-            }
-        }
         TokenKind::Keyword(w)
             if matches!(*w, "FUNCTION" | "CLASS" | "STRUCT" | "INTERFACE" | "ENUM") =>
         {
@@ -762,15 +749,34 @@ fn defined_names(source: &str) -> BTreeSet<String> {
                 depth += 1;
             }
         } else if keyword(index, "LET") && depth == 0 {
-            for token in &tokens[index + 1..] {
-                match &token.kind {
-                    TokenKind::Identifier(name) => {
-                        names.insert(name.clone());
-                    }
-                    TokenKind::Symbol(Symbol::Comma) => {}
-                    _ => break,
-                }
+            names.extend(let_names(&tokens[index + 1..]));
+        }
+    }
+    names
+}
+
+/// The names the `LET` before `tokens` declares: `a, b` before its type, or those
+/// of `[a, b AS T]`, each with a type of its own.
+fn let_names(tokens: &[Token]) -> Vec<String> {
+    let mut names = Vec::new();
+    let brackets = matches!(
+        tokens.first().map(|token| &token.kind),
+        Some(TokenKind::Symbol(Symbol::LeftBracket))
+    );
+    let mut depth = 0_usize;
+    let mut name_next = true;
+    for token in tokens {
+        match &token.kind {
+            TokenKind::Symbol(Symbol::LeftBracket) if brackets => depth += 1,
+            TokenKind::Symbol(Symbol::RightBracket) if depth > 1 => depth -= 1,
+            TokenKind::Symbol(Symbol::Comma) if !brackets || depth == 1 => name_next = true,
+            TokenKind::Identifier(name) if name_next => {
+                names.push(name.clone());
+                name_next = false;
             }
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Symbol(Symbol::RightBracket) => break,
+            _ if !brackets => break,
+            _ => {}
         }
     }
     names

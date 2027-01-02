@@ -46,8 +46,11 @@ thread_local! {
 pub extern "C" fn bn_rt_stack_check(frame: *const u8, bytes: usize) -> i32 {
     let limit = LIMIT.with(|limit| {
         if limit.get() == 0 {
-            // `1` when the bounds are unknown: no frame is below it.
-            limit.set(stack_low().map_or(1, |low| low.saturating_add(STACK_MARGIN)));
+            // `1` when the bounds are unknown: no frame is below it. This
+            // runs at every recursive call, so only the step that asks the
+            // system runs in the boundary.
+            let low = crate::ffi_boundary_abi::guarded(None, stack_low);
+            limit.set(low.map_or(1, |low| low.saturating_add(STACK_MARGIN)));
         }
         limit.get()
     });
@@ -191,6 +194,42 @@ fn stack_low() -> Option<usize> {
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn stack_low() -> Option<usize> {
     None
+}
+
+// The queue that keeps the release of a long chain of objects on the stack of
+// one (`release_queue_abi`): the entries emitted code calls.
+
+/// See `release_queue_abi::open`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_open() -> u64 {
+    crate::release_queue_abi::open()
+}
+
+/// See `release_queue_abi::defer`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_defer(
+    step: Option<crate::release_queue_abi::Step>,
+    payload: *mut c_void,
+    line: u32,
+    column: u32,
+) {
+    crate::release_queue_abi::defer(step, payload, line, column);
+}
+
+/// See `release_queue_abi::close`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_close(from: u64) -> i64 {
+    crate::release_queue_abi::close(from)
+}
+
+/// See `release_queue_abi::drain`.
+#[allow(unsafe_code, reason = "C ABI export")]
+#[unsafe(no_mangle)]
+pub extern "C" fn bn_rt_release_drain(from: i64) {
+    crate::release_queue_abi::drain(from);
 }
 
 #[cfg(test)]

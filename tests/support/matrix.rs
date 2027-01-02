@@ -103,6 +103,34 @@ pub fn selected(cells: Vec<Cell>, filter_variable: &str) -> Vec<Cell> {
         .collect()
 }
 
+/// What `action` gives for each cell, in their order, with `workers` cells at a
+/// time.
+fn on_each_cell<T: Send>(
+    cells: &[Cell],
+    workers: usize,
+    action: impl Fn(&Cell, usize) -> T + Sync,
+) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let mut results = std::thread::scope(|scope| {
+        let worker = || {
+            let mut done = Vec::new();
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(cell) = cells.get(index) else {
+                    return done;
+                };
+                done.push((index, action(cell, index)));
+            }
+        };
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(worker)).collect();
+        (handles.into_iter())
+            .flat_map(|handle| handle.join().expect("matrix worker"))
+            .collect::<Vec<_>>()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 /// Runs every cell on both backends, serially by default, and fails with one line
 /// per cell that breaks the ratchet: an unlisted failure, a listed cell that
 /// now passes, or a listed cell that fails for another reason.
@@ -120,33 +148,14 @@ pub fn run_matrix(
     });
     assert!(requested > 0, "BN_TEST_MATRIX_JOBS must be positive");
     let workers = requested.min(std::thread::available_parallelism().map_or(1, NonZero::get));
-    let next = AtomicUsize::new(0);
-    let mut results = std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(cell) = cells.get(index) else {
-                            return done;
-                        };
-                        done.push((index, run_on_both(cell, directory, index)));
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("matrix worker"))
-            .collect::<Vec<_>>()
+    let results = on_each_cell(cells, workers, |cell, index| {
+        run_on_both(cell, directory, index)
     });
-    results.sort_by_key(|(index, _)| *index);
     let mut report = Vec::new();
     // Every failing cell, so a changed list can be pasted from the output.
     let mut failing = Vec::new();
-    for (index, outcomes) in results {
-        let cell = cells[index].name.as_str();
+    for (cell, outcomes) in cells.iter().zip(results) {
+        let cell = cell.name.as_str();
         for ((backend, known), result) in
             [("bni", interpreter_failures), ("bnc", compiler_failures)]
                 .into_iter()
@@ -231,13 +240,13 @@ pub fn run_cell_on_three_modes(
 /// must be removed from its list.
 fn check_ratchet(
     cells: &[Cell],
-    results: &[(usize, [Result<(), String>; 3])],
+    results: &[[Result<(), String>; 3]],
     known: [(&str, KnownFailures); 3],
 ) -> String {
     let mut report = Vec::new();
     let mut failing = Vec::new();
-    for (index, outcomes) in results {
-        let cell = cells[*index].name.as_str();
+    for (cell, outcomes) in cells.iter().zip(results) {
+        let cell = cell.name.as_str();
         for ((backend, failures), result) in known.iter().zip(outcomes) {
             if let Err(reason) = result {
                 failing.push(format!("{backend}    (\"{cell}\", \"{reason}\"),"));
@@ -286,28 +295,9 @@ pub fn run_three_mode_matrix(
     });
     assert!(requested > 0, "BN_TEST_MATRIX_JOBS must be positive");
     let workers = requested.min(std::thread::available_parallelism().map_or(1, NonZero::get));
-    let next = AtomicUsize::new(0);
-    let mut results = std::thread::scope(|scope| {
-        let handles = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut done = Vec::new();
-                    loop {
-                        let index = next.fetch_add(1, Ordering::Relaxed);
-                        let Some(cell) = cells.get(index) else {
-                            return done;
-                        };
-                        done.push((index, run_cell_on_three_modes(cell, directory, index)));
-                    }
-                })
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("matrix worker"))
-            .collect::<Vec<_>>()
+    let results = on_each_cell(cells, workers, |cell, index| {
+        run_cell_on_three_modes(cell, directory, index)
     });
-    results.sort_by_key(|(index, _)| *index);
     let report = check_ratchet(
         cells,
         &results,
@@ -325,6 +315,9 @@ const SANITIZED_TIMEOUT: Duration = Duration::from_secs(120);
 /// of no function without it, so the flag of LLVM adds it to every function.
 /// That pass does not run at `-O0`: a sanitized build keeps the default level.
 const ADDRESS_SANITIZER_CLANG: &str = "#!/bin/sh\nexec clang -fsanitize=address -fno-omit-frame-pointer -mllvm -force-attribute=sanitize_address \"$@\"\n";
+/// The sanitized programs one test builds and runs at a time, at most: three
+/// tests of `vector_matrix` and one of `vector_differential` may run together.
+const SANITIZED_JOBS: usize = 4;
 const WITHOUT_LEAK_DETECTION: &str = "detect_leaks=0";
 const WITH_LEAK_DETECTION: &str = "detect_leaks=1";
 
@@ -369,8 +362,8 @@ fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> V
         format!("[toolchain]\nclang = \"{}\"\n", wrapper.display()),
     )
     .expect("write bnconfig.toml");
-    let mut failures = Vec::new();
-    for (index, cell) in cells.iter().enumerate() {
+    let workers = std::thread::available_parallelism().map_or(1, NonZero::get);
+    let check = |cell: &Cell, index: usize| {
         let path = directory.join(format!("cell{index}.bn"));
         std::fs::write(&path, &cell.source).expect("write cell");
         let artifact = directory.join(format!("asan{index}"));
@@ -388,8 +381,7 @@ fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> V
         built.accept_expected_status();
         if !built.status.success() {
             let stderr = String::from_utf8_lossy(&built.stderr);
-            failures.push(format!("{}: build: {stderr}", cell.name));
-            continue;
+            return Some(format!("{}: build: {stderr}", cell.name));
         }
         let mut ran = run(
             std::process::Command::new(&artifact).env("ASAN_OPTIONS", sanitizer_options),
@@ -404,8 +396,11 @@ fn sanitized_failures(cells: &[Cell], label: &str, sanitizer_options: &str) -> V
             || stderr.contains("LeakSanitizer")
             || String::from_utf8_lossy(&ran.stdout) != cell.expected
         {
-            failures.push(format!("{}: {stderr}", cell.name));
+            return Some(format!("{}: {stderr}", cell.name));
         }
-    }
-    failures
+        None
+    };
+    (on_each_cell(cells, workers.min(SANITIZED_JOBS), check).into_iter())
+        .flatten()
+        .collect()
 }

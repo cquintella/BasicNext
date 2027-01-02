@@ -62,6 +62,9 @@
     `SYSTEM` and `PARALLEL` from reserved words; `(x)++`/`++(x)` rejected;
     `VOID OR Error`, call-prefix assignment targets, `HOST.Keyboard`/`HOST.NumProcs`,
     and removal of the revoked case-insensitivity lexical note.
+  - `ASYNC FUNCTION` removed (BDFL decision, 2026-12-31): `ASYNC` modifies no
+    declaration, in a module or in a class; a task function is a plain
+    `FUNCTION`, and `ASYNC(Fn[, args...])` alone makes a task.
 
   Dialect: ISO 14977-style EBNF. Quoted text is a terminal; {} repeats zero
   or more times; [] is optional; () groups alternatives; and ?...? is a lexer
@@ -111,7 +114,7 @@ interface-member-block = { NEWLINE | interface-function-declaration } ;
 
 (* Module declarations *)
 
-function-declaration = [ "ASYNC" ] "FUNCTION" function-signature-body ;
+function-declaration = "FUNCTION" function-signature-body ;
 function-signature-body = identifier "(" [ parameters ] ")" "AS" return-type NEWLINE
                        statement-block "END" "FUNCTION" NEWLINE ;
 class-declaration    = "CLASS" identifier [ "EXTENDS" base-class-type ] [ "IMPLEMENTS" interface-list ] NEWLINE
@@ -124,12 +127,11 @@ interface-declaration = "INTERFACE" identifier NEWLINE interface-member-block
 interface-list       = named-type { "," named-type } ;
 
 class-member         = [ visibility ] ( static-member | field-declaration
-                       | override-method-declaration | async-method-declaration
+                       | override-method-declaration
                        | class-function-member ) ;
 override-method-declaration = "OVERRIDE" function-declaration ;
                        (* 0.5.2 (O2): "OVERRIDE" stands immediately before
                           "FUNCTION" (PUBLIC OVERRIDE FUNCTION Name). *)
-async-method-declaration = "ASYNC" "FUNCTION" function-signature-body ;
 class-function-member = "FUNCTION" ( constructor-body | destructor-body
                        | function-signature-body ) ;
 visibility           = "PUBLIC" | "PRIVATE" | "PROTECTED" ;
@@ -332,7 +334,7 @@ primary              = literal | identifier | "SELF" | input-expression | len-ex
 (* ASYNC functional form: ASYNC(Function[, arg1, …]) submits to the core's
    bounded task pool and yields Task OR Error.
    Queue method form (ordinary call): queue.Async(Function[, arg1, …]) — see 0.7.md.
-   AWAIT(handle, timeoutMs); typed T OR Error when handle from FUNCTION AS T OR Error. *)
+   AWAIT(handle, timeoutMs); typed T OR Error when handle from FUNCTION AS T or AS T OR Error. *)
 async-submit-expression = "ASYNC" "(" identifier [ "," expression-list ] ")" ;
 await-expression        = "AWAIT" "(" expression "," expression ")" ;
 host-capability-expression = "HOST" "." identifier ;

@@ -96,7 +96,7 @@ fn await_disambiguation_ast_and_three_mode_parity() {
     );
 
     let program = r"
-ASYNC FUNCTION Make(v AS INTEGER) AS INTEGER OR Error
+FUNCTION Make(v AS INTEGER) AS INTEGER OR Error
     RETURN v * 3
 END FUNCTION
 
@@ -131,7 +131,7 @@ fn assert_rejected_await_parity() {
     let cases = [
         (
             "legacy-await",
-            "ASYNC FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(Work)\n    IF t IS Error THEN\n        RETURN\n    END IF\n    LET r AS INTEGER OR Error = AWAIT t(1000)\n    PRINT r\nEND FUNCTION\n",
+            "FUNCTION Work() AS INTEGER OR Error\n    RETURN 1\nEND FUNCTION\nFUNCTION Start() AS VOID\n    LET t AS Task OR Error = ASYNC(Work)\n    IF t IS Error THEN\n        RETURN\n    END IF\n    LET r AS INTEGER OR Error = AWAIT t(1000)\n    PRINT r\nEND FUNCTION\n",
             "E0100",
         ),
         (

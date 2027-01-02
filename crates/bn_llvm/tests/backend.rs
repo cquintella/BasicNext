@@ -31,7 +31,6 @@ fn llvm_crate_emits_a_validated_start_function() {
             name: "Start".into(),
             kind: bn_ir::FunctionKind::Entry,
             owner: None,
-            asynchronous: false,
             parameters: Vec::new(),
             return_type: Type::Integer(IntegerType::Int32),
             entry: BlockId(0),
