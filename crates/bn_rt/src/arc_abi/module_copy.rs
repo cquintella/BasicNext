@@ -51,14 +51,16 @@ impl Drop for FreshCoreGuard {
             if drained.is_empty() {
                 break;
             }
-            for (destructor, address, box_address) in drained {
-                crate::ffi_boundary_abi::completes(|| {
-                    bn_abi::run_library_destructor(destructor, address);
-                });
-                if box_address != 0 {
-                    free_object(box_address);
+            crate::trap_abi::taking_down(|| {
+                for (destructor, address, box_address) in drained {
+                    crate::ffi_boundary_abi::completes(|| {
+                        bn_abi::run_library_destructor(destructor, address);
+                    });
+                    if box_address != 0 {
+                        free_object(box_address);
+                    }
                 }
-            }
+            });
         }
         let outer = self.outer.take();
         let outer_statics = self.outer_statics.take();

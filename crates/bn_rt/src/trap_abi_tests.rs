@@ -148,3 +148,34 @@ fn panic_boundary_core_trap_entries_answer_a_failure() {
         );
     });
 }
+
+/// A run begun while a diagnostic ends the one around it: what it calls is left
+/// out, and the outer diagnostic is still there after it.
+#[test]
+fn a_diagnostic_that_ends_a_run_survives_a_run_begun_meanwhile() {
+    super::bn_rt_run_enter();
+    assert!(!super::refuses_callbacks());
+    super::report(
+        c"error[INVALID_DATE]: Invalid date: x\n --> file".as_ptr(),
+        [0; 2],
+    );
+    assert!(super::refuses_callbacks());
+    super::bn_rt_run_enter();
+    assert!(super::refuses_callbacks());
+    super::bn_rt_run_leave();
+    assert_eq!(
+        super::take_ended().as_deref().map(super::diagnostic_cause),
+        Some("INVALID_DATE: Invalid date: x".into())
+    );
+    super::bn_rt_run_leave();
+    assert!(!super::refuses_callbacks());
+}
+
+#[test]
+fn callbacks_are_refused_while_a_finished_program_is_taken_down() {
+    super::taking_down(|| {
+        super::taking_down(|| ());
+        assert!(super::refuses_callbacks());
+    });
+    assert!(!super::refuses_callbacks());
+}

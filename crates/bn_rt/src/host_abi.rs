@@ -664,8 +664,9 @@ fn statics_block(bytes: usize) -> Vec<StaticsUnit> {
 
 /// Begins the copy of a callback that takes the `count` cells at `arguments`,
 /// with room for `statics_bytes` of its caller's `STATIC` fields. The token,
-/// or null when the copy could not begin; [`bn_rt_callback_copy_leave`] ends it
-/// on the same thread.
+/// or null when the copy could not begin or the callback is left out
+/// ([`crate::trap_abi::refuses_callbacks`]); [`bn_rt_callback_copy_leave`] ends
+/// it on the same thread.
 #[allow(
     unsafe_code,
     reason = "C ABI export returning an opaque token to the trampoline"
@@ -677,6 +678,9 @@ pub extern "C" fn bn_rt_callback_copy_enter(
     statics_bytes: u64,
 ) -> *mut c_void {
     crate::ffi_boundary_abi::guarded(std::ptr::null_mut(), || {
+        if crate::trap_abi::refuses_callbacks() {
+            return std::ptr::null_mut();
+        }
         let Ok(bytes) = usize::try_from(statics_bytes) else {
             return std::ptr::null_mut();
         };
@@ -769,6 +773,7 @@ pub extern "C" fn bn_rt_callback_copy_leave(token: *mut c_void) {
 /// `statics` releases the values of its `STATIC` fields and `fields` those of
 /// one object. Every live object has one more owner meanwhile, so none is
 /// destroyed and no `DESTRUCTOR` runs, not even when objects hold each other.
+/// A library object has no such owner: its destructor calls no function back.
 #[allow(
     unsafe_code,
     reason = "C ABI export for the trampolines, and reads the objects' addresses"
@@ -779,20 +784,24 @@ pub extern "C" fn bn_rt_copy_release(
     fields: Option<extern "C" fn(*mut c_void)>,
 ) {
     crate::ffi_boundary_abi::guarded((), || {
-        let held = crate::arc_abi::hold_live_objects();
-        if let Some(statics) = statics {
-            statics();
-        }
-        let Some(fields) = fields else {
-            return;
-        };
-        for address in held {
-            // Registered from a `usize` (`bn_rt_arc_register`), so it always fits.
-            if let Ok(address) = usize::try_from(address) {
-                fields(std::ptr::with_exposed_provenance_mut(address));
-            }
-        }
+        crate::trap_abi::taking_down(|| release_held(statics, fields));
     });
+}
+
+fn release_held(statics: Option<extern "C" fn()>, fields: Option<extern "C" fn(*mut c_void)>) {
+    let held = crate::arc_abi::hold_live_objects();
+    if let Some(statics) = statics {
+        statics();
+    }
+    let Some(fields) = fields else {
+        return;
+    };
+    for address in held {
+        // Registered from a `usize` (`bn_rt_arc_register`), so it always fits.
+        if let Ok(address) = usize::try_from(address) {
+            fields(std::ptr::with_exposed_provenance_mut(address));
+        }
+    }
 }
 
 #[cfg(test)]

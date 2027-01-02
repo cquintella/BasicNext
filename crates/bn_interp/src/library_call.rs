@@ -717,7 +717,7 @@ extern "C" fn interp_callback_trampoline(
     out_error: *mut BnCallbackError,
 ) -> u32 {
     bn_rt::ffi_boundary_abi::guarded(CALLBACK_FAILED, || {
-        if context.is_null() {
+        if context.is_null() || bn_rt::trap_abi::refuses_callbacks() {
             return CALLBACK_FAILED;
         }
         // SAFETY: `context` is a live `CallbackContext` owned by the callback.
