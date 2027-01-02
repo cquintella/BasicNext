@@ -101,10 +101,24 @@ pub(crate) fn leave(client: &mut Client) {
 /// Launches `source` for a client with a terminal, and is that terminal: it
 /// sends and reads nothing until the test does.
 pub(crate) fn console(client: &mut Client, directory: &TestDirectory, source: &str) -> TcpStream {
+    console_with(client, directory, source, &json!([]))
+}
+
+/// [`console`] with the breakpoints `points`.
+pub(crate) fn console_with(
+    client: &mut Client,
+    directory: &TestDirectory,
+    source: &str,
+    points: &Value,
+) -> TcpStream {
     let program = directory.write("ask.bn", source);
     client.request(
         "initialize",
         &json!({"adapterID": "bn", "supportsRunInTerminalRequest": true}),
+    );
+    client.request(
+        "setBreakpoints",
+        &json!({"source": {"path": program}, "breakpoints": points}),
     );
     client.request("launch", &json!({"program": program}));
     let asked = loop {

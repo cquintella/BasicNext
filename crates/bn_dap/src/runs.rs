@@ -191,6 +191,7 @@ impl Run {
         }
         if shown {
             self.held.set(true);
+            self.hide();
             self.stand(&mut state, Standing::Moving);
         }
         (!state.terminate).then_some(state)
@@ -212,6 +213,14 @@ impl Run {
     fn show(&self, view: KeptView) {
         if let Some(frame) = self.stack.lock().frame.as_mut() {
             frame.view = Some(view);
+        }
+    }
+
+    /// Ends what [`Self::show`] kept: the run goes on into its instruction, and
+    /// one that does not end it in time shows its stack alone at the next stop.
+    fn hide(&self) {
+        if let Some(frame) = self.stack.lock().frame.as_mut() {
+            frame.view = None;
         }
     }
 
@@ -271,6 +280,9 @@ impl Run {
             state = condvar.wait(state).ok()?;
         }
         self.stack.lock().exchange(&mut state);
+        if pause.is_some() {
+            self.hide();
+        }
         condvar.notify_all();
         (!state.terminate).then_some(state)
     }
