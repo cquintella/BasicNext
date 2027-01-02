@@ -319,7 +319,8 @@ function Get-BnstdPackage([string]$Directory, [string]$Interpreter) {
     foreach ($path in $listed) {
         $own = Join-Path $repoRoot ('modules\bn\' + [IO.Path]::GetFileNameWithoutExtension($path))
         if ($path -cnotmatch $places -or (Test-Path -LiteralPath "$own.bn") -or
-            (Test-Path -LiteralPath "$own.binding")) {
+            (Test-Path -LiteralPath "$own.binding") -or
+            (Test-Path -LiteralPath (Join-Path $repoRoot $path))) {
             throw "$asset holds an unexpected file: $path"
         }
     }

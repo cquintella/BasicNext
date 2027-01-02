@@ -331,7 +331,7 @@ prepare_bnstd() {
   while IFS= read -r path; do
     own="$repo_root/modules/bn/$(basename "${path%.*}")"
     [[ "$path" =~ $places && -f "$dir/files/$path" && ! -L "$dir/files/$path" \
-      && ! -e "$own.bn" && ! -e "$own.binding" ]] \
+      && ! -e "$own.bn" && ! -e "$own.binding" && ! -e "$repo_root/$path" ]] \
       || { echo "$asset holds an unexpected file: $path"; return 1; }
   done < "$dir/listed"
   wanted=$(bnstd_field "$record" core)
@@ -620,7 +620,8 @@ record "$libdir/libbn_rt.a"
 # Source modules, when the selected release ships them.
 module_count=0
 for mod in "$repo_root/modules/bn/"*.bn; do
-  [[ -f "$mod" ]] || continue
+  # A link could name a file that only an administrator reads.
+  [[ -f "$mod" && ! -L "$mod" ]] || continue
   base=$(basename "$mod")
   $SUDO install -m 0644 "$mod" "$moddir/$base"
   record "$moddir/$base"
@@ -639,7 +640,7 @@ done < <(find "$repo_root/share/bn/diagnostics" -type f -print0 2>/dev/null)
 
 # The licenses of the packages whose code the programs contain.
 for text in "$repo_root/share/bn/licenses/"*.txt; do
-  [[ -f "$text" ]] || continue
+  [[ -f "$text" && ! -L "$text" ]] || continue
   $SUDO install -d "$PREFIX/share/bn/licenses"
   $SUDO install -m 0644 "$text" "$PREFIX/share/bn/licenses/$(basename "$text")"
   record "$PREFIX/share/bn/licenses/$(basename "$text")"
@@ -651,7 +652,7 @@ for page in bni bnc bnr bn; do
   # bnr.1 only with the REPL it documents.
   [[ $page == bnr && ! -x "$bindir/bnr" ]] && continue
   for mansrc in "$repo_root/man" "$repo_root/docs/man"; do
-    if [[ -f "$mansrc/$page.1" ]]; then
+    if [[ -f "$mansrc/$page.1" && ! -L "$mansrc/$page.1" ]]; then
       $SUDO install -m 0644 "$mansrc/$page.1" "$mandir/$page.1"
       record "$mandir/$page.1"
       break

@@ -683,3 +683,52 @@ fn the_question_takes_yes_by_default() {
     }
     setup.uninstall();
 }
+
+/// The licenses of the language are its own: a package never replaces one.
+#[test]
+fn a_package_with_a_license_of_the_language_is_refused() {
+    let setup = Setup::new("installer-core-license");
+    let own = setup.path("package").join(CORE_LICENSE);
+    fs::write(own, "Another text.\n").expect("a license");
+    setup.pack(VERSION);
+    let output = setup.install(&[WITH]);
+    let said = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!("holds an unexpected file: {CORE_LICENSE}")),
+        "{said}"
+    );
+    let installed = fs::read_to_string(setup.path("prefix").join(CORE_LICENSE));
+    assert_eq!(
+        installed.expect("the license"),
+        "The license of another crate.\n"
+    );
+    setup.uninstall();
+}
+
+/// A link in the sources names a file outside them, which an install with more
+/// rights would publish.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_sources_is_not_installed() {
+    let setup = Setup::new("installer-links");
+    let private = setup.path("private");
+    fs::write(&private, "private\n").expect("a private file");
+    let links = [
+        "share/bn/licenses/link.txt",
+        "modules/bn/Link.bn",
+        "man/bni.1",
+    ];
+    for link in links {
+        let link = setup.path("checkout").join(link);
+        fs::create_dir_all(link.parent().expect("a folder")).expect("a folder");
+        std::os::unix::fs::symlink(&private, link).expect("a link");
+    }
+    let output = setup.install(&[WITHOUT]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    for file in files(&setup.path("prefix")) {
+        let content = fs::read(setup.path("prefix").join(&file)).expect("an installed file");
+        assert_ne!(content, b"private\n", "{file}");
+    }
+    setup.uninstall();
+}
