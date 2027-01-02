@@ -26,5 +26,8 @@ bn_source = { path = "../bn_source" }
 bn_types = { path = "../bn_types" }
 stacker = "0.1.25"
 
+[build-dependencies]
+bn_catalog = { path = "../bn_catalog" }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

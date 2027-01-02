@@ -127,15 +127,15 @@ FUNCTION Start() AS VOID
         STOP 2
     END IF
     LET other AS Net.Endpoint = made
-    LET host AS Net.Address = HostOf(other)
-    PRINT host.ToString(), other.Port(), made.Address().ToString()
+    LET server AS Net.Address = HostOf(other)
+    PRINT server.ToString(), other.Port(), made.Address().ToString()
 
     LET prefix AS Net.CIDR OR Error = Net.CIDR.Parse("10.0.0.0/8")
     IF prefix IS Error THEN
         STOP 3
     END IF
     LET network AS Net.Address = prefix.Network()
-    PRINT network.ToString(), prefix.Contains(host)
+    PRINT network.ToString(), prefix.Contains(server)
 
     address = Parsed("192.168.0.1")
     PRINT same.ToString()
@@ -286,8 +286,8 @@ FUNCTION Turn() AS INTEGER
     END IF
     LET refused AS Net.CIDR OR Error = Net.CIDR.Parse("127.0.0.1/8")
     LET network AS Net.Address = prefix.Network()
-    LET host AS Net.Address = target.Address()
-    IF refused IS Error AND prefix.Contains(host) AND network.IsLoopback() THEN
+    LET server AS Net.Address = target.Address()
+    IF refused IS Error AND prefix.Contains(server) AND network.IsLoopback() THEN
         RETURN 1
     END IF
     RETURN 0

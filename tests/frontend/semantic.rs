@@ -647,7 +647,7 @@ fn void_pointer_has_c_style_conversion_and_requires_a_typed_dereference() {
 #[test]
 fn exact_temporal_types_and_host_clock_survive_name_collisions() {
     analyze_text(
-        "IMPORT HOST.Clock AS HostClock\nCLASS Clock\nEND CLASS\nFUNCTION Start() AS VOID\nLET timestamp AS TIMESTAMP = HostClock.Now()\nLET date AS DATE = Date.Parse(\"2026-08-22\")\nLET time AS TIME = Time.Parse(\"10:20:30.000\")\nLET zone AS TIMEZONE = TimeZone.Parse(\"America/Sao_Paulo\")\nLET parsed AS TIMESTAMP = Timestamp.Parse(\"2026-08-22T10:20:30.000Z\")\nLET rendered AS STRING = Timestamp.Format(parsed)\nLET elapsed AS INT64 = HostClock.Timer()\nEND FUNCTION\n",
+        "IMPORT HOST.Clock AS HostClock\nCLASS Clock\nEND CLASS\nFUNCTION Start() AS VOID\nLET stamp AS TIMESTAMP = HostClock.Now()\nLET day AS DATE = Date.Parse(\"2026-08-22\")\nLET moment AS TIME = Time.Parse(\"10:20:30.000\")\nLET zone AS TIMEZONE = TimeZone.Parse(\"America/Sao_Paulo\")\nLET parsed AS TIMESTAMP = Timestamp.Parse(\"2026-08-22T10:20:30.000Z\")\nLET rendered AS STRING = Timestamp.Format(parsed)\nLET elapsed AS INT64 = HostClock.Timer()\nEND FUNCTION\n",
     )
     .expect("temporal namespaces and HOST.Clock must retain exact types");
 }
@@ -776,8 +776,8 @@ fn function_type_preserves_composed_pointer_types() {
          END FUNCTION\n\
          FUNCTION Start() AS VOID\n\
              LET identity AS FUNCTION(POINTER TO INTEGER) AS POINTER TO INTEGER = Identity\n\
-             LET pointer AS POINTER TO INTEGER = NEW INTEGER\n\
-             LET same AS POINTER TO INTEGER = identity(pointer)\n\
+             LET place AS POINTER TO INTEGER = NEW INTEGER\n\
+             LET same AS POINTER TO INTEGER = identity(place)\n\
          END FUNCTION\n",
     )
     .expect("FUNCTION types must retain their POINTER parameter and result");

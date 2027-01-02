@@ -147,8 +147,8 @@ FUNCTION SpawnFreeCell(occ AS POINTER TO INTEGER[], avoidX AS INTEGER, avoidY AS
     IF start < 0 THEN start = 0
     IF start >= MAX_CELLS THEN start = MAX_CELLS - 1
 
-    FOR step AS INTEGER = 0 TO MAX_CELLS - 1
-        LET idx AS INTEGER = (start + step) % MAX_CELLS
+    FOR offset AS INTEGER = 0 TO MAX_CELLS - 1
+        LET idx AS INTEGER = (start + offset) % MAX_CELLS
         IF occ[idx] = 0 THEN
             LET cx AS INTEGER = idx % BOARD_W
             LET cy AS INTEGER = idx DIV BOARD_W

@@ -1,8 +1,37 @@
 //! The token cursor: lookahead, expectations, line slices and errors.
 #![allow(clippy::wildcard_imports)]
 use super::*;
+use crate::semantic::duplicate_name;
+use crate::token::is_language_word;
+
+/// The name that a declaration gives, with its place. Every declaration of a
+/// program reads its name here, and only here: a word that the language already
+/// uses cannot be declared again (0.7.md, "Scopes and bindings").
+///
+/// `AS` stands where a name is missing, so it is the syntax error `expected`.
+pub(crate) fn declared_name(token: &Token, expected: &str) -> Result<(String, Span), Diagnostic> {
+    match &token.kind {
+        TokenKind::Identifier(name) if is_language_word(name) => {
+            Err(duplicate_name(name.as_str(), token.span))
+        }
+        TokenKind::Identifier(name) => Ok((name.clone(), token.span)),
+        TokenKind::Keyword(word) | TokenKind::Special(word) if *word != "AS" => {
+            Err(duplicate_name(*word, token.span))
+        }
+        _ => Err(Parser::error_at(expected, token.span)),
+    }
+}
 
 impl<'a> Parser<'a> {
+    /// Reads the name of a declaration at the cursor.
+    pub(crate) fn declaration_name(&mut self) -> Result<String, Diagnostic> {
+        let (name, _) = declared_name(
+            self.peek(),
+            bn_catalog::text("frontend", "msg.expected_identifier"),
+        )?;
+        self.take();
+        Ok(name)
+    }
     pub(crate) fn line_tokens(&self) -> &'a [Token] {
         let end = self.tokens[self.index..]
             .iter()

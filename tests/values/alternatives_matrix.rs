@@ -413,8 +413,8 @@ fn literal(members: &[Kind], alternative: &str) -> Option<Parts> {
         ..Parts::default()
     };
     for (class, literal, name) in [
-        (NumericClass::Integer, "9", "integer"),
-        (NumericClass::Float, "2.5", "float"),
+        (NumericClass::Integer, "9", "whole"),
+        (NumericClass::Float, "2.5", "decimal"),
     ] {
         if let Some(taken) = literal_member(members, class) {
             let label = format!("literal {literal}");

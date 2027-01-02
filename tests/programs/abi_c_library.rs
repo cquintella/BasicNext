@@ -533,9 +533,9 @@ const TEMPORAL_PROGRAM: &str = "\
 IMPORT BNAbiShapes AS S\n\
 \n\
 FUNCTION Start() AS VOID\n\
-    LET date AS DATE = S.Shapes.MakeDate(19000)\n\
-    LET time AS TIME = S.Shapes.MakeTime(3600)\n\
-    PRINT S.Shapes.DateDays(date), S.Shapes.TimeSeconds(time)\n\
+    LET day AS DATE = S.Shapes.MakeDate(19000)\n\
+    LET moment AS TIME = S.Shapes.MakeTime(3600)\n\
+    PRINT S.Shapes.DateDays(day), S.Shapes.TimeSeconds(moment)\n\
 END FUNCTION\n";
 
 /// `DATE` and `TIME` cross the library ABI as `int32_t` on both backends.

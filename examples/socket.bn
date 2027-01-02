@@ -276,11 +276,11 @@ FUNCTION Start() AS INTEGER
         Usage()
         RETURN 2
     END IF
-    LET host AS STRING = "127.0.0.1"
+    LET hostText AS STRING = "127.0.0.1"
     IF ipv6 THEN
-        host = "::1"
+        hostText = "::1"
     END IF
-    LET address AS Net.Address OR Error = Net.Address.Parse(host)
+    LET address AS Net.Address OR Error = Net.Address.Parse(hostText)
     IF address IS Error THEN
         PRINT "address setup failed"
         RETURN 1

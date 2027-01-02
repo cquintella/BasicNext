@@ -275,13 +275,13 @@ fn rfc3339_and_civil_values_round_trip_through_utc() {
 FUNCTION Start() AS VOID
     LET epoch AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000Z")
     LET offset AS TIMESTAMP = Timestamp.Parse("1970-01-01T00:00:00.000-03:00")
-    LET date AS DATE = Date.Parse("2026-08-22")
-    LET time AS TIME = Time.Parse("10:20:30.000")
+    LET day AS DATE = Date.Parse("2026-08-22")
+    LET moment AS TIME = Time.Parse("10:20:30.000")
     LET zone AS TIMEZONE = TimeZone.Parse("America/Sao_Paulo")
     LET combined AS TIMESTAMP = Timestamp.Parse("2026-08-22T10:20:30.000Z")
     PRINT epoch, offset, Timestamp.Format(epoch)
-    PRINT date, time, zone
-    PRINT Date.Parse("1970-01-01"), Time.Parse("00:00:00.000"), SIZEOF(date), SIZEOF(time)
+    PRINT day, moment, zone
+    PRINT Date.Parse("1970-01-01"), Time.Parse("00:00:00.000"), SIZEOF(day), SIZEOF(moment)
     PRINT combined, Date.Parse("1970-01-01") = Date.Parse("1970-01-01")
 END FUNCTION
 "#;

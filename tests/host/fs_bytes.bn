@@ -17,14 +17,14 @@ FUNCTION Start() AS INTEGER
     END IF
     LET written AS VOID OR Error = output.WriteBytes(data, 3)
     output.Close()
-    LET input AS FS.File OR Error = FS.Open(path, FS.READ)
-    IF input IS Error THEN
+    LET source AS FS.File OR Error = FS.Open(path, FS.READ)
+    IF source IS Error THEN
         RETURN 1
     END IF
     LET buffer AS POINTER TO BYTE[] = NEW BYTE[8]
-    LET count AS INTEGER OR EOF OR Error = input.ReadBytes(buffer)
-    LET again AS INTEGER OR EOF OR Error = input.ReadBytes(buffer)
-    input.Close()
+    LET count AS INTEGER OR EOF OR Error = source.ReadBytes(buffer)
+    LET again AS INTEGER OR EOF OR Error = source.ReadBytes(buffer)
+    source.Close()
     PRINT written IS Error, count, buffer[0], buffer[1], buffer[2], again IS EOF
     RELEASE data
     RELEASE buffer

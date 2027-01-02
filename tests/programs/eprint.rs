@@ -112,17 +112,22 @@ fn checks(directory: &TestDir, name: &str, text: &str) -> bool {
 }
 
 #[test]
-fn eprint_is_a_reserved_word_in_exact_uppercase() {
+fn eprint_is_a_reserved_word_in_uppercase_and_in_lowercase() {
     let directory = TestDir::new("eprint-reserved").expect("directory");
     assert!(!checks(
         &directory,
         "upper.bn",
         "FUNCTION Start() AS VOID\n    LET EPRINT AS INTEGER = 1\nEND FUNCTION\n",
     ));
-    assert!(checks(
+    assert!(!checks(
         &directory,
         "lower.bn",
         "FUNCTION Start() AS VOID\n    LET eprint AS INTEGER = 1\n    PRINT eprint\nEND FUNCTION\n",
+    ));
+    assert!(checks(
+        &directory,
+        "mixed.bn",
+        "FUNCTION Start() AS VOID\n    LET Eprint AS INTEGER = 1\n    PRINT Eprint\nEND FUNCTION\n",
     ));
 }
 

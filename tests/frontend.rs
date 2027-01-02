@@ -31,8 +31,6 @@ mod await_disambiguation;
 mod compound_assignment;
 #[path = "frontend/constructor_return_type_rejected.rs"]
 mod constructor_return_type_rejected;
-#[path = "frontend/core_type_names.rs"]
-mod core_type_names;
 #[path = "frontend/diagnostic_codes.rs"]
 mod diagnostic_codes;
 #[path = "frontend/grammar_conformance.rs"]
@@ -47,6 +45,8 @@ mod inexact_integer_literal;
 mod ir;
 #[path = "frontend/ir_names.rs"]
 mod ir_names;
+#[path = "frontend/language_names.rs"]
+mod language_names;
 #[path = "frontend/lexer.rs"]
 mod lexer;
 #[path = "frontend/loop_scope.rs"]

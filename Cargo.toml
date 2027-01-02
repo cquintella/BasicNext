@@ -88,6 +88,9 @@ workspace = true
 # None: this package only hosts the workspace-level integration tests.
 
 # Integration tests under tests/ exercise the owning crates directly.
+[build-dependencies]
+bn_catalog = { path = "crates/bn_catalog" }
+
 [dev-dependencies]
 bn_duplication_gate = { path = "crates/bn_duplication_gate" }
 bn_catalog = { path = "crates/bn_catalog" }

@@ -32,7 +32,7 @@ Timezone conversion is explicit and depends on a versioned IANA TZDB release.
 | `TimeZone.Offset(tz AS TIMEZONE, ts AS TIMESTAMP)` | `INTEGER` offset in seconds from UTC at timestamp `ts` in timezone `tz`, accounting for daylight saving time. |
 | `TimeZone.IsDST(tz AS TIMEZONE, ts AS TIMESTAMP)` | `BOOLEAN` indicating whether daylight saving time is active in `tz` at timestamp `ts`. |
 | `Timestamp.AtZone(ts AS TIMESTAMP, tz AS TIMEZONE)` | Canonical RFC 3339 `STRING` in the local time of `tz` with its offset (`+HH:MM`, `-HH:MM`, or `Z` for UTC). |
-| `Timestamp.FromLocal(date AS DATE, time AS TIME, tz AS TIMEZONE)` | `TIMESTAMP` (milliseconds since Unix epoch in UTC) corresponding to local civil date and time in `tz`. |
+| `Timestamp.FromLocal(day AS DATE, moment AS TIME, tz AS TIMEZONE)` | `TIMESTAMP` (milliseconds since Unix epoch in UTC) corresponding to local civil date and time in `tz`. |
 
 `TimeZone` stores a canonical IANA identifier. `TimeZone.Parse` accepts canonical
 IANA identifiers (`UTC`, `Area/Location`, `Etc/GMT*`). `Parse` checks the

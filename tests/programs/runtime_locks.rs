@@ -106,10 +106,10 @@ const LOCKS: &[Lock] = &[
         code: None,
         stdout: "1152921504606846976 1500000000 15 -2 1\n",
     },
-    // Only the exact uppercase spelling is reserved (keywords.md).
+    // A reserved word in mixed case is an identifier (keywords.md).
     Lock {
         name: "mixed-case-reserved-spellings",
-        program: "    LET New AS INTEGER = 1\n    LET while AS INTEGER = 2\n    LET Date AS INTEGER = 3\n    PRINT New + while + Date\n",
+        program: "    LET New AS INTEGER = 1\n    LET While AS INTEGER = 2\n    LET Dates AS INTEGER = 3\n    PRINT New + While + Dates\n",
         code: None,
         stdout: "6\n",
     },

@@ -3,8 +3,8 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-// Only the exact uppercase spelling of a reserved word is reserved
-// (keywords.md, "Reserved words are exact uppercase"): NEW is not a name.
+// No declaration takes a reserved word as its name
+// (keywords.md, "Reserved words and letter case"): NEW is a word of the language.
 FUNCTION Start() AS VOID
     LET NEW AS INTEGER = 1
     PRINT NEW

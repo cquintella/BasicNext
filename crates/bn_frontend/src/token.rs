@@ -91,6 +91,25 @@ pub fn special_float_literals() -> &'static [&'static str] {
     SPECIAL_FLOAT_LITERALS
 }
 
+/// Whether the identifier `text` is a word of the language, so no declaration
+/// takes it: a name that the language declares, or a reserved word in lowercase
+/// (keywords.md, "Reserved words and letter case").
+#[must_use]
+pub(crate) fn is_language_word(text: &str) -> bool {
+    if LANGUAGE_NAMES.contains(&text) {
+        return true;
+    }
+    let upper = text.to_ascii_uppercase();
+    !text.contains(|character: char| character.is_ascii_uppercase())
+        && (is_reserved_word(&upper) || special_float_literal(&upper).is_some())
+}
+
+/// The names of the functions and types that the language declares itself.
+#[must_use]
+pub fn language_names() -> &'static [&'static str] {
+    LANGUAGE_NAMES
+}
+
 #[cfg(test)]
 #[path = "token_tests.rs"]
 mod tests;

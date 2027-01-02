@@ -115,6 +115,29 @@ NAN
 ```
 <!-- special-float-literals:end -->
 
+The language declares the names below itself: its built-in functions and the
+types that are visible without an import. They are identifiers, not reserved
+words, and no program may declare them again
+([0.7.md](0.7.md), "Scopes and bindings"; BDFL decision, 2027-01-01).
+
+<!-- language-names:start -->
+```text
+ASC
+CHAR
+Date
+Error
+Float
+RequireLive
+STR
+TYPEOF
+Task
+Time
+TimeZone
+Timestamp
+VAL
+```
+<!-- language-names:end -->
+
 ## 0.5.1 changes
 
 0.5.1 adds **no reserved word**. `HOST.Exec` is a capability reached through
@@ -144,7 +167,7 @@ ship with O3, `OVERRIDE` semantics with O2.
 
 | Change | Detail |
 |---|---|
-| **Added** | `EPRINT` — statement `EPRINT [ expression-list ]`: the `PRINT` rendering written to standard error (BDFL decision, 2026-12-05; [0.7.md, Console methods](0.7.md#console-methods), [console.md](console.md)). A program that used `EPRINT` as a name is refused; `Eprint` and `eprint` stay identifiers. |
+| **Added** | `EPRINT` — statement `EPRINT [ expression-list ]`: the `PRINT` rendering written to standard error (BDFL decision, 2026-12-05; [0.7.md, Console methods](0.7.md#console-methods), [console.md](console.md)). A program that used `EPRINT` as a name is refused; `Eprint` stays an identifier. |
 | **No keyword** | `HOST.<capability>` without `IMPORT` and the `Start`-only `HOST.Args` / `HOST.Env` reads add no reserved word. |
 
 ## 0.6.0 changes
@@ -163,13 +186,23 @@ not keywords.
 |---|---|
 | **Removed** | `PARALLEL`, `SYSTEM` — removed from the reserved-word list (BDFL decision, 2026-12-29); both are ordinary identifiers. |
 
-### Reserved words are exact uppercase (BDFL decision, 2026-10-28)
+### Reserved words and letter case (BDFL decision, 2027-01-01)
 
-Keywords in Basic Next are exact uppercase in grammar productions (`FOR`, `IF`, `WHILE`, etc.).
+A keyword is written in uppercase: `FOR`, `IF`, `WHILE`. Only that spelling is
+the keyword in a grammar production.
 
-Only the exact uppercase spelling of a reserved word is reserved: `NEW`, `ASYNC`, `RELEASE`, `STRING`, `LEN`, `DATE` and `TIME` cannot name a binding, function, parameter, type, member or module alias, and the parser rejects them where a name is expected. Any other spelling is an ordinary identifier: `New`, `Release`, `String`, `Len`, `Date`, `Time` and `while` are valid names, and the standard library declares several of them (`BNDispatch`, `BNLog`, `BNWeb`, `BNString`, `BNFfi`, `temporal.md`).
+No declaration takes a reserved word as its name, in uppercase or in lowercase:
+`LET let AS INTEGER = 10` and a function named `FOR` are both `DUPLICATE_NAME`.
+The same holds for `NAN` and `INF`. A spelling that mixes the two cases is an
+ordinary identifier, unless it is one of the names that the language declares
+(the last list above): `New`, `Release`, `String` and `Len` are valid names,
+`Date` and `Time` are not.
 
-This revokes the case-insensitive reservation of 2026-10-20 (`RESERVED_IDENTIFIER`), which would have invalidated those standard-library names and was never implemented.
+Where the word begins another construct, the line is read as that construct and
+the error is a syntax error: a `STRUCT` field named `IF`, a method named
+`CONSTRUCTOR`.
+
+This replaces the rule of 2026-10-28, which left the lowercase spellings free.
 
 Toolchain note: root `build.rs` reads this registry and
 `language/0.7/0.7.ebnf`. ARC/migration notes live in this tree

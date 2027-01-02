@@ -204,10 +204,7 @@ impl Parser<'_> {
     }
 
     pub(crate) fn for_header(&self, line: &[Token]) -> Result<crate::ast::ForHeader, Diagnostic> {
-        let name = |token: &Token| match &token.kind {
-            TokenKind::Identifier(name) => Ok((name.clone(), token.span)),
-            _ => Err(self.error("expected FOR variable name")),
-        };
+        let name = |token: &Token| declared_name(token, "expected FOR variable name");
         let is_as =
             |token: &Token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "AS");
         if matches!(line.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "EACH")

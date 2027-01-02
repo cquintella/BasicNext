@@ -6,8 +6,8 @@
 
 IMPORT HOST.FileSystem AS FS
 
-FUNCTION Fail(step AS STRING, err AS Error) AS VOID
-    PRINT "FAIL  ", step, " code=", err.Code, " message=", err.Message
+FUNCTION Fail(stage AS STRING, err AS Error) AS VOID
+    PRINT "FAIL  ", stage, " code=", err.Code, " message=", err.Message
 END FUNCTION
 
 FUNCTION Start() AS VOID

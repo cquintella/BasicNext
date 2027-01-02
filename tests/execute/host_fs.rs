@@ -47,7 +47,7 @@ fn filesystem_file_writes_bytes_round_trip() {
     let file = unique_temp("host-fs.bn");
     let path = bn_path(&file);
     let source = format!(
-        "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET out AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nLET buffer AS POINTER TO BYTE[] = NEW BYTE[2]\nbuffer[0] = 65\nbuffer[1] = 66\nIF out IS Error THEN\nPRINT out.Code\nELSE\nLET result AS VOID OR Error = out.WriteBytes(buffer, 2)\nIF result IS Error THEN\nPRINT result.Code\nEND IF\nout.Close()\nEND IF\nLET input AS FS.File OR Error = FS.Open(\"{path}\", FS.READ)\nIF input IS Error THEN\nPRINT input.Code\nELSE\nLET read_buffer AS POINTER TO BYTE[] = NEW BYTE[2]\nPRINT input.ReadBytes(read_buffer), read_buffer[0], read_buffer[1]\nRELEASE input\nEND IF\nFS.DeleteFile(\"{path}\")\nEND FUNCTION\n"
+        "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET out AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nLET buffer AS POINTER TO BYTE[] = NEW BYTE[2]\nbuffer[0] = 65\nbuffer[1] = 66\nIF out IS Error THEN\nPRINT out.Code\nELSE\nLET result AS VOID OR Error = out.WriteBytes(buffer, 2)\nIF result IS Error THEN\nPRINT result.Code\nEND IF\nout.Close()\nEND IF\nLET source AS FS.File OR Error = FS.Open(\"{path}\", FS.READ)\nIF source IS Error THEN\nPRINT source.Code\nELSE\nLET read_buffer AS POINTER TO BYTE[] = NEW BYTE[2]\nPRINT source.ReadBytes(read_buffer), read_buffer[0], read_buffer[1]\nRELEASE source\nEND IF\nFS.DeleteFile(\"{path}\")\nEND FUNCTION\n"
     );
     let (_, output) = run(&source, "").expect("execute byte write");
     assert!(output.contains("2 65 66"));
@@ -144,7 +144,7 @@ fn filesystem_close_flushes_written_bytes_to_disk() {
     let path = bn_path(&file);
     let _ = fs::remove_file(&file);
     let source = format!(
-        "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET out AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nIF out IS Error THEN\nPRINT out.Code\nELSE\nLET written AS VOID OR Error = out.Write(\"flushed\")\nIF written IS Error THEN\nPRINT written.Code\nELSE\nLET closed AS VOID OR Error = out.Close()\nIF closed IS Error THEN\nPRINT closed.Code\nEND IF\nEND IF\nRELEASE out\nEND IF\nLET input AS FS.File OR Error = FS.Open(\"{path}\", FS.READ)\nIF input IS Error THEN\nPRINT input.Code\nELSE\nPRINT input.ReadAll()\nRELEASE input\nEND IF\nFS.DeleteFile(\"{path}\")\nEND FUNCTION\n"
+        "IMPORT HOST.FileSystem AS FS\nFUNCTION Start() AS VOID\nLET out AS FS.File OR Error = FS.Open(\"{path}\", FS.WRITE)\nIF out IS Error THEN\nPRINT out.Code\nELSE\nLET written AS VOID OR Error = out.Write(\"flushed\")\nIF written IS Error THEN\nPRINT written.Code\nELSE\nLET closed AS VOID OR Error = out.Close()\nIF closed IS Error THEN\nPRINT closed.Code\nEND IF\nEND IF\nRELEASE out\nEND IF\nLET source AS FS.File OR Error = FS.Open(\"{path}\", FS.READ)\nIF source IS Error THEN\nPRINT source.Code\nELSE\nPRINT source.ReadAll()\nRELEASE source\nEND IF\nFS.DeleteFile(\"{path}\")\nEND FUNCTION\n"
     );
     let (_, output) = run(&source, "").expect("Close flushes before release");
     assert_eq!(output, "flushed\n");

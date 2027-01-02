@@ -71,7 +71,7 @@ impl Parser<'_> {
             }
         }
         self.expect_keyword("AS")?;
-        let alias = self.identifier_name()?;
+        let alias = self.declaration_name()?;
         let end = self.newline()?;
         Ok(Item::Import {
             exported,
@@ -88,7 +88,7 @@ impl Parser<'_> {
             self.take();
         }
         self.expect_keyword("CONST")?;
-        let name = self.identifier_name()?;
+        let name = self.declaration_name()?;
         let line = self.line_tokens();
         let line_len = line.len();
         let assign = line
@@ -152,7 +152,7 @@ impl Parser<'_> {
             return Err(self.error("expected IMPORT or a top-level declaration"));
         };
         self.take();
-        let name = self.identifier_name()?;
+        let name = self.declaration_name()?;
         let base_class = if kind == DeclarationKind::Class {
             self.base_class()?
         } else {

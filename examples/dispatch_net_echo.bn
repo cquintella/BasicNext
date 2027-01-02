@@ -22,8 +22,8 @@ FUNCTION ByteOf(character AS STRING) AS BYTE
 END FUNCTION
 
 // The character of one byte ("?" when it has none).
-FUNCTION TextOf(byte AS BYTE) AS STRING
-    LET character AS STRING OR Error = CHAR(byte AS INTEGER)
+FUNCTION TextOf(octet AS BYTE) AS STRING
+    LET character AS STRING OR Error = CHAR(octet AS INTEGER)
     IF character IS STRING THEN
         RETURN character
     END IF

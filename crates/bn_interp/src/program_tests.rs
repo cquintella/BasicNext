@@ -525,10 +525,10 @@ fn comparisons_cover_numbers_floats_strings_booleans_and_nan() {
     assert_passes(
         "compare",
         "FUNCTION Start() AS INTEGER\n\
-    LET nan AS FLOAT = NAN\n\
-    IF nan = nan THEN\n        RETURN 1\n    END IF\n\
-    IF NOT (nan <> nan) THEN\n        RETURN 2\n    END IF\n\
-    IF nan < 1.0 OR nan > 1.0 THEN\n        RETURN 3\n    END IF\n\
+    LET notNumber AS FLOAT = NAN\n\
+    IF notNumber = notNumber THEN\n        RETURN 1\n    END IF\n\
+    IF NOT (notNumber <> notNumber) THEN\n        RETURN 2\n    END IF\n\
+    IF notNumber < 1.0 OR notNumber > 1.0 THEN\n        RETURN 3\n    END IF\n\
     IF NOT (1 < 2 AND 2 <= 2 AND 3 > 2 AND 3 >= 3 AND 3 <> 4) THEN\n        RETURN 4\n    END IF\n\
     IF NOT (1.5 < 2.5 AND -INF < INF) THEN\n        RETURN 5\n    END IF\n\
     IF NOT (\"a\" < \"b\" AND \"b\" > \"a\" AND \"abc\" <= \"abc\" AND \"abd\" > \"abc\") THEN\n        RETURN 6\n    END IF\n\
@@ -687,8 +687,8 @@ fn narrowing_and_casts_keep_values_in_range_and_trap_outside_it() {
         "casts",
         "FUNCTION Start() AS INTEGER\n\
     LET wide AS INT64 = 200\n\
-    LET byte AS BYTE = wide AS BYTE\n\
-    IF byte <> 200 THEN\n        RETURN 1\n    END IF\n\
+    LET octet AS BYTE = wide AS BYTE\n\
+    IF octet <> 200 THEN\n        RETURN 1\n    END IF\n\
     LET real AS FLOAT = 7 AS FLOAT\n\
     IF real <> 7.0 THEN\n        RETURN 2\n    END IF\n\
     LET truncated AS INTEGER = 3.9 AS INTEGER\n\
@@ -698,7 +698,7 @@ fn narrowing_and_casts_keep_values_in_range_and_trap_outside_it() {
     IF doubled <> 0.5 THEN\n        RETURN 4\n    END IF\n\
     RETURN 0\nEND FUNCTION\n",
     );
-    let narrow = "FUNCTION Start() AS INTEGER\n    LET wide AS INT64 = 300\n    LET byte AS BYTE = wide AS BYTE\n    RETURN 0\nEND FUNCTION\n";
+    let narrow = "FUNCTION Start() AS INTEGER\n    LET wide AS INT64 = 300\n    LET octet AS BYTE = wide AS BYTE\n    RETURN 0\nEND FUNCTION\n";
     assert!(execute(narrow, &[], "").status.is_err());
 }
 

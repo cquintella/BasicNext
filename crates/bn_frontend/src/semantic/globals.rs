@@ -43,19 +43,7 @@ impl Analyzer {
             false,
             Span::unknown(),
         )?;
-        if !program
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::Declaration { name, .. } if name == "Float"))
-        {
-            self.declare_global(
-                "Float",
-                Type::TypeName("Float".into()),
-                false,
-                Span::unknown(),
-            )?;
-        }
-        for namespace in ["Date", "Time", "TimeZone", "Timestamp"] {
+        for namespace in ["Float", "Date", "Time", "TimeZone", "Timestamp"] {
             self.declare_global(
                 namespace,
                 Type::TypeName(namespace.into()),
@@ -118,9 +106,6 @@ impl Analyzer {
                     statements,
                     ..
                 } => {
-                    if signature.is_none() && bn_ir::names::is_core_type(name) {
-                        return Err(duplicate_name(name.as_str(), *span));
-                    }
                     let ty = signature.as_ref().map_or_else(
                         || declaration_type(*kind, name),
                         |signature| self.resolve_type(function_type(signature)),

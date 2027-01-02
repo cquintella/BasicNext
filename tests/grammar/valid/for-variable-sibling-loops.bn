@@ -51,20 +51,20 @@ FUNCTION Start() AS VOID
 
     // A loop body is a block: sibling bodies may declare the same name.
     FOR p AS INTEGER = 1 TO 2
-        LET step AS INTEGER = p * 10
-        total += step
+        LET stage AS INTEGER = p * 10
+        total += stage
     END FOR
     FOR EACH c AS STRING IN "x"
-        LET step AS STRING = c
-        word = word + step
+        LET stage AS STRING = c
+        word = word + stage
     END FOR
     LET rounds AS INTEGER = 0
     REPEAT
-        LET step AS INTEGER = 1000
-        total += step
+        LET stage AS INTEGER = 1000
+        total += stage
         rounds += 1
     UNTIL rounds = 2
     END REPEAT
-    LET step AS INTEGER = 1
-    PRINT total + step, word
+    LET stage AS INTEGER = 1
+    PRINT total + stage, word
 END FUNCTION

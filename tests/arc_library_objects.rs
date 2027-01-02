@@ -550,16 +550,16 @@ END CLASS
 
 FUNCTION Start() AS VOID
     LET kept AS Leaf = NEW Leaf(\"kept\")
-    LET weak AS WEAK Tree OR NULL = NULL
+    LET loose AS WEAK Tree OR NULL = NULL
     LET top AS Tree = NEW Tree(\"top\")
     LET under AS Tree = NEW Tree(\"under\")
     under.one = kept
     top.child = under
-    weak = under
+    loose = under
     RELEASE under
     PRINT \"release\"
     RELEASE top
-    PRINT weak IS NULL, kept.name
+    PRINT loose IS NULL, kept.name
 END FUNCTION
 ";
     let expected = "\

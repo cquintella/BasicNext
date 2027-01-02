@@ -15,15 +15,15 @@ END CLASS
 FUNCTION Start() AS INTEGER
     LET values AS INTEGER[3] = [10, 20, 30]
     LET small AS INT8 = 2
-    LET byte AS BYTE = 1
+    LET octet AS BYTE = 1
     LET unsigned AS UINT32 = 1
     LET wide AS INT64 = 2
     LET widest AS UINT64 = 0
-    PRINT values[small], values[byte], values[unsigned], values[wide], values[widest]
+    PRINT values[small], values[octet], values[unsigned], values[wide], values[widest]
     values[wide] = 33
     PRINT values[2]
     LET grid AS INTEGER[2][3]
-    grid[byte][wide] = 5
+    grid[octet][wide] = 5
     PRINT grid[1][2]
     LET box AS Box = NEW Box()
     box.items[unsigned] = 7

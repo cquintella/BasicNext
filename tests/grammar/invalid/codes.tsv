@@ -122,7 +122,7 @@ unterminated-comment.bn	E0001
 unterminated-dimension-expression.bn	E0100
 unterminated-string.bn	E0001
 untyped-let.bn	E0101
-uppercase-reserved-binding-name.bn	E0100
+uppercase-reserved-binding-name.bn	DUPLICATE_NAME
 variable-length-vector.bn	INVALID_VECTOR_TYPE
 vector-literal-mixed-numeric.bn	TYPE_MISMATCH
 vector-literal-unrelated-element.bn	TYPE_MISMATCH
