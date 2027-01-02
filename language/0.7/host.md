@@ -341,18 +341,13 @@ The Jupyter 0.2 kernel does not grant files: a module that imports
 The reference `bni run` command provides it for the local process, subject
 to ordinary OS permissions.
 
+## HOST.Exec
+
+`HOST.Exec` starts an operating-system executable without a shell, waits for it and
+gives its exit status and what it wrote. Its contract is
+[`host-exec.md`](host-exec.md).
+
 ## Availability
-
-## HOST.Exec (0.5.1)
-
-`HOST.Exec` is a capability for launching an operating
-system executable. `Run(program, args)` resolves an explicit path or `PATH`,
-starts the child without a shell, closes child stdin, and waits while the BN
-process continues running. It does not interpret BN source and does not replace
-the BN process. The result and limits are defined in
-[`host-exec.md`](host-exec.md) and the [0.5 language specification](0.7.md#hostexec-051);
-the interpreter and the native (LLVM) backend implement it with the same
-observables.
 
 A host capability the program uses, with or without `IMPORT`, that the
 selected host cannot provide fails before `Start` with

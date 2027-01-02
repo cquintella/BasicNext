@@ -110,7 +110,7 @@ pub mod net {
     ];
 }
 
-/// `HOST.Exec` codes (language/0.7/0.7.md, "HOST.Exec Errors").
+/// `HOST.Exec` codes (language/0.7/host-exec.md, "Errors").
 pub mod exec {
     pub const INVALID_ARGUMENT: i32 = 1;
     pub const PROGRAM_NOT_FOUND: i32 = 2;
