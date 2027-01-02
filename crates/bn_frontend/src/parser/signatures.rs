@@ -140,16 +140,13 @@ impl Parser<'_> {
 
     /// One parameter, `name AS type`.
     fn parameter(&self, tokens: &[Token]) -> Result<crate::ast::Parameter, Diagnostic> {
-        let Some((
-            Token {
-                kind: TokenKind::Identifier(name),
-                span,
-            },
-            rest,
-        )) = tokens.split_first()
-        else {
+        let Some((first, rest)) = tokens.split_first() else {
             return Err(self.error("expected parameter name"));
         };
+        let (name, span) = declared_name(
+            first,
+            bn_catalog::text("frontend", "msg.expected_parameter_name"),
+        )?;
         let Some((
             Token {
                 kind: TokenKind::Keyword("AS"),
@@ -212,16 +209,14 @@ impl Parser<'_> {
                 |token| matches!(&token.kind, TokenKind::Keyword(word) if *word == "FUNCTION"),
             )
             .ok_or_else(|| self.error("expected FUNCTION"))?;
-        match &line
+        let token = line
             .get(function + 1)
-            .ok_or_else(|| self.error("expected function name"))?
-            .kind
-        {
-            TokenKind::Identifier(name) => Ok(name.clone()),
+            .ok_or_else(|| self.error("expected function name"))?;
+        match &token.kind {
             TokenKind::Keyword(name) if matches!(*name, "CONSTRUCTOR" | "DESTRUCTOR") => {
                 Ok((*name).to_string())
             }
-            _ => Err(self.error("expected function name")),
+            _ => declared_name(token, "expected function name").map(|(name, _)| name),
         }
     }
 

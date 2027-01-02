@@ -9,7 +9,7 @@
 IMPORT HOST.FileSystem AS FS
 
 FUNCTION Start() AS VOID
-    LET pointer AS POINTER TO FS.File OR NULL = NULL
-    PRINT pointer IS NULL
-    PRINT pointer IS POINTER TO FS.File
+    LET place AS POINTER TO FS.File OR NULL = NULL
+    PRINT place IS NULL
+    PRINT place IS POINTER TO FS.File
 END FUNCTION

@@ -723,24 +723,27 @@ impl<'a> ExpressionParser<'a> {
         &mut self,
         negated: bool,
     ) -> Result<Option<crate::ast::TestedName>, Diagnostic> {
-        let Some([as_word, name]) = self.tokens.get(self.index..self.index + 2) else {
+        let Some([as_word, token]) = self.tokens.get(self.index..self.index + 2) else {
             return Ok(None);
         };
-        let (TokenKind::Keyword("AS"), TokenKind::Identifier(word)) = (&as_word.kind, &name.kind)
-        else {
+        // A reserved word after `AS` is a type, not a name: no name is given here.
+        if as_word.kind != TokenKind::Keyword("AS")
+            || !matches!(token.kind, TokenKind::Identifier(_))
+        {
             return Ok(None);
-        };
+        }
         if negated {
             return Err(syntax_error(
                 bn_catalog::text("frontend", "msg.is_not_binding"),
                 as_word.span,
             ));
         }
+        let (name, span) = declared_name(
+            token,
+            bn_catalog::text("frontend", "msg.expected_identifier"),
+        )?;
         self.index += 2;
-        Ok(Some(crate::ast::TestedName {
-            name: word.clone(),
-            span: name.span,
-        }))
+        Ok(Some(crate::ast::TestedName { name, span }))
     }
     fn binary(&self) -> Option<(u8, bool)> {
         let value = match self.peek_kind() {

@@ -10,7 +10,7 @@ uses	FileSystem
 destroy	Logger	bn_rt_log_logger_destroy
 
 symbol	Logger.New	bn_rt_log_logger_new
-symbol	Logger.Error	bn_rt_log_logger_error
+symbol	Logger.Err	bn_rt_log_logger_error
 symbol	Logger.Warn	bn_rt_log_logger_warn
 symbol	Logger.Info	bn_rt_log_logger_info
 symbol	Logger.Http	bn_rt_log_logger_http

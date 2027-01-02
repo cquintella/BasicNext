@@ -93,10 +93,10 @@ FUNCTION Literals() AS VOID
     LET wide_hex AS UINT64 = 0xFFFFFFFFFFFFFFFF
     PRINT "bases", hex, binary, negative_hex, wide_hex
     // Aliases: INTEGER is INT32, FLOAT is FLOAT64, TIMESTAMP is INT64.
-    LET integer AS INTEGER = -2147483648
-    LET float AS FLOAT = 0.5
+    LET whole AS INTEGER = -2147483648
+    LET decimal AS FLOAT = 0.5
     LET stamp AS TIMESTAMP = 1700000000
-    PRINT "aliases", integer, float, stamp
+    PRINT "aliases", whole, decimal, stamp
     // Floating-point literals; an integer literal initializing a FLOAT
     // binding denotes its float value (0.7.md C2).
     LET single AS FLOAT32 = 1.5
@@ -232,9 +232,9 @@ FUNCTION FloatConversions() AS VOID
     PRINT "float", tenth AS FLOAT64, single_tenth AS FLOAT32
     // Special values survive both widths.
     LET zero AS FLOAT64 = 0.0
-    LET nan AS FLOAT64 = zero / zero
+    LET notNumber AS FLOAT64 = zero / zero
     LET infinity AS FLOAT64 = 1.0 / zero
-    PRINT "special", nan AS FLOAT32, infinity AS FLOAT32, -infinity AS FLOAT32, nan AS FLOAT64
+    PRINT "special", notNumber AS FLOAT32, infinity AS FLOAT32, -infinity AS FLOAT32, notNumber AS FLOAT64
 END FUNCTION
 
 FUNCTION BooleanConversions() AS VOID
@@ -253,9 +253,9 @@ FUNCTION BooleanConversions() AS VOID
     PRINT "to BOOLEAN", int64_one AS BOOLEAN, uint16_one AS BOOLEAN, uint32_zero AS BOOLEAN, uint64_one AS BOOLEAN
     PRINT "to BOOLEAN", float32_zero AS BOOLEAN, float64_one AS BOOLEAN, negative_zero AS BOOLEAN
     LET zero AS FLOAT64 = 0.0
-    LET nan AS FLOAT64 = zero / zero
+    LET notNumber AS FLOAT64 = zero / zero
     LET infinity AS FLOAT64 = 1.0 / zero
-    PRINT "special to BOOLEAN", nan AS BOOLEAN, infinity AS BOOLEAN
+    PRINT "special to BOOLEAN", notNumber AS BOOLEAN, infinity AS BOOLEAN
     PRINT "literal to BOOLEAN", 0 AS BOOLEAN, 1 AS BOOLEAN, 0.0 AS BOOLEAN, 0.5 AS BOOLEAN
     LET empty AS STRING = ""
     LET space AS STRING = " "

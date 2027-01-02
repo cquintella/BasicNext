@@ -1938,8 +1938,8 @@ FUNCTION WorkspaceVersion(cargoPath AS STRING) AS STRING OR Error
     RETURN "unknown"
 END FUNCTION
 
-FUNCTION Report(step AS STRING, failure AS Error) AS INTEGER
-    PRINT "error: ", step, ": ", failure.Message
+FUNCTION Report(stage AS STRING, failure AS Error) AS INTEGER
+    PRINT "error: ", stage, ": ", failure.Message
     RETURN 1
 END FUNCTION
 

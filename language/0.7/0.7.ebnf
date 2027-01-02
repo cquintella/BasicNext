@@ -419,7 +419,8 @@ CRLF                 = ? U+000D U+000A ? ;
      // and /* start comments before / is emitted. Braces are not tokens in 0.2.
    - Exact-uppercase reserved words and the exact NAN and INF literals are never
      identifiers; other letter-case spellings (e.g. `for`, `For`, `fOR`) are
-     ordinary identifiers (BDFL decision, 2026-10-28).
+     identifiers. No declaration takes the lowercase one as its name
+     (keywords.md, "Reserved words and letter case").
      `-INF` is the unary `-` operator applied to the `INF` literal;
      it is not a separate lexer token.
      EXTENDS and SUPER have grammar productions in 0.2.

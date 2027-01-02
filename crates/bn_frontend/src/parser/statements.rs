@@ -69,13 +69,17 @@ impl<'a> Parser<'a> {
         }
         if matches!(
             line.get(field_start).map(|token| &token.kind),
-            Some(TokenKind::Identifier(_))
-        ) && matches!(line.get(field_start + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
+            Some(TokenKind::Identifier(_) | TokenKind::Keyword(_) | TokenKind::Special(_))
+        ) && !self.keyword("LET")
+            && !self.keyword("CONST")
+            // `SELF AS T` is a cast, so it begins an expression.
+            && !self.keyword("SELF")
+            && matches!(line.get(field_start + 1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
         {
-            let name = match &line[field_start].kind {
-                TokenKind::Identifier(name) => name.clone(),
-                _ => unreachable!(),
-            };
+            let (name, _) = declared_name(
+                &line[field_start],
+                bn_catalog::text("frontend", "msg.expected_binding_name"),
+            )?;
             let type_ref = self.type_reference(
                 &line[field_start + 2..],
                 type_references::TypeContext::Value,
@@ -135,17 +139,16 @@ impl<'a> Parser<'a> {
                 if assign != 2 || line.len() <= assign + 1 {
                     return Err(self.error("inferred CONST requires one name and one literal"));
                 }
-                let TokenKind::Identifier(name) = &line[1].kind else {
-                    return Err(
-                        self.error(bn_catalog::text("frontend", "msg.expected_binding_name"))
-                    );
-                };
+                let (name, _) = declared_name(
+                    &line[1],
+                    bn_catalog::text("frontend", "msg.expected_binding_name"),
+                )?;
                 let initializer = negative_literal(self.expression_in(&line[assign + 1..])?);
                 return Ok(Statement::Binding {
                     constant: true,
                     visibility: None,
                     is_static: false,
-                    name: name.clone(),
+                    name,
                     additional_names: Vec::new(),
                     additional_name_spans: Vec::new(),
                     type_ref: type_references::inferred_constant_type(&initializer)?,
@@ -161,12 +164,10 @@ impl<'a> Parser<'a> {
             let name_parts = line[1..as_index]
                 .split(|token| matches!(token.kind, TokenKind::Symbol(Symbol::Comma)))
                 .map(|part| match part {
-                    [
-                        Token {
-                            kind: TokenKind::Identifier(name),
-                            span,
-                        },
-                    ] => Ok((name.clone(), *span)),
+                    [token] => declared_name(
+                        token,
+                        bn_catalog::text("frontend", "msg.expected_binding_name"),
+                    ),
                     _ => Err(self.error(bn_catalog::text("frontend", "msg.expected_binding_name"))),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -457,13 +458,11 @@ impl<'a> Parser<'a> {
         &self,
         tokens: &[Token],
     ) -> Result<crate::ast::DestructuringBinding, Diagnostic> {
-        let Some(Token {
-            kind: TokenKind::Identifier(name),
-            span: name_span,
-        }) = tokens.first()
-        else {
-            return Err(self.error(bn_catalog::text("frontend", "msg.expected_binding_name")));
-        };
+        let expected = bn_catalog::text("frontend", "msg.expected_binding_name");
+        let (name, name_span) = declared_name(
+            tokens.first().ok_or_else(|| self.error(expected))?,
+            expected,
+        )?;
         let type_ref = if matches!(tokens.get(1).map(|token| &token.kind), Some(TokenKind::Keyword(word)) if *word == "AS")
         {
             if tokens.len() == 2 {

@@ -22,24 +22,39 @@ pub const SPECIAL_END: &str = "<!-- special-float-literals:end -->";
 pub struct Registry {
     pub reserved: Vec<String>,
     pub special_literals: Vec<String>,
+    /// The functions and types that the language declares itself.
+    pub language_names: Vec<String>,
 }
 
-/// Parses both marked lists from `keywords.md`.
+/// Parses the three marked lists from `keywords.md`.
 ///
 /// # Errors
 ///
 /// Returns a message when a marker pair is missing or duplicated, a list is
-/// empty or unsorted, or an entry is not an uppercase identifier.
+/// empty or unsorted, or an entry is not an identifier that begins in uppercase.
 pub fn parse_keywords_md(text: &str) -> Result<Registry, String> {
     let reserved = parse_marked_list(text, RESERVED_BEGIN, RESERVED_END, "reserved word")?;
     let special_literals =
         parse_marked_list(text, SPECIAL_BEGIN, SPECIAL_END, "special float literal")?;
+    let language_names = parse_marked_list(
+        text,
+        bn_catalog::text("frontend", "registry.language_names_begin"),
+        bn_catalog::text("frontend", "registry.language_names_end"),
+        bn_catalog::text("frontend", "registry.language_name"),
+    )?;
     if reserved.iter().any(|word| special_literals.contains(word)) {
         return Err("a spelling cannot be both a reserved word and a special literal".into());
+    }
+    if language_names
+        .iter()
+        .any(|name| reserved.contains(name) || special_literals.contains(name))
+    {
+        return Err(bn_catalog::text("frontend", "registry.language_name_repeated").into());
     }
     Ok(Registry {
         reserved,
         special_literals,
+        language_names,
     })
 }
 
@@ -127,9 +142,11 @@ fn validate_identifier(word: &str, kind: &str) -> Result<(), String> {
             "{kind} '{word}' must start with an uppercase ASCII letter"
         ));
     }
-    if !chars.all(|character| character.is_ascii_uppercase() || character.is_ascii_digit()) {
-        return Err(format!(
-            "{kind} '{word}' may contain only uppercase ASCII letters and digits"
+    if !chars.all(|character| character.is_ascii_alphanumeric()) {
+        return Err(bn_catalog::fill(
+            "frontend",
+            "registry.identifier_characters",
+            &[("kind", &kind), ("word", &word)],
         ));
     }
     Ok(())

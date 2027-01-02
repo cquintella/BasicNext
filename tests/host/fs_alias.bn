@@ -23,10 +23,10 @@ FUNCTION Start() AS INTEGER
         output.WriteLine("hello")
         output.Close()
     END IF
-    LET input AS Disk.File OR Error = Disk.Open(path, Disk.READ)
-    IF input IS Disk.File THEN
-        PRINT input IS Disk.File, FirstLine(input)
-        input.Close()
+    LET source AS Disk.File OR Error = Disk.Open(path, Disk.READ)
+    IF source IS Disk.File THEN
+        PRINT source IS Disk.File, FirstLine(source)
+        source.Close()
     END IF
     LET removed AS VOID OR Error = Disk.DeleteFile(path)
     PRINT removed IS Error

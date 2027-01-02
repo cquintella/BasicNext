@@ -2,19 +2,19 @@
 IMPORT HOST.Net AS Net
 
 FUNCTION Start() AS INTEGER
-    LET host AS STRING = "www.intelliurb.com"
+    LET server AS STRING = "www.intelliurb.com"
     LET timeoutMilliseconds AS INTEGER = 5000
-    LET addresses AS Net.Addresses OR Error = Net.Resolve(host, timeoutMilliseconds)
+    LET addresses AS Net.Addresses OR Error = Net.Resolve(server, timeoutMilliseconds)
     IF addresses IS Error THEN
         PRINT "resolution failed: ", addresses.Message
         RETURN 1
     END IF
     LET address AS Net.Address OR Error = addresses.Get(0)
     IF address IS Error THEN
-        PRINT "no address returned for ", host
+        PRINT "no address returned for ", server
         RETURN 1
     END IF
-    PRINT "pinging ", host, " (", address.ToString(), ")"
+    PRINT "pinging ", server, " (", address.ToString(), ")"
     LET reply AS Net.PingReply OR Error = Net.Ping(address, timeoutMilliseconds)
     IF reply IS Error THEN
         PRINT "ping unavailable or failed: ", reply.Message

@@ -4,8 +4,8 @@
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 FUNCTION Start() AS VOID
-    LET date AS DATE
-    LET time AS TIME
+    LET day AS DATE
+    LET moment AS TIME
     LET zone AS TIMEZONE
-    LET timestamp AS TIMESTAMP = 0
+    LET stamp AS TIMESTAMP = 0
 END FUNCTION

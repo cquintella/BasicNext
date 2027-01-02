@@ -160,8 +160,8 @@ CLASS ScrambleTerrain
         END FOR
     END FUNCTION
 
-    PUBLIC FUNCTION Extend(sector AS INTEGER, step AS INTEGER) AS VOID
-        SELF.GenerateColumn(sector, step, PLAY_W - 1, PLAY_W - 2)
+    PUBLIC FUNCTION Extend(sector AS INTEGER, tick AS INTEGER) AS VOID
+        SELF.GenerateColumn(sector, tick, PLAY_W - 1, PLAY_W - 2)
     END FUNCTION
 
     PUBLIC FUNCTION FloorAt(column AS INTEGER) AS INTEGER

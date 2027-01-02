@@ -47,7 +47,7 @@ END STRUCT
 EXPORT CLASS Logger EXTENDS NativeHandle
     PUBLIC STATIC FUNCTION New(label AS STRING, format AS STRING, destination AS STRING) AS Logger OR Error
     END FUNCTION
-    PUBLIC FUNCTION Error(message AS STRING, event AS Event) AS VOID OR Error
+    PUBLIC FUNCTION Err(message AS STRING, event AS Event) AS VOID OR Error
     END FUNCTION
     PUBLIC FUNCTION Warn(message AS STRING, event AS Event) AS VOID OR Error
     END FUNCTION

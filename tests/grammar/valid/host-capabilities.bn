@@ -8,7 +8,7 @@ IMPORT HOST.Clock AS Clock
 FUNCTION Start() AS VOID
     LET count AS INTEGER = LEN(HOST.Args)
     LET executable AS STRING = HOST.Args[0]
-    LET timestamp AS TIMESTAMP = Clock.Now()
+    LET stamp AS TIMESTAMP = Clock.Now()
     LET started AS INT64 = Clock.Timer()
-    PRINT count, executable, timestamp, started
+    PRINT count, executable, stamp, started
 END FUNCTION

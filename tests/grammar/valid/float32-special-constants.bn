@@ -2,7 +2,7 @@
 // LLVM constant used the 32-bit hexadecimal pattern, which clang rejects).
 FUNCTION Start() AS VOID
     LET zero AS FLOAT64 = 0.0
-    LET nan AS FLOAT64 = zero / zero
+    LET notNumber AS FLOAT64 = zero / zero
     LET infinity AS FLOAT64 = 1.0 / zero
-    PRINT nan AS FLOAT32, infinity AS FLOAT32, -infinity AS FLOAT32
+    PRINT notNumber AS FLOAT32, infinity AS FLOAT32, -infinity AS FLOAT32
 END FUNCTION

@@ -50,6 +50,10 @@ fn main() {
     for word in &parsed.special_literals {
         writeln!(generated, "    {word:?},").expect("write literal");
     }
+    generated.push_str("];\n\nconst LANGUAGE_NAMES: &[&str] = &[\n");
+    for name in &parsed.language_names {
+        writeln!(generated, "    {name:?},").expect("write language name");
+    }
     generated.push_str("];\n");
     let output = PathBuf::from(env::var("OUT_DIR").expect("build output directory"));
     fs::write(output.join("reserved_words.rs"), generated).expect("write generated table");

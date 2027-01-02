@@ -246,12 +246,9 @@ impl Analyzer {
         locals: &HashMap<String, Symbol>,
         span: Span,
     ) -> Result<Type, Diagnostic> {
-        // A local of the same name hides the built-in function.
-        let builtin = match &callee.kind {
-            ExpressionKind::Name { name } if !locals.contains_key(name) => Some(name.as_str()),
-            _ => None,
-        };
-        if builtin == Some(bn_ir::names::REQUIRE_LIVE) {
+        if let ExpressionKind::Name { name } = &callee.kind
+            && name == bn_ir::names::REQUIRE_LIVE
+        {
             if let [argument] = arguments
                 && self.expression(argument, locals)? == Type::Boolean
             {
@@ -260,11 +257,13 @@ impl Analyzer {
             return Err(type_mismatch(
                 bn_catalog::text("frontend", "msg.require_live_expected"),
                 bn_catalog::text("frontend", "msg.require_live_actual"),
-                bn_ir::names::REQUIRE_LIVE,
+                name,
                 span,
             ));
         }
-        if builtin == Some("TYPEOF") {
+        if let ExpressionKind::Name { name } = &callee.kind
+            && name == "TYPEOF"
+        {
             if arguments.len() != 1 {
                 return Err(type_mismatch(
                     "1 argument",
@@ -280,7 +279,9 @@ impl Analyzer {
             )?;
             return Ok(Type::String);
         }
-        if builtin == Some("STR") {
+        if let ExpressionKind::Name { name } = &callee.kind
+            && name == "STR"
+        {
             if arguments.len() != 1 {
                 return Err(type_mismatch(
                     "1 argument",

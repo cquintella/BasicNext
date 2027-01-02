@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use lsp_types::CompletionItemKind;
 
-use bn_frontend::token::{TokenKind, reserved_words};
+use bn_frontend::token::{TokenKind, language_names, reserved_words};
 
 /// The extension of a module source file.
 const MODULE_EXTENSION: &str = "bn";
@@ -119,19 +119,10 @@ fn add_keywords(items: &mut BTreeMap<String, CompletionItem>, prefix: &str) {
 fn add_builtins(items: &mut BTreeMap<String, CompletionItem>, prefix: &str) {
     add_filtered(
         items,
-        [
-            "ASC",
-            "CHAR",
-            "STR",
-            "VAL",
-            "Date",
-            "Error",
-            "Float",
-            "HOST",
-            "Time",
-            "TimeZone",
-            "Timestamp",
-        ],
+        language_names()
+            .iter()
+            .copied()
+            .chain(std::iter::once("HOST")),
         CompletionItemKind::MODULE,
         "built-in",
         prefix,

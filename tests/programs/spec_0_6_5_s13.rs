@@ -169,11 +169,11 @@ fn counted_for_without_as_and_end_of_type() {
              FOR k AS INT8 = -126 TO -128 STEP -1\n\
              down = down + 1\n\
              END FOR\n\
-             LET byte AS INTEGER = 0\n\
+             LET octet AS INTEGER = 0\n\
              FOR b AS BYTE = 254 TO 255\n\
-             byte = byte + 1\n\
+             octet = octet + 1\n\
              END FOR\n\
-             PRINT n, small, down, byte",
+             PRINT n, small, down, octet",
         ),
         "6 3 3 2\n",
     );

@@ -11,6 +11,7 @@ use crate::{
     source::Span,
     token::{Symbol, Token, TokenKind},
 };
+use cursor::declared_name;
 
 /// Parses the top-level structure and compound block terminators of a BN source file.
 ///

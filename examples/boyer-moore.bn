@@ -8,9 +8,9 @@
 
 FUNCTION CharCodeBM(c AS STRING) AS INTEGER
     LET alphabet AS STRING = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "
-    LET len AS INTEGER = LEN(alphabet)
+    LET size AS INTEGER = LEN(alphabet)
     LET i AS INTEGER = 0
-    WHILE i < len
+    WHILE i < size
         IF alphabet[i] = c THEN
             RETURN i
         END IF

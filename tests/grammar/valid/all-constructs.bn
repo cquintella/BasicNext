@@ -67,7 +67,7 @@ FUNCTION Start() AS VOID
     LET negativeInfinity AS FLOAT = -INF
     LET maybeBox AS Box OR NULL = NULL
     LET missingValue AS FLOAT OR NA = NA
-    LET pointer AS POINTER TO INTEGER[2] = NEW INTEGER[2]
+    LET place AS POINTER TO INTEGER[2] = NEW INTEGER[2]
     LET dynamicPointer AS POINTER TO FLOAT[] = NEW FLOAT[limit]
     LET box AS Box = NEW Box(1)
     LET origin AS Point
@@ -79,9 +79,9 @@ FUNCTION Start() AS VOID
     LET executableSize AS INTEGER = SIZEOF(executable)
     LET originSize AS INTEGER = SIZEOF(origin)
 
-    pointer[0] = Add(counter, limit) AS INTEGER
+    place[0] = Add(counter, limit) AS INTEGER
     origin.X += 1.0
-    PRINT pointer[0], Box.Count(), flags SHL 1
+    PRINT place[0], Box.Count(), flags SHL 1
 
     IF counter = 0 THEN
         counter += 1
@@ -115,7 +115,7 @@ FUNCTION Start() AS VOID
         PRINT point.X
     END FOR
 
-    RELEASE pointer
+    RELEASE place
     RELEASE dynamicPointer
     RELEASE box
 END FUNCTION

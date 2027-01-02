@@ -396,7 +396,7 @@ fn multi_binding_let_preserves_names_and_initializers() {
 fn vector_and_new_initializers_preserve_their_ast_nodes() {
     let source = SourceFile::new(
         "allocations.bn",
-        "FUNCTION Start() AS VOID\nLET values AS INTEGER[2] = [1, 2]\nLET pointer AS POINTER TO INTEGER[2] = NEW INTEGER[2]\nEND FUNCTION\n",
+        "FUNCTION Start() AS VOID\nLET values AS INTEGER[2] = [1, 2]\nLET place AS POINTER TO INTEGER[2] = NEW INTEGER[2]\nEND FUNCTION\n",
     );
     let tokens = lex(&source).expect("lex source");
     let program = parse(&tokens).expect("parse source");

@@ -175,9 +175,9 @@ LET address AS Net.Address OR Error = Net.Address.Parse("127.0.0.1")
 IF address IS Error THEN
 PRINT "parse-error"
 ELSE
-LET host AS STRING OR Error = Net.Reverse(address, 2000)
-IF host IS Error THEN
-PRINT "error ", host.Message
+LET server AS STRING OR Error = Net.Reverse(address, 2000)
+IF server IS Error THEN
+PRINT "error ", server.Message
 ELSE
 PRINT "ok"
 END IF

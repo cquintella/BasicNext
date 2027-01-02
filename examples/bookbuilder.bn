@@ -2579,12 +2579,12 @@ FUNCTION CheckBook(outline AS BookOutline, bookDir AS STRING, logger AS Log.Logg
     RETURN table
 END FUNCTION
 
-FUNCTION Report(logger AS Log.Logger, step AS STRING, failure AS Error) AS INTEGER
+FUNCTION Report(logger AS Log.Logger, stage AS STRING, failure AS Error) AS INTEGER
     LET logged AS VOID OR Error = logger.LogError(Log.Level.ERROR, failure)
     IF logged IS Error THEN
         // Continue reporting on stdout even if log sink failed.
     END IF
-    PRINT "error: ", step, ": ", failure.Message
+    PRINT "error: ", stage, ": ", failure.Message
     CloseLogger(logger)
     RETURN 1
 END FUNCTION

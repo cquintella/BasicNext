@@ -28,6 +28,14 @@ msg.destructuring_let_requires_a_closing_bracket = destructuring LET requires a 
 msg.destructuring_let_requires_an_initializer = destructuring LET requires an initializer
 msg.destructuring_binding_is_a_name_or_a_name = destructuring binding is a name or a name AS type
 msg.expected_binding_name = expected binding name
+msg.expected_identifier = expected identifier
+msg.expected_parameter_name = expected parameter name
+# Read by the build too, which generates the word tables from keywords.md.
+registry.language_names_begin = <!-- language-names:start -->
+registry.language_names_end = <!-- language-names:end -->
+registry.language_name = language name
+registry.language_name_repeated = a language name cannot also be a reserved word or a special literal
+registry.identifier_characters = {kind} '{word}' may contain only ASCII letters and digits
 msg.expected_type = expected type
 msg.expected_parenthesized_function_type = expected a parenthesized FUNCTION type
 msg.type_separator_needs_two_types = expected a type on each side of OR and of a comma

@@ -439,7 +439,6 @@ crates/bn_frontend/src/keyword_registry.rs	prose	reserved word
 crates/bn_frontend/src/keyword_registry.rs	prose	special float literal
 crates/bn_frontend/src/keyword_registry.rs	prose	start marker {begin} is not followed by {end}
 crates/bn_frontend/src/keyword_registry.rs	prose	unterminated quoted terminal in {name}
-crates/bn_frontend/src/keyword_registry.rs	prose	{kind} '{word}' may contain only uppercase ASCII letters and digits
 crates/bn_frontend/src/keyword_registry.rs	prose	{kind} '{word}' must start with an uppercase ASCII letter
 crates/bn_frontend/src/keyword_registry.rs	prose	{kind} list cannot be empty
 crates/bn_frontend/src/keyword_registry.rs	prose	{kind} list contains an empty entry
