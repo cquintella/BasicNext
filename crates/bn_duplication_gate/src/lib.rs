@@ -30,7 +30,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod owners;
 mod production;
+pub use owners::{OWNERS, Owner};
 pub use production::production;
 
 /// Lines in a compared window.
@@ -68,42 +70,6 @@ const KEYWORDS: &[&str] = &[
 
 /// Lines made only of these tokens carry no rule.
 const CLOSING_TOKENS: &[&str] = &["{", "}", "(", ")", "[", "]", ";", ","];
-
-/// A concern one crate owns, and the marks that show it written elsewhere.
-#[derive(Debug)]
-pub struct Owner {
-    /// What the marks implement.
-    pub concern: &'static str,
-    /// The crates that may hold the marks.
-    pub owners: &'static [&'static str],
-    /// Text that only an implementation of the concern holds.
-    pub marks: &'static [&'static str],
-}
-
-/// The owner of each shared concern. A new shared concern gets its line
-/// here, so a copy of it fails the gates of both repositories.
-pub const OWNERS: &[Owner] = &[
-    Owner {
-        concern: "civil calendar",
-        owners: &["bn_core_text"],
-        marks: &["719_468", "719468", "146_097", "146097"],
-    },
-    Owner {
-        concern: "object file symbols",
-        owners: &["bn_native_loader"],
-        marks: &["b\"\\x7fELF\"", "0xCF, 0xFA, 0xED, 0xFE", "b\"PE\\0\\0\""],
-    },
-    Owner {
-        concern: "integer ranges",
-        owners: &["bn_types"],
-        marks: &["i128::from(i8::MIN)", "i8::MIN.into()", "(-128, 127)"],
-    },
-    Owner {
-        concern: "host table slots",
-        owners: &["bn_abi", "bn_provider_abi"],
-        marks: &["host_table_has_slot("],
-    },
-];
 
 /// The production text of one file and the crate it belongs to.
 #[derive(Clone, Debug)]
@@ -517,7 +483,7 @@ pub fn findings(sources: &[Source]) -> Vec<Finding> {
     found.extend(function_findings(&functions(&scanned)));
     found.extend(named_items(&scanned, "extern-c", extern_c_names));
     found.extend(named_items(&scanned, "repr-c", repr_c_names));
-    found.extend(owners(&scanned));
+    found.extend(owners::findings(&scanned));
     found.extend(literals(&scanned));
     found.sort();
     found.dedup();
@@ -842,33 +808,6 @@ fn named_items(
                 .unwrap_or_default(),
         })
         .collect()
-}
-
-fn owners(scanned: &[Scanned<'_>]) -> Vec<Finding> {
-    let mut found = Vec::new();
-    for owner in OWNERS {
-        let holds = |file: &Scanned<'_>| owner.marks.iter().any(|mark| file.code.contains(mark));
-        let mut owner_crates: BTreeMap<&str, bool> = BTreeMap::new();
-        for file in scanned {
-            if owner.owners.contains(&file.source.krate.as_str()) {
-                *owner_crates.entry(&file.source.krate).or_default() |= holds(file);
-            } else if holds(file) {
-                found.push(Finding {
-                    kind: "owner",
-                    key: format!("{}: {}", owner.concern, file.source.path),
-                    detail: format!("owned by {}", owner.owners.join(", ")),
-                });
-            }
-        }
-        for (krate, _) in owner_crates.into_iter().filter(|(_, held)| !held) {
-            found.push(Finding {
-                kind: "owner-missing",
-                key: format!("{}: {krate}", owner.concern),
-                detail: format!("none of its marks: {}", owner.marks.join(", ")),
-            });
-        }
-    }
-    found
 }
 
 fn literals(scanned: &[Scanned<'_>]) -> Vec<Finding> {

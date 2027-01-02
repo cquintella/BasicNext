@@ -1,4 +1,4 @@
-// Turns the C ABI structs in `src/lib.rs` into a C header. Build scripts
+// Turns the C ABI structs of `bn_abi_layout` into a C header. Build scripts
 // include this file; it is not a crate.
 
 use std::collections::BTreeMap;
@@ -22,12 +22,13 @@ fn generate_header(source: &str) -> String {
     let aliases = function_aliases(source);
     let records = records(source);
     let functions = exported_functions(source);
-    assert!(!records.is_empty(), "src/lib.rs declares no ABI struct");
+    assert!(!records.is_empty(), "bn_abi_layout declares no ABI struct");
     assert!(
         !functions.is_empty(),
         "ABI sources declare no exported C function"
     );
-    let mut header = String::from("/* Generated from crates/bn_abi/src/lib.rs. Do not edit. */\n");
+    let mut header =
+        String::from("/* Generated from crates/bn_abi_layout/src/lib.rs. Do not edit. */\n");
     header.push_str("#include <stddef.h>\n");
     header.push_str("#include <stdint.h>\n\n");
     header.push_str("#define BN_ABI_VERSION 0u\n");

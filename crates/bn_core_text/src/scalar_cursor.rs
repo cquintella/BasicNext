@@ -25,7 +25,9 @@ impl<Key> Default for ScalarCursors<Key> {
 }
 
 impl<Key> ScalarCursors<Key> {
-    const CAPACITY: usize = 4;
+    /// A miss costs a pass over the text, a hit at the end of the list some
+    /// tens of comparisons.
+    const CAPACITY: usize = 64;
 
     #[must_use]
     pub const fn new() -> Self {
@@ -52,7 +54,49 @@ impl<Key> ScalarCursors<Key> {
 }
 
 impl ScalarCursor {
-    /// Reuse the previous boundary, including for repeated reads.
+    /// The word of a text that nobody has read.
+    pub const UNREAD: u64 = 0;
+    const ASCII: u64 = 1 << 62;
+    const WIDE: u64 = 1 << 63;
+    const OFFSET_BITS: u32 = 31;
+    const OFFSET_MASK: u64 = (1 << Self::OFFSET_BITS) - 1;
+
+    /// The cursor in one word, for an owner that keeps it in an atomic: both
+    /// offsets in 31 bits each, the limit of a `STRING`. A cursor past that
+    /// limit, or that read nothing, is [`Self::UNREAD`].
+    #[must_use]
+    pub fn to_word(&self) -> u64 {
+        let (scalar, byte) = (self.scalar as u64, self.byte as u64);
+        match self.ascii {
+            Some((_, true)) => Self::ASCII,
+            Some((_, false)) if scalar.max(byte) <= Self::OFFSET_MASK => {
+                Self::WIDE | (scalar << Self::OFFSET_BITS) | byte
+            }
+            _ => Self::UNREAD,
+        }
+    }
+
+    /// The cursor of a word made by [`Self::to_word`] for the same text, now
+    /// `length` bytes long.
+    #[must_use]
+    pub fn from_word(word: u64, length: usize) -> Option<Self> {
+        if word == Self::UNREAD {
+            return None;
+        }
+        Some(Self {
+            scalar: usize::try_from((word >> Self::OFFSET_BITS) & Self::OFFSET_MASK).ok()?,
+            byte: usize::try_from(word & Self::OFFSET_MASK).ok()?,
+            ascii: Some((length, Self::word_is_ascii(word))),
+        })
+    }
+
+    #[must_use]
+    pub const fn word_is_ascii(word: u64) -> bool {
+        word & Self::ASCII != 0
+    }
+
+    /// Walks to `index` from the previous boundary, or from the start of the
+    /// text when that is nearer.
     pub fn read(&mut self, bytes: &[u8], index: usize) -> Option<char> {
         // Native concatenation can extend an existing allocation in place.
         let ascii = match self.ascii {
@@ -66,9 +110,13 @@ impl ScalarCursor {
         if ascii {
             return bytes.get(index).copied().map(char::from);
         }
-        if index < self.scalar {
+        if index < self.scalar / 2 {
             self.scalar = 0;
             self.byte = 0;
+        }
+        while index < self.scalar {
+            self.byte = previous_boundary(bytes, self.byte)?;
+            self.scalar -= 1;
         }
         let tail = bytes.get(self.byte..)?;
         // A parser often skips punctuation. Do not validate the whole
@@ -82,6 +130,16 @@ impl ScalarCursor {
         self.scalar = index;
         Some(ch)
     }
+}
+
+/// Where the character that ends before `byte` starts; `None` at the start.
+fn previous_boundary(bytes: &[u8], byte: usize) -> Option<usize> {
+    const CONTINUATION_MASK: u8 = 0b1100_0000;
+    const CONTINUATION: u8 = 0b1000_0000;
+    bytes
+        .get(..byte)?
+        .iter()
+        .rposition(|unit| unit & CONTINUATION_MASK != CONTINUATION)
 }
 
 fn scalar_prefix(bytes: &[u8]) -> Option<char> {

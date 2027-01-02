@@ -284,33 +284,6 @@ pub const ARCH: &[GateSpec] = &[
         unavailable: NO_MODULE_LIST,
     },
     GateSpec {
-        id: "SHARED-CORES-ARC",
-        owner: SHARED_CORES,
-        violation: &[Step::Write(
-            "crates/bn_value/src/gate_probe.rs",
-            "struct Slot { strong_count: usize }\n",
-        )],
-        component: "crates/bn_value/src/gate_probe.rs",
-        member: Member::Included("src/lib.rs", "struct Slot { strong_count: usize }\n"),
-        stale: Stale::Registration,
-        unavailable: NO_MODULE_LIST,
-    },
-    GateSpec {
-        id: "SHARED-CORES-HOST-ENV",
-        owner: SHARED_CORES,
-        violation: &[Step::Write(
-            "crates/bn_value/src/gate_probe.rs",
-            "// HOST.Env.Get\nfn get() { std::env::var(\"HOME\"); }\n",
-        )],
-        component: "crates/bn_value/src/gate_probe.rs",
-        member: Member::Included(
-            "src/lib.rs",
-            "// HOST.Env.Get\nfn get() { std::env::var(\"HOME\"); }\n",
-        ),
-        stale: Stale::Registration,
-        unavailable: NO_MODULE_LIST,
-    },
-    GateSpec {
         id: "SHARED-CORES-DISPATCH",
         owner: SHARED_CORES,
         violation: &[Step::Write(

@@ -112,3 +112,27 @@ fn dynamic_shape_spreads_a_struct_parameter_into_its_fields() {
     let wide = StructLayouts::from([("Label".to_owned(), vec![FieldKind::Int64; 9])]);
     assert!(dynamic_shape(&describe, &wide).is_none());
 }
+
+/// A member whose library agrees with its record, but whose shape `bni` does
+/// not call, is refused by what is missing: the call in `bni`.
+#[test]
+fn an_unsupported_call_shape_is_not_a_descriptor_mismatch() {
+    let member = NativeBinding {
+        symbol: "bn_probe_mix".to_owned(),
+        parameters: vec![AbiType::Float64, AbiType::String, AbiType::Float64],
+        declared_parameters: vec![String::new(); 3],
+        result: ResultConvention::ValueOrError(AbiType::Float64),
+        receiver: Receiver::Instance,
+        stops: Vec::new(),
+        declared_result: String::new(),
+    };
+    assert!(dynamic_shape(&member, &StructLayouts::new()).is_none());
+    let message = refusal::without_call("BNProbe.binding", &member).message;
+    assert!(
+        message.contains(
+            "`bni` has no call for the shape of `bn_probe_mix`, \
+             (self, f64, string, f64) -> f64|error; `bnc` compiles it"
+        ),
+        "{message}"
+    );
+}

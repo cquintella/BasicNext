@@ -65,9 +65,14 @@ dependencies = [
 name = "bn_abi"
 version = "0.7.6"
 dependencies = [
+ "bn_abi_layout",
  "bn_ir",
  "bn_rt",
 ]
+
+[[package]]
+name = "bn_abi_layout"
+version = "0.7.6"
 
 [[package]]
 name = "bn_capability"

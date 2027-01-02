@@ -40,6 +40,9 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 const EXE: &str = std::env::consts::EXE_SUFFIX;
 const ARCHIVE: &str = "vendor_sum";
 const RECORD: &str = "share/bn/bnstd.release";
+/// The texts that the licenses of the code inside the libraries ask for.
+const LICENSE: &str = "share/bn/licenses/bnstd-rust-crates.txt";
+const CORE_LICENSE: &str = "share/bn/licenses/rust-crates.txt";
 const MODULE_SOURCE: &str = "EXPORT CLASS Sum\n    PUBLIC STATIC FUNCTION Pair(a AS INTEGER, b AS INTEGER) AS INTEGER\n    END FUNCTION\nEND CLASS\n";
 const BINDING_SOURCE: &str =
     "binding\t2\nabi\t0\narchive\tvendor_sum\nsymbol\tSum.Pair\tvendor_sum_pair\n";
@@ -99,6 +102,9 @@ impl Setup {
         fs::create_dir_all(directory.join("checkout/scripts")).expect("the scripts");
         fs::create_dir_all(directory.join("checkout/crates/bni")).expect("the layout's mark");
         fs::write(directory.join("checkout/Cargo.toml"), "").expect("the checkout's mark");
+        let license = directory.join("checkout").join(CORE_LICENSE);
+        fs::create_dir_all(license.parent().expect("a folder")).expect("the licenses");
+        fs::write(license, "The license of another crate.\n").expect("a license");
         for script in ["install.sh", "install.ps1"] {
             let from = workspace_root().join("scripts").join(script);
             fs::copy(from, directory.join("checkout/scripts").join(script)).expect("copy a script");
@@ -144,6 +150,9 @@ impl Setup {
         fs::copy(&object, shared.join(shared_lib_name(ARCHIVE))).expect("the shared object");
         let archive = archives.join(static_lib_name(ARCHIVE));
         compile_static_provider(&header, &code, &source, &work, &archive);
+        let license = self.path("package").join(LICENSE);
+        fs::create_dir_all(license.parent().expect("a folder")).expect("the licenses");
+        fs::write(license, "The license of a crate.\n").expect("a license");
     }
 
     /// Writes the record of the files in the package, built with `core`, then the
@@ -263,7 +272,7 @@ impl Setup {
     fn installed(&self) -> (bool, BTreeSet<String>) {
         let found = files(&self.path("prefix"));
         let package = files(&self.path("package"));
-        let language = found.contains(&format!("bin/bni{EXE}"));
+        let language = found.contains(&format!("bin/bni{EXE}")) && found.contains(CORE_LICENSE);
         (language, found.intersection(&package).cloned().collect())
     }
 
@@ -671,6 +680,55 @@ fn the_question_takes_yes_by_default() {
         assert!(output.status.success(), "{said}{}", text(&output.stderr));
         assert!(shown.contains("Install the standard libraries"), "{shown}");
         assert_eq!(&setup.installed().1, expected, "{answer:?}: {said}");
+    }
+    setup.uninstall();
+}
+
+/// The licenses of the language are its own: a package never replaces one.
+#[test]
+fn a_package_with_a_license_of_the_language_is_refused() {
+    let setup = Setup::new("installer-core-license");
+    let own = setup.path("package").join(CORE_LICENSE);
+    fs::write(own, "Another text.\n").expect("a license");
+    setup.pack(VERSION);
+    let output = setup.install(&[WITH]);
+    let said = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!("holds an unexpected file: {CORE_LICENSE}")),
+        "{said}"
+    );
+    let installed = fs::read_to_string(setup.path("prefix").join(CORE_LICENSE));
+    assert_eq!(
+        installed.expect("the license"),
+        "The license of another crate.\n"
+    );
+    setup.uninstall();
+}
+
+/// A link in the sources names a file outside them, which an install with more
+/// rights would publish.
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_sources_is_not_installed() {
+    let setup = Setup::new("installer-links");
+    let private = setup.path("private");
+    fs::write(&private, "private\n").expect("a private file");
+    let links = [
+        "share/bn/licenses/link.txt",
+        "modules/bn/Link.bn",
+        "man/bni.1",
+    ];
+    for link in links {
+        let link = setup.path("checkout").join(link);
+        fs::create_dir_all(link.parent().expect("a folder")).expect("a folder");
+        std::os::unix::fs::symlink(&private, link).expect("a link");
+    }
+    let output = setup.install(&[WITHOUT]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    for file in files(&setup.path("prefix")) {
+        let content = fs::read(setup.path("prefix").join(&file)).expect("an installed file");
+        assert_ne!(content, b"private\n", "{file}");
     }
     setup.uninstall();
 }

@@ -294,6 +294,22 @@ fn compile_standalone_provider_archive(header: &Path, c_source: &Path, archive_o
 }
 
 fn assert_standalone_dependency_closure(root: &Path, temp: &TestDir) {
+    // A library that the host loads links the records, so they bring nothing else.
+    let layout_tree = cargo_normal_tree(root, "bn_abi_layout");
+    assert_eq!(
+        layout_tree.lines().count(),
+        1,
+        "gate rule ABI-SDK-PUBLIC-SERVICES: bn_abi_layout has a dependency:\n{layout_tree}"
+    );
+    for file in ["lib.rs", "callback.rs"] {
+        let source = fs::read_to_string(root.join("crates/bn_abi_layout/src").join(file))
+            .expect("read the ABI records");
+        assert!(
+            !source.contains("extern \"C\" {") && !source.contains("no_mangle"),
+            "gate rule ABI-SDK-PUBLIC-SERVICES: bn_abi_layout/src/{file} imports or exports a symbol"
+        );
+    }
+
     let abi_tree = cargo_normal_tree(root, "bn_abi");
     check_dependency_closure("bn_abi", &abi_tree, FORBIDDEN_IN_BN_ABI_CLOSURE)
         .unwrap_or_else(|error| panic!("gate rule ABI-SDK-PUBLIC-SERVICES: {error}"));

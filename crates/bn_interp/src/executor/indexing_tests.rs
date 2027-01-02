@@ -35,3 +35,22 @@ fn checked_index_reports_the_index_and_length() {
         assert_eq!(rendered.message, text);
     }
 }
+
+#[test]
+fn many_texts_read_in_turn_keep_their_positions() {
+    const TEXTS: usize = 16;
+    let span = bn_source::Span::unknown();
+    let cache = std::cell::RefCell::new(crate::TextPositions::new());
+    let texts: Vec<_> = (0..TEXTS)
+        .map(|_| bn_value::shared_string("é".repeat(8)))
+        .collect();
+    for text in &texts {
+        super::string_character(&cache, text, 5, span).expect("valid scalar");
+    }
+    for text in &texts {
+        let kept = cache
+            .borrow_mut()
+            .take(|owner| std::ptr::eq(owner.as_ptr(), text.arc_ptr()));
+        assert!(kept.is_some(), "a text lost its position");
+    }
+}
