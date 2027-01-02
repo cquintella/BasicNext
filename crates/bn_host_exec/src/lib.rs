@@ -23,7 +23,7 @@
 
 use std::{
     io::{self, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -316,13 +316,20 @@ pub fn run(
 /// The program to start. Under `--sandbox` it is the real path of `program`,
 /// which must be inside the folder; the name is not searched on `PATH`.
 fn permitted(program: &str, policy: &Policy) -> Result<PathBuf, Failure> {
-    let path = PathBuf::from(program);
+    let path = Path::new(program);
     let Some(folder) = &policy.folder else {
-        return Ok(path);
+        return Ok(path.to_owned());
     };
-    path.canonicalize()
-        .ok()
-        .filter(|real| real.starts_with(folder))
+    let real = path.canonicalize().or_else(|error| {
+        // A name that is not there is a missing program, if its place is inside.
+        let (Ok(absolute), Some(name)) = (std::path::absolute(path), path.file_name()) else {
+            return Err(error);
+        };
+        let parent = absolute.parent().ok_or(error)?;
+        Ok(parent.canonicalize()?.join(name))
+    });
+    real.ok()
+        .filter(|real: &PathBuf| real.starts_with(folder))
         .ok_or_else(|| {
             Failure::new(
                 POLICY_DENIED,

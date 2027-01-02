@@ -19,6 +19,7 @@ pub enum ProfileFormat {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // Flags map directly to independent settings.
 pub struct InterpreterOptions {
     /// `--trace`: report the execution entry point.
     pub trace: bool,
@@ -34,6 +35,8 @@ pub struct InterpreterOptions {
     pub output_format: OutputFormat,
     /// `--ffi-path <dir>` (repeatable): ordered dynamic library search directories (`bni` only).
     pub ffi_paths: Vec<PathBuf>,
+    /// The path of the source is a name `bni eval` invented: no file is read.
+    pub invented_path: bool,
 }
 
 impl Default for InterpreterOptions {
@@ -46,6 +49,7 @@ impl Default for InterpreterOptions {
             jupyter_stdin: false,
             output_format: OutputFormat::Text,
             ffi_paths: Vec::new(),
+            invented_path: false,
         }
     }
 }

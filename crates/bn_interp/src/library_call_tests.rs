@@ -342,7 +342,11 @@ fn library_call_private_files_are_owner_only_and_discarded_but_never_by_close() 
         );
         assert_eq!((table.file_discard)(host, handle), bn_abi::BN_OK);
         assert!(!dir.join("new.bin").exists(), "discard removes the file");
-        // The discarded handle is gone: a second discard and a write refuse.
+        // The discarded handle is gone: a second discard, a close and a write refuse.
+        assert_eq!(
+            (table.file_close)(host, handle),
+            bn_abi::HOST_ERR_BROKEN_PIPE
+        );
         assert_eq!(
             (table.file_discard)(host, handle),
             bn_abi::HOST_ERR_BROKEN_PIPE

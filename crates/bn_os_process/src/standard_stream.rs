@@ -34,9 +34,8 @@ pub fn check_open(_descriptor: i32) -> io::Result<()> {
 }
 
 /// Which standard streams were closed, or open for reading only, when the
-/// process started. It is read
-/// before `main`, because the runtime of a Rust program opens the null device in
-/// their place.
+/// process started. It is read before `main`, because the runtime of a Rust program
+/// opens the null device in their place.
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 #[allow(unsafe_code)] // A function the loader calls, and fcntl, have no safe API.
 mod unwritable_at_start {
@@ -69,12 +68,4 @@ mod unwritable_at_start {
     )]
     #[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
     static NOTE: extern "C" fn() = note;
-}
-
-/// The other systems start a program with every standard stream it was given.
-#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
-mod unwritable_at_start {
-    pub(super) fn contains(_descriptor: i32) -> bool {
-        false
-    }
 }

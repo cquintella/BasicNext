@@ -658,6 +658,10 @@ fn host_private_files_are_exclusive_bounded_and_discarded_only_when_created_priv
     );
     assert_eq!((table.file_close)(context, opened), BN_OK);
     assert_eq!(
+        (table.file_close)(context, opened),
+        bn_abi::HOST_ERR_BROKEN_PIPE
+    );
+    assert_eq!(
         std::fs::read_to_string(dir.join("plain.txt")).expect("read"),
         "keep"
     );

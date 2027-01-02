@@ -296,3 +296,27 @@ fn run_timeout_kills_child_and_drains_reader_threads() {
         live_reader_threads()
     );
 }
+
+/// The folder is checked before the program is looked for: a missing name in it
+/// is a missing program, and a bare name is never searched on `PATH`.
+#[test]
+fn a_folder_policy_separates_a_missing_program_from_a_refused_one() {
+    let folder = std::env::temp_dir().canonicalize().expect("folder");
+    let policy = Policy {
+        allowed: true,
+        folder: Some(folder.clone()),
+        timeout: Duration::from_secs(5),
+        capture_limit: 1024,
+    };
+    let code = |program: &str| {
+        run(program, &[], &policy, &DirectProcessControl)
+            .expect_err("nothing runs")
+            .code
+    };
+    let missing = folder.join("bn-no-such-program");
+    assert_eq!(code(missing.to_str().expect("UTF-8")), PROGRAM_NOT_FOUND);
+    let outside = folder.join("..").join("bn-no-such-program");
+    assert_eq!(code(outside.to_str().expect("UTF-8")), POLICY_DENIED);
+    // The tests run in the directory of the crate, which is outside.
+    assert_eq!(code("cargo"), POLICY_DENIED);
+}

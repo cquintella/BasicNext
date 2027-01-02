@@ -123,6 +123,15 @@ fn closed_output_of_a_tool_is_a_failure_of_the_tool() {
             .arg(command.get_program());
         assert_eq!(status(shell, None, Lost::Nothing), 2, "{command:?}");
     }
+    #[cfg(unix)]
+    {
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", "exec \"$0\" eval --session --format json >&-"])
+            .arg(bni().get_program());
+        let quit = "{\"action\":\"quit\"}\n";
+        assert_eq!(status(shell, Some(quit), Lost::Nothing), 2, "session");
+    }
     for turn in ["PRINT 1\n", "1+1\n", ":help\n"] {
         assert_eq!(status(bnr(), Some(turn), Lost::Output), 2, "{turn}");
     }

@@ -807,7 +807,16 @@ mod library_tests;
 
 /// The directory of the running executable, the program when it is compiled.
 pub(crate) fn executable_directory() -> Option<std::path::PathBuf> {
-    program_directory(&std::env::current_exe().ok()?)
+    let executable = std::env::current_exe().ok()?;
+    // Linux gives the real path; the first argument may have the name the user wrote.
+    let started = std::env::args_os().next().map(std::path::PathBuf::from);
+    let started = started.filter(
+        |name| match (name.canonicalize(), executable.canonicalize()) {
+            (Ok(name), Ok(executable)) => name == executable,
+            _ => false,
+        },
+    );
+    program_directory(&started.unwrap_or(executable))
 }
 
 /// The directory of `program`, as the user wrote it when that names the same

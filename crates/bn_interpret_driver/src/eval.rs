@@ -292,7 +292,10 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
         } else {
             arguments.push(virtual_path.display().to_string());
         }
-        let mut interpreter = InterpreterOptions::default();
+        let mut interpreter = InterpreterOptions {
+            invented_path: true,
+            ..InterpreterOptions::default()
+        };
         let mut options = match parse_options(arguments.into_iter(), &mut interpreter) {
             Ok(options) => options,
             Err(message) => {
@@ -319,7 +322,10 @@ pub(crate) fn eval(command_arguments: Vec<String>) -> ExitCode {
     } else {
         arguments.push(virtual_path.display().to_string());
     }
-    let mut interpreter = InterpreterOptions::default();
+    let mut interpreter = InterpreterOptions {
+        invented_path: true,
+        ..InterpreterOptions::default()
+    };
     let mut options = match parse_options(arguments.into_iter(), &mut interpreter) {
         Ok(options) => options,
         Err(message) => {

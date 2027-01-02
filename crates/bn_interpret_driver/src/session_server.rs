@@ -599,7 +599,12 @@ pub(crate) fn run_session_server(
     options: &Options,
     interpreter: &crate::options::InterpreterOptions,
 ) -> ExitCode {
-    serve(options, interpreter, io::stdin().lock(), &mut io::stdout())
+    serve(
+        options,
+        interpreter,
+        io::stdin().lock(),
+        &mut bn_cli::output::RequestedOutput,
+    )
 }
 
 /// Serves the session protocol: one JSON request per line of `input`, one
@@ -856,7 +861,7 @@ fn protocol_error_text(message: &str) -> JsonValue {
 
 /// Writes `response` as one line and flushes it to the client.
 fn respond(output: &mut impl Write, response: &JsonValue) -> io::Result<()> {
-    writeln!(output, "{response}")?;
+    output.write_all(format!("{response}\n").as_bytes())?;
     output.flush()
 }
 

@@ -33,3 +33,33 @@ fn sandbox_root_that_cannot_be_opened_is_a_configuration_error() {
     };
     assert!(host_env(&options(&["file.bn"]), &no_filesystem, Vec::new()).is_ok());
 }
+
+/// An invented name of `bni eval`, or a session with no program, opens no
+/// directory under `--sandbox`, even when an entry has that name.
+#[test]
+fn sandbox_without_a_program_file_opens_no_directory() {
+    let directory = std::env::temp_dir().join(format!("bn-no-program-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create directory");
+    let file = directory.join(".bn-eval-input.bn");
+    std::fs::write(&file, "").expect("write file");
+    let path = file.to_str().expect("UTF-8 path");
+    let sandboxed = options(&["--sandbox", path]);
+    let directory_of = |invented: bool, arguments: Vec<String>| {
+        let interpreter = crate::options::InterpreterOptions {
+            invented_path: invented,
+            ..Default::default()
+        };
+        let host = host_env(&sandboxed, &interpreter, arguments).expect("environment");
+        (
+            host.policy().program_directory().map(ToOwned::to_owned),
+            host.policy().exec().allowed,
+        )
+    };
+    assert_eq!(
+        directory_of(false, vec![path.to_owned()]),
+        (Some(directory.clone()), true)
+    );
+    assert_eq!(directory_of(true, vec![path.to_owned()]), (None, false));
+    assert_eq!(directory_of(false, Vec::new()), (None, false));
+    let _ = std::fs::remove_dir_all(&directory);
+}

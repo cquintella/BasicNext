@@ -746,7 +746,7 @@ pub(crate) fn unpack_callback_value(value: &BnCallbackValue) -> bn_value::Value 
 
 #[allow(
     unsafe_code,
-    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-2 hash"
+    reason = "invokes a dynamically loaded symbol whose signature was verified via bn-interface-3 hash"
 )]
 pub(crate) fn invoke_dynamic_symbol(
     ptr: bn_native_loader::SymbolPtr,
@@ -755,7 +755,7 @@ pub(crate) fn invoke_dynamic_symbol(
     result: bn_abi::thunk::ResultShape,
 ) -> Result<bn_abi::thunk::Value, bn_abi::thunk::Failure> {
     // SAFETY: `NativeProvider::load_dynamic` verified the provider's 32-byte
-    // `bn-interface-2` hash against the descriptor, and arguments were marshalled
+    // `bn-interface-3` hash against the descriptor, and arguments were marshalled
     // against that descriptor's exact parameter and result shapes.
     unsafe { bn_native_loader::call_symbol(ptr, ctx, args, result) }
 }

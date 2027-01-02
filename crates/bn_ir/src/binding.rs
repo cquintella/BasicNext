@@ -292,12 +292,12 @@ pub struct NativeBinding {
     /// The declared Basic Next parameter element types for `Vector` and
     /// `Region` parameters and the declared name of a `STRUCT` parameter
     /// (empty for scalar/handle/string parameters); excluded from the
-    /// `bn-interface-2` hash.
+    /// `bn-interface-3` hash.
     pub declared_parameters: Vec<String>,
     /// The declared Basic Next result type for numeric/temporal narrowing or
     /// qualified handle class (`Tokenizer`, `OtherLib.Box`). Empty for
     /// constructors, `VOID`, and non-narrowed scalars; excluded from the
-    /// `bn-interface-2` hash.
+    /// `bn-interface-3` hash.
     pub declared_result: String,
 }
 

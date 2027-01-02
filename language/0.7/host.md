@@ -295,12 +295,15 @@ directory and then applies the execution policy to the result.
 
 **Execution policy.** `IsDirectory`, `GetCurrentDirectory`,
 `SetCurrentDirectory` (the directory entered) and the source of `Copy` are
-reads: under `--sandbox` the path must sit inside a `--read-root`, the root itself included.
-The directory of the running program (the `.bn` file, or the executable) is always a read and a
-write root (BDFL decision, 2027-01-02).
+reads: under `--sandbox` the path must sit
+inside a read root, the root itself included. The roots are the directory of
+the running program (the `.bn` file, or the executable), for reads and for
+writes, and those that `--read-root` and `--write-root` add (BDFL decision,
+2027-01-02). `bni eval` and a session have no program file, so only the added
+roots.
 `CreateDirectory`, `OpenNew`, `RemoveDirectory`, the destination of `Copy`,
 and both paths of `Move` are writes: the path must sit inside a
-`--write-root`. A root itself is never a write target: `CreateDirectory` of a
+write root. A root itself is never a write target: `CreateDirectory` of a
 root is `FS.ALREADY_EXISTS`, and `RemoveDirectory` or `Move` of a root is
 `FS.POLICY_DENIED`. Under a sandbox, `GetCurrentDirectory` returns
 `FS.POLICY_DENIED` when the working directory is outside every read root.

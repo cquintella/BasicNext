@@ -80,11 +80,14 @@ pub fn host_env(
     interpreter: &crate::options::InterpreterOptions,
     arguments: Vec<String>,
 ) -> Result<HostEnv, String> {
+    // A session has no arguments and no program file.
+    let program = (!interpreter.invented_path && !arguments.is_empty())
+        .then(|| std::path::Path::new(&options.path));
     let host = if options.sandbox {
         HostEnv::system(arguments)
             .with_default_providers()
             .with_ffi_paths(&interpreter.ffi_paths)
-            .with_program_file(std::path::Path::new(&options.path))
+            .with_program_file(program)
             .with_filesystem_roots(options.read_roots.clone(), options.write_roots.clone())?
     } else if interpreter.filesystem {
         HostEnv::system(arguments)
