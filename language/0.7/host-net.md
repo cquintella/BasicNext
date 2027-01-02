@@ -104,7 +104,9 @@ not execute or parse output from an external `ping` command.
 0.3 may query an existing operating-system ARP/NDP entry for a directly
 connected address. It exposes neither raw neighbor packets nor mutation of the
 neighbor table. Unsupported hosts and absent entries have deterministic typed
-results. Phase 0 freezes which native hosts claim this optional operation.
+results. An entry without a link-layer address (incomplete) is absent:
+`Net.NOT_FOUND`. A host without a table to read gives `Net.UNAVAILABLE`. A
+link-local IPv6 address is present when it has an entry on any interface. Phase 0 freezes which native hosts claim this optional operation.
 
 ## IPsec
 
