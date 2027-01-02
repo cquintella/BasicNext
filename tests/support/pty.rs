@@ -26,8 +26,11 @@ use std::sync::{Mutex, PoisonError};
 pub fn open_pair() -> (File, File) {
     static OPENING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    // A program under test that held the master too would not see its terminal go
+    // away when the test ends, and would stay behind.
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
     // SAFETY: takes plain flags and returns a new descriptor or -1.
-    let descriptor = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY) };
+    let descriptor = unsafe { libc::posix_openpt(flags) };
     assert!(
         descriptor >= 0,
         "posix_openpt: {}",

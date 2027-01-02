@@ -19,8 +19,45 @@
 mod pty;
 
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+/// What the line editor writes each time it begins to read a line, once the
+/// terminal is in its raw mode.
+const READS_A_LINE: &str = "\x1b[?2004h";
+/// How long `bnr` may take to read the next line, or to quit.
+const TURN_WAIT: Duration = Duration::from_secs(20);
+
+/// Reads `stdout` to its end on a thread, which returns the text, and sends one
+/// message for each line `bnr` begins to read.
+fn lines_asked(mut stdout: ChildStdout) -> (Receiver<()>, JoinHandle<String>) {
+    let (asked, asks) = channel();
+    let reader = std::thread::spawn(move || {
+        let (mut text, mut told) = (Vec::new(), 0);
+        let mut bytes = [0; 1024];
+        loop {
+            let count = stdout.read(&mut bytes).expect("read bnr stdout");
+            if count == 0 {
+                return String::from_utf8(text).expect("text");
+            }
+            text.extend_from_slice(&bytes[..count]);
+            let marks = text
+                .windows(READS_A_LINE.len())
+                .filter(|window| *window == READS_A_LINE.as_bytes())
+                .count();
+            while told < marks {
+                told += 1;
+                if asked.send(()).is_err() {
+                    // Every turn is typed, or the test failed: nobody listens.
+                    break;
+                }
+            }
+        }
+    });
+    (asks, reader)
+}
 
 #[test]
 fn restore_after_stop_trap_and_bnr_turn_bnr() {
@@ -38,22 +75,19 @@ fn restore_after_stop_trap_and_bnr_turn_bnr() {
         b"PRINT available IS BOOLEAN\r",
         b":quit\r",
     ];
+    // A turn typed before `bnr` reads is echoed by the terminal, and `bnr` then
+    // waits for a reader of that echo to change the mode: this test is none.
+    let (asks, reader) = lines_asked(child.stdout.take().expect("bnr stdout"));
     for turn in turns {
-        std::thread::sleep(Duration::from_millis(300));
+        asks.recv_timeout(TURN_WAIT).expect("bnr reads a line");
         master.write_all(turn).expect("write a turn");
     }
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + TURN_WAIT;
     while child.try_wait().expect("poll bnr").is_none() {
         assert!(Instant::now() < deadline, "bnr did not quit");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .expect("bnr stdout")
-        .read_to_string(&mut stdout)
-        .expect("read bnr stdout");
+    let stdout = reader.join().expect("the reader of stdout");
     assert!(
         stdout.contains("TRUE"),
         "the turn never entered keyboard mode: {stdout:?}"
