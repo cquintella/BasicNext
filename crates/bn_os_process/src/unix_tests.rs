@@ -9,7 +9,8 @@
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-use super::unix::{Deferred, ProcessTree, SpawnGate, Verdict, is_registered};
+use super::spawn_gate::{Deferred, SpawnGate, Verdict};
+use super::unix::{ProcessTree, is_registered};
 
 fn group_of(child: &Child) -> libc::pid_t {
     libc::pid_t::try_from(child.id()).expect("pid")

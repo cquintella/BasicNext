@@ -2,6 +2,7 @@
 # One `key = value` per line; `{name}` is filled by the code.
 
 run.message = cannot run "{program}"
+run.capture_limit = a stream wrote more than the {bytes} bytes captured per stream
 run.pipe_timeout = the program ended, but a process it started kept its output open past the {timeout_ms} ms execution timeout
 run.reader_lost = the thread capturing an output stream ended without its capture
 run.tree_adopt_failed = the child process could not be placed in a process tree that the timeout can end: {cause}

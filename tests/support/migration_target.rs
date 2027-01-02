@@ -50,6 +50,7 @@ pub fn assert_matches_ledger(target: &str) {
         "bn::test/programs::fs_directories_policy::directory_operations_obey_every_policy_on_both_backends",
         "bn::test/programs::fs_directories_policy::sandbox_is_the_directory_of_the_program_on_every_backend",
         "bn::test/programs::host_registry::config_shared_lock_follows_the_group_and_mode_of_the_file",
+        "bn::test/programs::host_registry::config_shared_lock_leaves_another_private_file_private",
         "bn::test/programs::host_registry::config_shared_lock_that_cannot_be_opened_is_an_io_error",
         "bn::test/programs::host_registry::host_config_registry_set_checks_the_resolved_symlink_target",
         "bn::test/programs::closed_pipe::a_program_whose_output_nobody_reads_ends_on_both_backends",

@@ -26,8 +26,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
-        Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -219,77 +219,104 @@ struct StreamCapture {
     failure: Option<String>,
 }
 
-/// Drains a captured stream. Keeps reading past the ceiling so the child
-/// cannot block on a full pipe, but discards the bytes and reports overflow
-/// through [`StreamCapture::overflow`]. Partial output is dropped on overflow.
+/// Reads a captured stream to its end, or until it passes the ceiling: the call is
+/// over then, and the partial output is dropped ([`StreamCapture::overflow`]).
 fn read_pipe<R: Read>(mut pipe: R, capture_limit: usize) -> StreamCapture {
-    let mut bytes = Vec::new();
+    let mut stream = StreamCapture::default();
     let mut chunk = [0_u8; 8192];
-    let mut total = 0_usize;
-    let mut exceeded = false;
-    let mut failure = None;
     loop {
         match pipe.read(&mut chunk) {
-            Ok(0) => break,
+            Ok(0) => return stream,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => {
-                failure = Some(error.to_string());
-                break;
+                stream.failure = Some(error.to_string());
+                return stream;
             }
             Ok(count) => {
-                total = total.saturating_add(count);
-                if !exceeded && bytes.len() <= capture_limit {
-                    bytes.extend_from_slice(&chunk[..count]);
-                    if bytes.len() > capture_limit {
-                        exceeded = true;
-                        bytes.clear();
-                    }
-                } else {
-                    exceeded = true;
-                    bytes.clear();
+                stream.bytes.extend_from_slice(&chunk[..count]);
+                if stream.bytes.len() > capture_limit {
+                    stream.bytes.clear();
+                    stream.overflow = true;
+                    return stream;
                 }
             }
         }
     }
-    let overflow = exceeded || total > capture_limit;
-    if overflow {
-        bytes.clear();
+}
+
+/// Starts the thread that captures one stream. `overflowed` is set once the stream
+/// passed its ceiling.
+fn capture<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    capture_limit: usize,
+    overflowed: &Arc<AtomicBool>,
+) -> mpsc::Receiver<StreamCapture> {
+    let (sender, receiver) = mpsc::channel();
+    if let Some(pipe) = pipe {
+        let alive = ReaderGuard::new();
+        let overflowed = Arc::clone(overflowed);
+        thread::spawn(move || {
+            let _alive = alive;
+            let stream = read_pipe(pipe, capture_limit);
+            overflowed.fetch_or(stream.overflow, Ordering::AcqRel);
+            let _ = sender.send(stream);
+        });
+    } else {
+        let _ = sender.send(StreamCapture::default());
     }
-    StreamCapture {
-        bytes,
-        overflow,
-        failure,
-    }
+    receiver
 }
 
 /// Waits for one stream's capture until `deadline`. The wall clock runs
 /// through pipe end of file (0.7.md, `HOST.Exec` rule 5): a process the child
 /// started may keep the pipe open after the child exits, and its output is
 /// never dropped — the call ends with `TIMEOUT` instead.
+///
+/// A stream past its ceiling ends the wait for both with `CAPTURE_LIMIT`.
 fn collect(
     capture: &mpsc::Receiver<StreamCapture>,
     deadline: Instant,
     policy: &Policy,
+    overflowed: &AtomicBool,
 ) -> Result<StreamCapture, Failure> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let stream = capture
-        .recv_timeout(remaining)
-        .map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => Failure::new(
-                TIMEOUT,
+    loop {
+        if overflowed.load(Ordering::Acquire) {
+            return Err(Failure::new(
+                CAPTURE_LIMIT,
                 bn_catalog::fill(
                     "exec",
-                    "run.pipe_timeout",
-                    &[("timeout_ms", &policy.timeout.as_millis())],
+                    "run.capture_limit",
+                    &[("bytes", &policy.capture_limit)],
                 ),
-            ),
-            mpsc::RecvTimeoutError::Disconnected => {
-                Failure::new(CAPTURE_FAILED, bn_catalog::text("exec", "run.reader_lost"))
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match capture.recv_timeout(remaining.min(WAIT_POLL)) {
+            // The next round tells it.
+            Ok(stream) if stream.overflow => {}
+            Ok(StreamCapture {
+                failure: Some(cause),
+                ..
+            }) => return Err(Failure::new(CAPTURE_FAILED, cause)),
+            Ok(stream) => return Ok(stream),
+            Err(mpsc::RecvTimeoutError::Timeout) if !remaining.is_zero() => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(Failure::new(
+                    TIMEOUT,
+                    bn_catalog::fill(
+                        "exec",
+                        "run.pipe_timeout",
+                        &[("timeout_ms", &policy.timeout.as_millis())],
+                    ),
+                ));
             }
-        })?;
-    match stream.failure {
-        Some(cause) => Err(Failure::new(CAPTURE_FAILED, cause)),
-        None => Ok(stream),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Failure::new(
+                    CAPTURE_FAILED,
+                    bn_catalog::text("exec", "run.reader_lost"),
+                ));
+            }
+        }
     }
 }
 
@@ -403,6 +430,9 @@ fn end_tree(
     })
 }
 
+/// The pause between two looks at a running call.
+const WAIT_POLL: Duration = Duration::from_millis(2);
+
 /// How long a busy program is tried again. The longest wait measured on Linux was
 /// 38 ms, on a machine with many more threads than processors; a program that is
 /// still busy after this is really being written.
@@ -491,6 +521,7 @@ fn run_checked(
         );
     }
     control.keep_only_streams(&mut command);
+    let deadline = Instant::now() + policy.timeout;
     let (mut child, spawn_window) = start(&mut command, control)?;
     let tree = match control.contain(&child) {
         Ok(tree) => tree,
@@ -504,40 +535,15 @@ fn run_checked(
         }
     };
     drop(spawn_window);
-    let capture_limit = policy.capture_limit;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let overflowed = Arc::new(AtomicBool::new(false));
+    let out_rx = capture(child.stdout.take(), policy.capture_limit, &overflowed);
+    let err_rx = capture(child.stderr.take(), policy.capture_limit, &overflowed);
 
-    let (out_tx, out_rx) = mpsc::channel();
-    let (err_tx, err_rx) = mpsc::channel();
-
-    if let Some(pipe) = stdout {
-        let alive = ReaderGuard::new();
-        thread::spawn(move || {
-            let _alive = alive;
-            let res = read_pipe(pipe, capture_limit);
-            let _ = out_tx.send(res);
-        });
-    } else {
-        let _ = out_tx.send(StreamCapture::default());
-    }
-
-    if let Some(pipe) = stderr {
-        let alive = ReaderGuard::new();
-        thread::spawn(move || {
-            let _alive = alive;
-            let res = read_pipe(pipe, capture_limit);
-            let _ = err_tx.send(res);
-        });
-    } else {
-        let _ = err_tx.send(StreamCapture::default());
-    }
-
-    let deadline = Instant::now() + policy.timeout;
     // The child is reaped only after the tree stopped naming its group.
     loop {
         match tree.exited(&mut child) {
             Ok(true) => break,
+            Ok(false) if overflowed.load(Ordering::Acquire) => break,
             Ok(false) if Instant::now() >= deadline => {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
                 return Err(Failure::new(
@@ -548,7 +554,7 @@ fn run_checked(
                     ),
                 ));
             }
-            Ok(false) => thread::sleep(Duration::from_millis(2)),
+            Ok(false) => thread::sleep(WAIT_POLL),
             Err(error) => {
                 let cause = match end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx]) {
                     Ok(()) => error.to_string(),
@@ -563,14 +569,15 @@ fn run_checked(
         }
     }
 
-    let collected = collect(&out_rx, deadline, policy)
-        .and_then(|stdout| collect(&err_rx, deadline, policy).map(|stderr| (stdout, stderr)));
+    let collected = collect(&out_rx, deadline, policy, &overflowed).and_then(|stdout| {
+        collect(&err_rx, deadline, policy, &overflowed).map(|stderr| (stdout, stderr))
+    });
     let (stdout, stderr) = match collected {
         Ok(streams) => streams,
         Err(failure) => {
-            // A process the child started still holds a pipe: it is in the
-            // tree, and the timeout ends it too (and reaps the child).
-            if failure.code == TIMEOUT {
+            // Past a limit the tree ends, a process the child started that
+            // still holds a pipe included, and the child is reaped.
+            if matches!(failure.code, TIMEOUT | CAPTURE_LIMIT) {
                 end_tree(tree.as_ref(), &mut child, &[&out_rx, &err_rx])?;
             } else {
                 tree.release();
@@ -584,13 +591,6 @@ fn run_checked(
         .wait()
         .map_err(|error| Failure::new(WAIT_FAILED, error.to_string()))?;
 
-    // D-H1-02: count bytes before UTF-8 validation; overflow is a stable Error, not truncation.
-    if stdout.overflow || stderr.overflow {
-        return Err(Failure::new(
-            CAPTURE_LIMIT,
-            format!("a stream wrote more than the {capture_limit} bytes captured per stream"),
-        ));
-    }
     let Ok(stdout) = String::from_utf8(stdout.bytes) else {
         return Err(Failure::new(
             INVALID_UTF8,

@@ -809,7 +809,6 @@ crates/bn_frontend/src/semantic/type_references.rs	prose	type '{name}' is not de
 crates/bn_frontend/src/semantic/type_references.rs	prose	unique alternative type
 crates/bn_frontend/src/semantic/vector_shapes.rs	prose	vector literal element
 crates/bn_host_exec/src/lib.rs	identifier	HOST.Exec.Run
-crates/bn_host_exec/src/lib.rs	prose	a stream wrote more than the {capture_limit} bytes captured per stream
 crates/bn_host_exec/src/lib.rs	prose	an argument contains NUL
 crates/bn_host_exec/src/lib.rs	prose	no such program at that path or on PATH ({error})
 crates/bn_host_exec/src/lib.rs	prose	the execution policy denies HOST.Exec

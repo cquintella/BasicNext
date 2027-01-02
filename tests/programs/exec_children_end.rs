@@ -5,7 +5,7 @@
 
 //! The end of a program ends what its `HOST.Exec.Run` still runs, with the
 //! processes that one started, however the program ends; an `AWAIT` that runs
-//! past its timeout ends nothing (`host-exec.md`, "Lifetime").
+//! past its timeout ends nothing (`host-exec.md`, "The process tree").
 
 use super::support::{TestDir, bnc, bni, bnr, run, workspace_root};
 use std::fmt::Write as _;

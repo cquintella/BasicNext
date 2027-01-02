@@ -176,6 +176,9 @@ mod descriptors {
 }
 
 #[cfg(unix)]
+mod spawn_gate;
+
+#[cfg(unix)]
 mod unix {
     use super::group_members;
     use super::{Child, KillResult};
@@ -183,14 +186,14 @@ mod unix {
     /// Rounds of one-by-one signals before a group that keeps refilling
     /// its listing is a failure (bounded).
     const MEMBER_ROUNDS: usize = 16;
+    use super::spawn_gate::{SpawnGate, Verdict};
     use bn_host_exec::SpawnRefusal;
     use std::io;
     use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
     use std::sync::{Arc, Once};
 
-    /// Process groups of `HOST.Exec` calls that can be live at once and still
-    /// be ended by a signal to the program; a group past this many is ended by
-    /// its timeout only.
+    /// Process groups of `HOST.Exec` calls that can be live at once, all of
+    /// them named to the signal handlers; one more call starts no child.
     const LIVE_GROUPS_MAX: usize = 256;
     /// An empty slot of [`LIVE_GROUPS`].
     const NO_GROUP: u64 = 0;
@@ -200,8 +203,9 @@ mod unix {
     /// A [`ProcessTree`] that holds no slot of [`LIVE_GROUPS`].
     const NO_SLOT: usize = usize::MAX;
     /// The signals that end a program and must end its Exec children: the
-    /// terminal's interrupt and hang-up, and a termination request.
-    const ENDING_SIGNALS: [libc::c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+    /// terminal's interrupt, quit and hang-up, and a termination request.
+    const ENDING_SIGNALS: [libc::c_int; 4] =
+        [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
 
     /// The live groups, in slots a signal handler can read: atomics only, no
     /// lock and no allocation.
@@ -293,158 +297,46 @@ mod unix {
         unsafe { libc::atexit(end_groups_at_exit) };
     }
 
-    /// Ends every live group. Async-signal-safe: atomics and `kill` only.
+    /// How often a group is signalled. A process that a member is creating at that
+    /// moment is not in the group yet, and macOS does not give it the signal: in
+    /// 200 programs that ended while a shell started its child, up to 9 children
+    /// went on. With a second signal 1 ms later, 2 in 1200; after 5 ms, none.
+    const KILL_ROUNDS: usize = 6;
+    const KILL_PAUSE_MS: libc::c_int = 1;
+
+    /// Waits [`KILL_PAUSE_MS`]. Async-signal-safe.
+    #[allow(unsafe_code)]
+    fn pause_between_kills() {
+        // SAFETY: `poll` is on the POSIX list of async-signal-safe functions; with
+        // no descriptors it reads no memory and only waits.
+        unsafe { libc::poll(std::ptr::null_mut(), 0, KILL_PAUSE_MS) };
+    }
+
+    /// Ends every live group. Async-signal-safe: atomics, `kill` and `poll` only.
     #[allow(unsafe_code)]
     fn kill_live_groups() {
-        for slot in &LIVE_GROUPS {
-            if let Some(group) = pin_group(slot) {
+        // A pinned group is not reaped, so its id names no other one meanwhile.
+        let mut groups = [None; LIVE_GROUPS_MAX];
+        for (slot, group) in LIVE_GROUPS.iter().zip(&mut groups) {
+            *group = pin_group(slot);
+        }
+        if groups.iter().all(Option::is_none) {
+            return;
+        }
+        for round in 0..KILL_ROUNDS {
+            if round > 0 {
+                pause_between_kills();
+            }
+            for group in groups.iter().flatten() {
                 // SAFETY: `kill` is on the POSIX list of async-signal-safe
                 // functions and touches no memory; a negative pid names the
                 // group (`killpg` is not on that list).
-                unsafe { libc::kill(-group, libc::SIGKILL) };
+                unsafe { libc::kill(-*group, libc::SIGKILL) };
+            }
+        }
+        for (slot, group) in LIVE_GROUPS.iter().zip(groups) {
+            if group.is_some() {
                 unpin_group(slot);
-            }
-        }
-    }
-
-    /// Open spawn windows and what ending signals left for them, in one
-    /// atomic word so a handler and a window never both miss a signal:
-    /// - the low word counts open windows;
-    /// - [`PENDING_KILL`]: a signal arrived while a window was open, so a
-    ///   closing window ends the live groups (its child is named by then);
-    /// - the bits at [`SIGNAL_SHIFT`]: an ending signal the last window to
-    ///   close raises again;
-    /// - [`TERMINATING`]: an ending signal is acting now.
-    ///
-    /// No window opens once a signal is recorded or acting, or while a kill
-    /// is pending: the count drains and no child starts that the handler
-    /// could no longer reach.
-    pub(crate) struct SpawnGate {
-        state: AtomicU64,
-    }
-
-    const OPEN_MASK: u64 = u32::MAX as u64;
-    const PENDING_KILL: u64 = 1 << u32::BITS;
-    const SIGNAL_SHIFT: u32 = u32::BITS + 1;
-    /// Signal numbers fit in eight bits on every Unix Basic Next targets.
-    const SIGNAL_MASK: u64 = 0xFF << SIGNAL_SHIFT;
-    const TERMINATING: u64 = 1 << (SIGNAL_SHIFT + 8);
-
-    /// What an ending signal does in its handler.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub(crate) enum Verdict {
-        /// A child is being started: the windows act on the signal.
-        Held,
-        /// End the live groups and raise the signal again now.
-        EndNow,
-    }
-
-    /// What a closing window must do.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub(crate) struct Deferred {
-        pub(crate) kill_groups: bool,
-        pub(crate) signal: Option<libc::c_int>,
-    }
-
-    impl SpawnGate {
-        pub(crate) const fn new() -> Self {
-            Self {
-                state: AtomicU64::new(0),
-            }
-        }
-
-        /// Opens a window; `false` once an ending signal is recorded or
-        /// acting, or while an interrupt is ending the open windows (or the
-        /// count is full); no child may start then.
-        pub(crate) fn open(&self) -> bool {
-            self.state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    let refused = state & (TERMINATING | SIGNAL_MASK | PENDING_KILL) != 0
-                        || state & OPEN_MASK == OPEN_MASK;
-                    (!refused).then_some(state + 1)
-                })
-                .is_ok()
-        }
-
-        /// From the handler of an ending signal. Held only when a window is
-        /// open and no ending signal is recorded yet: a second one acts at
-        /// once, so a start that never returns cannot hold it back. Atomics
-        /// only.
-        pub(crate) fn on_ending_signal(&self, signal: libc::c_int) -> Verdict {
-            let recorded = u64::try_from(signal)
-                .ok()
-                .filter(|number| (1..=SIGNAL_MASK >> SIGNAL_SHIFT).contains(number))
-                .map_or(0, |number| number << SIGNAL_SHIFT);
-            let mut verdict = Verdict::EndNow;
-            let _ = self
-                .state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    let hold = recorded != 0
-                        && state & OPEN_MASK != 0
-                        && state & (SIGNAL_MASK | TERMINATING) == 0;
-                    verdict = if hold { Verdict::Held } else { Verdict::EndNow };
-                    Some(if hold {
-                        state | PENDING_KILL | recorded
-                    } else {
-                        state | TERMINATING
-                    })
-                });
-            verdict
-        }
-
-        /// From the interrupt handler of a session: asks the open windows to
-        /// end the live groups. Atomics only.
-        pub(crate) fn on_interrupt(&self) {
-            let _ = self
-                .state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    // Always a write, even with no window open: the next `open`
-                    // reads it, and so sees the session flag set before it.
-                    Some(if state & OPEN_MASK == 0 {
-                        state
-                    } else {
-                        state | PENDING_KILL
-                    })
-                });
-        }
-
-        /// The program is ending by itself: no window opens from now on, and an
-        /// open one ends its child when it closes.
-        pub(crate) fn shut(&self) {
-            self.state
-                .fetch_or(TERMINATING | PENDING_KILL, Ordering::AcqRel);
-        }
-
-        /// Whether a child is being started.
-        pub(crate) fn has_open(&self) -> bool {
-            self.state.load(Ordering::Acquire) & OPEN_MASK != 0
-        }
-
-        /// Closes one window. Every close ends the live groups while a kill
-        /// is pending; the last one clears what was recorded and takes the
-        /// signal to raise, leaving the gate terminating so no window opens
-        /// before the raise ends the program.
-        pub(crate) fn close(&self) -> Deferred {
-            let previous = self
-                .state
-                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                    Some(match state & OPEN_MASK {
-                        0 => state,
-                        // A signal to raise keeps the gate shut until the
-                        // raise ends the program.
-                        1 if state & SIGNAL_MASK != 0 => TERMINATING,
-                        1 => state & TERMINATING,
-                        _ => state - 1,
-                    })
-                })
-                .unwrap_or(0);
-            let last = previous & OPEN_MASK == 1;
-            let number = (previous & SIGNAL_MASK) >> SIGNAL_SHIFT;
-            Deferred {
-                kill_groups: previous & OPEN_MASK != 0 && previous & PENDING_KILL != 0,
-                signal: libc::c_int::try_from(number)
-                    .ok()
-                    .filter(|signal| last && *signal != 0),
             }
         }
     }
@@ -704,6 +596,21 @@ mod unix {
             Ok(signalled_pid(&info) != 0)
         }
 
+        /// Ends every member of the group, one being created included
+        /// ([`KILL_ROUNDS`]).
+        ///
+        /// # Errors
+        ///
+        /// As [`Self::signal_tree`].
+        pub(crate) fn kill_tree(&self) -> KillResult {
+            self.signal_tree()?;
+            for _ in 1..KILL_ROUNDS {
+                pause_between_kills();
+                self.signal_tree()?;
+            }
+            Ok(())
+        }
+
         /// Sends `SIGKILL` to every member of the group. When the kernel
         /// refuses the group signal (`EPERM`: on macOS a group whose only
         /// member is the unreaped leader), each member is signalled on its
@@ -714,7 +621,7 @@ mod unix {
         /// The operating-system error, except that an empty group or member
         /// (`ESRCH`) is success.
         #[allow(unsafe_code)]
-        pub(crate) fn kill_tree(&self) -> KillResult {
+        fn signal_tree(&self) -> KillResult {
             // SAFETY: `killpg` takes two integers and touches no memory of
             // ours. `group` is the id of a group this call created; its
             // leader is reaped only after the tree is released, so the id is

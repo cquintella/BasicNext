@@ -596,6 +596,12 @@ pub fn keep_shared_group(file: &File, model: &Metadata) -> io::Result<()> {
 ///
 /// The lock belongs to another user, or the system refuses the group.
 pub fn share_lock_like(lock: &File, model: &Metadata) -> io::Result<()> {
+    // A lock is empty and has one name; anything else is another file of this user
+    // under the name of the lock, which stays as private as it is.
+    let found = lock.metadata()?;
+    if found.nlink() != 1 || found.len() != 0 {
+        return Ok(());
+    }
     keep_shared_group(lock, model)?;
     let mode = if group_writes(model) {
         model.mode() & 0o666

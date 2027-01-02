@@ -495,6 +495,38 @@ fn config_shared_lock_follows_the_group_and_mode_of_the_file() {
     }
 }
 
+/// The name of the lock may lead to another file of the writer, by a hard link that
+/// another member of the group made: it stays private.
+#[cfg(unix)]
+#[test]
+fn config_shared_lock_leaves_another_private_file_private() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let directory = TestDir::new("registry-linked-lock").expect("create directory");
+    let source = workspace_root().join("tests/host/config_registry_set.bn");
+    let artifact = compile_native(&source, &directory);
+    let config = directory.join("shared.toml");
+    let lock = directory.join("shared.toml.bn-registry.lock");
+    let private = directory.join("private.txt");
+    for content in ["", "private"] {
+        fs::write(&private, content).expect("write the private file");
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).expect("set mode");
+        fs::hard_link(&private, &lock).expect("link the lock");
+        for mut command in [interpreted(&source), Command::new(&artifact)] {
+            fs::write(&config, format!("{CONFIG}{WRITE}")).expect("write registry policy");
+            fs::set_permissions(&config, fs::Permissions::from_mode(0o660)).expect("set mode");
+            assert_set(
+                command.env("BN_HOST_CONFIG", &config),
+                "key",
+                "one",
+                b"one\n",
+            );
+            let mode = fs::metadata(&private).expect("read access").mode() & 0o777;
+            assert_eq!(mode, 0o600, "{command:?}");
+        }
+        fs::remove_file(&lock).expect("remove the link");
+    }
+}
+
 /// What the operating system refuses is an I/O failure; `POLICY_DENIED` is for
 /// what the policy of the host refuses.
 #[cfg(unix)]

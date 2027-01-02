@@ -85,22 +85,29 @@ pub extern "C" fn bn_rt_net_reverse(
     })
 }
 
-/// `HOST.Net.Neighbor` of both backends. The program that lists the neighbors
-/// starts as one of `HOST.Exec` does, so it holds no socket of this process and
-/// ends at the same limits; the policy of `HOST.Exec` is for programs that the
-/// Basic Next program chooses, and does not apply.
+/// What a program of the system prints. It starts as one of `HOST.Exec` does, so it
+/// holds no socket of this process and ends at the same limits; the policy of
+/// `HOST.Exec` is for programs that the Basic Next program chooses, and does not
+/// apply.
+fn system_program(program: &str, arguments: &[&str]) -> Option<String> {
+    let policy = crate::policy::Policy::unrestricted().exec();
+    bn_host_exec::run(
+        program,
+        arguments,
+        &policy,
+        &bn_os_process::OsProcessControl,
+    )
+    .ok()
+    .map(|output| output.stdout)
+}
+
+/// `HOST.Net.Neighbor` of both backends.
 ///
 /// # Errors
 ///
 /// As `bn_core_net::neighbor_of`.
 pub fn neighbor_of(address: net::Address) -> Result<net::Address, NetError> {
-    net::neighbor_of(address, &|program, arguments| {
-        let policy = crate::policy::Policy::unrestricted().exec();
-        let control = bn_os_process::OsProcessControl;
-        bn_host_exec::run(program, arguments, &policy, &control)
-            .ok()
-            .map(|output| output.stdout)
-    })
+    net::neighbor_of(address, &system_program)
 }
 
 /// `HOST.Net.Neighbor`: `out` receives the neighbor address.

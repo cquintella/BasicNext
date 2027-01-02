@@ -105,7 +105,8 @@ not execute or parse output from an external `ping` command.
 connected address. It exposes neither raw neighbor packets nor mutation of the
 neighbor table. Unsupported hosts and absent entries have deterministic typed
 results. An entry without a link-layer address (incomplete) is absent:
-`Net.NOT_FOUND`. A host without a table to read gives `Net.UNAVAILABLE`. A
+`Net.NOT_FOUND`. So is an entry that the system hides from the program, as
+macOS may do with the IPv4 ones. A host without a table to read gives `Net.UNAVAILABLE`. A
 link-local IPv6 address is present when it has an entry on any interface.
 Phase 0 freezes which native hosts claim this optional operation.
 

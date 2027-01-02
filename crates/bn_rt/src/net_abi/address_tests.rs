@@ -29,3 +29,17 @@ fn the_last_holder_frees_the_list_once() {
     assert!(ADDRESS_LISTS.lock().expect("lists").get(id).is_none());
     bn_rt_net_addresses_free(handle);
 }
+
+/// The program that lists the neighbors leads a process group, as one that
+/// `HOST.Exec` starts does; a plain start would leave it in the group of the test.
+#[cfg(unix)]
+#[test]
+fn neighbor_fd_isolation_the_program_starts_as_one_of_host_exec() {
+    let printed = super::system_program("/bin/sh", &["-c", "echo $$; ps -o pgid= -p $$"])
+        .expect("the program ran");
+    let ids: Vec<&str> = printed.split_whitespace().collect();
+    assert!(
+        matches!(ids[..], [process, group] if process == group),
+        "{printed}"
+    );
+}

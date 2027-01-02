@@ -145,3 +145,87 @@ fn captures_streams_status_windows() {
     let ok = run("cmd.exe", &["/c", "cmd.exe /c exit 7"], &policy()).unwrap();
     assert_eq!(ok.return_code, 7);
 }
+
+#[cfg(unix)]
+fn is_running(target: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", "--", target])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Whether `target` ended, a moment after the call that ends it returned. What is
+/// left is ended here: a failed assertion leaves no process behind.
+#[cfg(unix)]
+fn ended(target: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_running(target) {
+        if Instant::now() > deadline {
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", "--", target])
+                .status();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+/// A program that never stops writing ends at the ceiling, with its tree, not at
+/// the timeout (`host-exec.md`, "Limits").
+#[cfg(unix)]
+#[test]
+fn a_stream_past_its_ceiling_ends_the_tree_at_once() {
+    let long = Policy {
+        timeout: Duration::from_secs(30),
+        ..policy()
+    };
+    let noted = std::env::temp_dir().join(format!("bn-exec-ceiling-{}", std::process::id()));
+    let path = noted.to_str().expect("UTF-8 path");
+    for writer in ["exec yes", "exec yes >&2", "yes & exit 0"] {
+        let script = format!("sleep 40 >/dev/null 2>&1 & echo $! > \"$1\"; {writer}");
+        let start = Instant::now();
+        let failure = run("/bin/sh", &["-c", &script, "sh", path], &long).unwrap_err();
+        assert_eq!(failure.code, CAPTURE_LIMIT, "{writer}: {}", failure.cause());
+        assert!(start.elapsed() < Duration::from_secs(20), "{writer}");
+        let sleeper = std::fs::read_to_string(&noted).expect("the pid");
+        assert!(ended(sleeper.trim()), "{writer}: the tree went on");
+    }
+    std::fs::remove_file(noted).expect("remove the file");
+}
+
+/// A process that the tree is creating when it ends does not get the signal to the
+/// group on macOS; it must end all the same.
+#[cfg(unix)]
+#[test]
+fn a_process_created_while_the_tree_ends_is_ended_too() {
+    const SCRIPT: &str =
+        "echo $$ > \"$1\"; i=0; while [ $i -lt 40 ]; do sleep 40 & i=$((i+1)); done; wait";
+    let noted = std::env::temp_dir().join(format!("bn-exec-forking-{}", std::process::id()));
+    let path = noted.to_str().expect("UTF-8 path");
+    let (mut covered, mut left) = (0, Vec::new());
+    for round in 0..90 {
+        let _ = std::fs::remove_file(&noted);
+        let short = Policy {
+            timeout: Duration::from_millis(5 + round % 30),
+            ..policy()
+        };
+        let failure = run("/bin/sh", &["-c", SCRIPT, "sh", path], &short).unwrap_err();
+        assert_eq!(failure.code, TIMEOUT);
+        // The shell may end before it writes.
+        let Some(group) = std::fs::read_to_string(&noted)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        else {
+            continue;
+        };
+        covered += 1;
+        if !ended(&format!("-{group}")) {
+            left.push(group);
+        }
+    }
+    let _ = std::fs::remove_file(noted);
+    assert!(covered > 10, "only {covered} shells started");
+    assert!(left.is_empty(), "{} of {covered} trees went on", left.len());
+}

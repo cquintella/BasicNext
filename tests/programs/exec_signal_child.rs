@@ -5,7 +5,7 @@
 
 //! A signal that ends a program also ends the process its `HOST.Exec.Run`
 //! is waiting for, on both backends: a terminal Ctrl-C (SIGINT to the job's
-//! process group) and a SIGTERM or SIGHUP to the program alone. The child
+//! process group) and a SIGTERM, SIGHUP or SIGQUIT to the program alone. The child
 //! leads its own process group (so a timeout can end its whole tree), which
 //! keeps the terminal's signals from reaching it directly. Unix only.
 
@@ -35,6 +35,8 @@ enum Delivery {
     Terminate,
     /// SIGHUP to the program's pid only (a closed terminal).
     HangUp,
+    /// SIGQUIT to the program's pid only (Ctrl-\ in a terminal).
+    Quit,
 }
 
 fn kill(arguments: &[&str]) {
@@ -97,6 +99,7 @@ fn check(mut command: Command, delivery: Delivery, pid_file: &Path, label: &str)
         Delivery::TerminalInterrupt => kill(&["-INT", "--", &format!("-{program_pid}")]),
         Delivery::Terminate => kill(&["-TERM", &program_pid]),
         Delivery::HangUp => kill(&["-HUP", &program_pid]),
+        Delivery::Quit => kill(&["-QUIT", &program_pid]),
     }
     let ended = wait_for(
         || program.try_wait().is_ok_and(|status| status.is_some()),
@@ -128,14 +131,16 @@ impl Delivery {
             Self::TerminalInterrupt => libc::SIGINT,
             Self::Terminate => libc::SIGTERM,
             Self::HangUp => libc::SIGHUP,
+            Self::Quit => libc::SIGQUIT,
         }
     }
 }
 
-const DELIVERIES: [Delivery; 3] = [
+const DELIVERIES: [Delivery; 4] = [
     Delivery::TerminalInterrupt,
     Delivery::Terminate,
     Delivery::HangUp,
+    Delivery::Quit,
 ];
 
 #[test]
@@ -169,7 +174,7 @@ fn a_signal_that_ends_a_compiled_program_ends_its_exec_child() {
 /// between fork and exec).
 #[allow(unsafe_code, reason = "reset signal dispositions in the child")]
 fn reset_ending_signals() {
-    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
         // SAFETY: `signal` is async-signal-safe and touches no memory of ours.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
     }
