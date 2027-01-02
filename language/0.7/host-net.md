@@ -106,7 +106,8 @@ connected address. It exposes neither raw neighbor packets nor mutation of the
 neighbor table. Unsupported hosts and absent entries have deterministic typed
 results. An entry without a link-layer address (incomplete) is absent:
 `Net.NOT_FOUND`. A host without a table to read gives `Net.UNAVAILABLE`. A
-link-local IPv6 address is present when it has an entry on any interface. Phase 0 freezes which native hosts claim this optional operation.
+link-local IPv6 address is present when it has an entry on any interface.
+Phase 0 freezes which native hosts claim this optional operation.
 
 ## IPsec
 
