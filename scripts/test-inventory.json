@@ -1736,6 +1736,7 @@
     "bn_dap::test/crates/bn_dap/tests/pause.rs::a_pause_stops_a_program_that_waits_for_input",
     "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_client_that_does_not_read_holds_the_next_thread",
     "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_thread_that_comes_to_no_statement_shows_its_stack_alone",
+    "bn_dap::test/crates/bn_dap/tests/tasks_limits.rs::a_thread_held_at_the_statement_that_blocks_it_shows_its_stack_alone",
     "bn::test/kept_operands::kept_operands::an_argument_outlives_the_place_it_was_read_from",
     "bn::test/kept_operands::kept_operands::a_receiver_outlives_the_place_it_was_read_from",
     "bn::test/kept_operands::kept_operands::an_operand_outlives_a_call_in_a_later_operand",
