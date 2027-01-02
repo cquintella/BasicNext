@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use super::error::{Failure, NetError, checked_timeout};
-use super::{Address, NeighborError, PingError, PingReply, ReverseError};
+use super::{Address, NeighborError, PingError, PingReply, ReverseError, RunSystemProgram};
 
 /// `HOST.Net.Ping(address, timeout)`.
 ///
@@ -44,8 +44,8 @@ pub fn ping_address(address: Address, timeout_ms: i128) -> Result<PingReply, Net
 /// # Errors
 ///
 /// No complete entry, or a host without a readable neighbor table.
-pub fn neighbor_of(address: Address) -> Result<Address, NetError> {
-    super::neighbor(address).map_err(|error| {
+pub fn neighbor_of(address: Address, run: RunSystemProgram<'_>) -> Result<Address, NetError> {
+    super::neighbor(address, run).map_err(|error| {
         let failure = match error {
             NeighborError::NotFound => Failure::NotFound(format!(
                 "the neighbor table has no complete entry for {address}"

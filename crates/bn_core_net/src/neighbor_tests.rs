@@ -1,4 +1,4 @@
-use super::{complete_ndp_line, complete_neighbor_line};
+use super::{NeighborError, complete_ndp_line, complete_neighbor_line};
 use std::net::Ipv6Addr;
 
 /// The form of `ndp -an` on macOS 27, with documentation addresses.
@@ -73,4 +73,34 @@ fn resolve_trusted_program_rejects_untrusted_names_and_paths() {
         assert!(super::resolve_trusted_program("arp").is_some());
         assert!(super::resolve_trusted_program("ndp").is_some());
     }
+}
+
+/// This crate starts no program: the port gets the trusted path and the
+/// arguments, and what it gives back decides the answer.
+#[test]
+fn neighbor_fd_isolation_the_table_program_starts_through_the_port() {
+    let address: crate::Address = "fe80::ea45:8bff:fe4a:8878".parse().expect("address");
+    let asked = std::cell::RefCell::new(Vec::new());
+    let answer = |table: Option<&str>| {
+        super::neighbor(address, &|program, arguments| {
+            asked
+                .borrow_mut()
+                .push(format!("{program} {}", arguments.join(" ")));
+            table.map(str::to_owned)
+        })
+    };
+    let results = [answer(Some(NDP_TABLE)), answer(Some("")), answer(None)];
+    if super::resolve_trusted_program("ndp").is_none() {
+        assert!(asked.into_inner().is_empty(), "a host without the program");
+        assert!(
+            results
+                .iter()
+                .all(|found| matches!(found, Err(NeighborError::Unsupported)))
+        );
+        return;
+    }
+    assert!(matches!(results[0], Ok(found) if found == address));
+    assert!(matches!(results[1], Err(NeighborError::NotFound)));
+    assert!(matches!(results[2], Err(NeighborError::Unsupported)));
+    assert_eq!(asked.into_inner(), ["/usr/sbin/ndp -an"; 3]);
 }

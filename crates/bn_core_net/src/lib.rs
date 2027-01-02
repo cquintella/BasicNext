@@ -56,7 +56,7 @@ pub use cidr::Cidr;
 pub use icmp::{PingError, PingReply, ping};
 pub use lookup::{address_index, neighbor_of, ping_address, resolve_host, reverse_lookup};
 pub use lookup_pool::{LOOKUP_WORKERS, LOOKUPS_IN_FLIGHT_MAX, LookupPool, Refusal};
-pub use neighbor::{NeighborError, neighbor};
+pub use neighbor::{NeighborError, RunSystemProgram, neighbor};
 pub use reverse::{ReverseError, reverse_timeout};
 
 pub const OP_ADDRESS_PARSE: &str = bn_catalog::net::MEMBER_ADDRESS_PARSE;

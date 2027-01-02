@@ -2,7 +2,11 @@
 
 use super::Address;
 use std::net::{IpAddr, Ipv6Addr};
-use std::process::Command;
+
+/// Starts a program of the system, by its full path, and gives back its standard
+/// output: `None` when it did not run. The caller owns how: the program must get
+/// no descriptor of this process but its streams.
+pub type RunSystemProgram<'a> = &'a dyn Fn(&str, &[&str]) -> Option<String>;
 
 #[derive(Debug)]
 pub enum NeighborError {
@@ -24,42 +28,46 @@ impl NeighborError {
 ///
 /// # Errors
 ///
-/// Returns `NotFound` when the platform table has no complete entry. The
-/// returned address is the queried address; the language API exposes address
-/// identity, not the link-layer address.
-pub fn neighbor(address: Address) -> Result<Address, NeighborError> {
+/// Returns `NotFound` when the platform table has no complete entry, and
+/// `Unsupported` when the host gives no table to read. The returned address is
+/// the queried address; the language API exposes address identity, not the
+/// link-layer address.
+pub fn neighbor(address: Address, run: RunSystemProgram<'_>) -> Result<Address, NeighborError> {
     let ip = address.as_std();
     if ip.is_loopback() {
         return Ok(address);
     }
     let present = match ip {
-        IpAddr::V4(ip) => arp_entry_present(&ip.to_string()),
-        IpAddr::V6(ip) => ndp_entry_present(ip),
+        IpAddr::V4(ip) => arp_entry_present(&ip.to_string(), run),
+        IpAddr::V6(ip) => ndp_entry_present(ip, run),
     };
-    if present {
-        Ok(address)
-    } else {
-        Err(NeighborError::NotFound)
+    match present {
+        Some(true) => Ok(address),
+        Some(false) => Err(NeighborError::NotFound),
+        None => Err(NeighborError::Unsupported),
     }
 }
 
-fn arp_entry_present(address: &str) -> bool {
+/// Whether the table has a complete entry; `None` without a table.
+fn arp_entry_present(address: &str, run: RunSystemProgram<'_>) -> Option<bool> {
     #[cfg(target_os = "linux")]
     if let Ok(table) = std::fs::read_to_string("/proc/net/arp") {
-        return table.lines().skip(1).any(|line| {
+        return Some(table.lines().skip(1).any(|line| {
             let mut fields = line.split_whitespace();
             fields.next() == Some(address)
                 && fields.nth(2).is_some_and(|mac| mac != "00:00:00:00:00:00")
-        });
+        }));
     }
 
-    command_entry_present("arp", &["-n", address], |line| {
+    command_entry_present(run, "arp", &["-n", address], |line| {
         complete_neighbor_line(line, address)
     })
 }
 
-fn ndp_entry_present(address: Ipv6Addr) -> bool {
-    command_entry_present("ndp", &["-an"], |line| complete_ndp_line(line, address))
+fn ndp_entry_present(address: Ipv6Addr, run: RunSystemProgram<'_>) -> Option<bool> {
+    command_entry_present(run, "ndp", &["-an"], |line| {
+        complete_ndp_line(line, address)
+    })
 }
 
 fn resolve_trusted_program(program: &str) -> Option<&'static str> {
@@ -77,20 +85,13 @@ fn resolve_trusted_program(program: &str) -> Option<&'static str> {
 }
 
 fn command_entry_present(
+    run: RunSystemProgram<'_>,
     program: &str,
     arguments: &[&str],
     complete: impl Fn(&str) -> bool,
-) -> bool {
-    let Some(binary_path) = resolve_trusted_program(program) else {
-        return false;
-    };
-    let Ok(output) = Command::new(binary_path).args(arguments).output() else {
-        return false;
-    };
-    output.status.success()
-        && String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .any(complete)
+) -> Option<bool> {
+    let table = run(resolve_trusted_program(program)?, arguments)?;
+    Some(table.lines().any(complete))
 }
 
 /// A row of `ndp -an`: the address, with `%interface` when it is link-local, then

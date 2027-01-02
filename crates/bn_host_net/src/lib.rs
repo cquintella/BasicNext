@@ -694,7 +694,7 @@ impl NetProvider {
                         bn_catalog::text("net", "member.neighbor"),
                         "action.neighbor",
                     )
-                    .and_then(|()| bn_rt::net::neighbor_of(address)),
+                    .and_then(|()| bn_rt::neighbor_of(address)),
                     |neighbor| address_value(neighbor.as_std()),
                 ))
             }

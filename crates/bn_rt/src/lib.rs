@@ -57,6 +57,8 @@ mod stack_abi;
 pub use bn_core_net as net;
 #[cfg(feature = "net")]
 mod net_abi;
+#[cfg(feature = "net")]
+pub use net_abi::neighbor_of;
 pub mod policy;
 mod release_queue_abi;
 pub mod secure_fs;

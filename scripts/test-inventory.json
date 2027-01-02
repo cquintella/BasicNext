@@ -316,6 +316,7 @@
     "bn_copy_abi::lib/bn_copy_abi::tests::the_actions_of_a_copy_run_once_when_it_ends_even_by_a_panic",
     "bn::test/programs::abi_c_library::a_void_member_whose_failures_stop_stops_at_the_call_on_both_backends",
     "bn_ir::lib/bn_ir::binding::tests::binding_reads_a_void_stop_result",
+    "bn_core_net::lib/bn_core_net::neighbor::tests::neighbor_fd_isolation_the_table_program_starts_through_the_port",
     "bn_core_net::lib/bn_core_net::neighbor::tests::neighbor_ndp_rows_are_complete_entries_only",
     "bn_host_exec::lib/bn_host_exec::tests::a_folder_policy_separates_a_missing_program_from_a_refused_one",
     "bn_interpret_driver::lib/bn_interpret_driver::environment::tests::sandbox_without_a_program_file_opens_no_directory",
