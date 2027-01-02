@@ -328,3 +328,22 @@ fn network_test_lock_keeps_policy_tests_out() {
     drop(network);
     policy_test.join().expect("policy test");
 }
+
+/// The first count stays; a refusal and a count past `INTEGER` are not kept.
+#[test]
+fn num_procs_keeps_the_first_count_and_no_failure() {
+    let first = std::sync::OnceLock::new();
+    let answer = |count: usize| std::num::NonZeroUsize::new(count).expect("not zero");
+    let refused =
+        super::first_processor_count(&first, || Err(std::io::ErrorKind::Unsupported.into()));
+    let (message, cause) = refused.expect_err("the system refused");
+    assert!(message.ends_with(&cause) && !cause.is_empty(), "{message}");
+    let many = super::first_processor_count(&first, || Ok(answer(usize::MAX)));
+    assert_eq!(many.expect_err("too many").1, "integer overflow");
+    assert_eq!(
+        super::first_processor_count(&first, || Ok(answer(6))),
+        Ok(6)
+    );
+    let later = super::first_processor_count(&first, || panic!("asked again"));
+    assert_eq!(later, Ok(6));
+}

@@ -151,12 +151,53 @@ pub fn c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
     std::str::from_utf8(bytes).ok()
 }
 
+/// Why `HOST.NumProcs` has no count: the message and the cause of its `Error`.
+pub type NoProcessorCount = (String, String);
+
+/// `HOST.NumProcs` of both backends: the logical processors this process may use,
+/// as the system answered first. Linux reads files of the system for each answer.
+///
+/// # Errors
+///
+/// The system gives no count, or one that `INTEGER` does not hold.
+pub fn processor_count() -> Result<i32, NoProcessorCount> {
+    static FIRST: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    first_processor_count(&FIRST, std::thread::available_parallelism)
+}
+
+fn first_processor_count(
+    first: &std::sync::OnceLock<i32>,
+    ask: impl FnOnce() -> std::io::Result<std::num::NonZeroUsize>,
+) -> Result<i32, NoProcessorCount> {
+    if let Some(count) = first.get() {
+        return Ok(*count);
+    }
+    let count = ask().map_err(|error| {
+        let message = bn_catalog::fill("modules", "num_procs.unavailable", &[("cause", &error)]);
+        (message, error.to_string())
+    })?;
+    let count = i32::try_from(count.get()).map_err(|_| {
+        let cause = bn_catalog::text("frontend", "msg.integer_overflow_cause");
+        (
+            bn_catalog::text("modules", "num_procs.too_many").to_owned(),
+            cause.to_owned(),
+        )
+    })?;
+    Ok(*first.get_or_init(|| count))
+}
+
 #[allow(unsafe_code)] // C ABI export for LLVM-emitted HOST.NumProcs.
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_host_num_procs(out: *mut i32) -> i32 {
     crate::ffi_boundary_abi::guarded_or_report(1, || {
-        let count = std::thread::available_parallelism()
-            .map_or(1, |c| i32::try_from(c.get()).unwrap_or(i32::MAX));
+        let count = match processor_count() {
+            Ok(count) => count,
+            Err((message, cause)) => {
+                let operation = bn_catalog::text("modules", "capability.num_procs");
+                set_error_report(1, operation, message, cause);
+                return 1;
+            }
+        };
         if !out.is_null() {
             // SAFETY: the pointer was checked non-null and points at a writable slot the caller allocated.
             unsafe { *out = count };

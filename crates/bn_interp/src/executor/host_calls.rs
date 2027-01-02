@@ -141,23 +141,10 @@ impl Executor<'_, '_> {
         match name {
             name if name == bn_catalog::text("modules", "capability.num_procs") => {
                 require_arity(name, arguments, 0, span)?;
-                match std::thread::available_parallelism() {
-                    Ok(count) => match i32::try_from(count.get()) {
-                        Ok(count) => Ok(Value::Integer(i128::from(count), IntegerType::Int32)),
-                        Err(_) => Ok(Value::error_report(
-                            1,
-                            bn_catalog::text("modules", "capability.num_procs"),
-                            "available processor count exceeds INTEGER range".to_string(),
-                            bn_catalog::text("frontend", "msg.integer_overflow_cause").to_string(),
-                        )),
-                    },
-                    Err(error) => Ok(Value::error_report(
-                        1,
-                        bn_catalog::text("modules", "capability.num_procs"),
-                        format!("available processor count is unavailable: {error}"),
-                        error.to_string(),
-                    )),
-                }
+                Ok(match bn_rt::processor_count() {
+                    Ok(count) => Value::Integer(i128::from(count), IntegerType::Int32),
+                    Err((message, cause)) => Value::error_report(1, name, message, cause),
+                })
             }
             _ => Err(runtime_error(
                 bn_diag::DiagId::HOST_CAPABILITY_UNAVAILABLE,

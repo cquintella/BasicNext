@@ -15,7 +15,7 @@ use std::time::Duration;
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(120);
 /// Enough iterations to exhaust an 8 MiB stack at one slot per iteration: a slot
 /// allocated inside a loop takes at least 16 bytes, so 524,288 are enough. More
-/// only adds time: on Linux each `HOST.NumProcs` reads the limits of the system.
+/// only adds time.
 const ITERATIONS: u32 = 600_000;
 /// The interpreter keeps no native slot per call, so the same program with
 /// fewer iterations checks that both backends compute the same result without

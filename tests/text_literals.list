@@ -1077,8 +1077,6 @@ crates/bn_interp/src/executor/fields.rs	prose	value without fields
 crates/bn_interp/src/executor/fields.rs	prose	value without fields
 crates/bn_interp/src/executor/host_calls.rs	identifier	HOST.Console
 crates/bn_interp/src/executor/host_calls.rs	prose	HOST.{capability} is not provided by this host
-crates/bn_interp/src/executor/host_calls.rs	prose	available processor count exceeds INTEGER range
-crates/bn_interp/src/executor/host_calls.rs	prose	available processor count is unavailable: {error}
 crates/bn_interp/src/executor/host_calls.rs	prose	console operation
 crates/bn_interp/src/executor/host_calls.rs	prose	non-console value
 crates/bn_interp/src/executor/indexing.rs	prose	assignment index operation
