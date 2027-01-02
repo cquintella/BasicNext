@@ -346,36 +346,46 @@ fn sandbox_is_the_directory_of_the_program_on_every_backend() {
     let source = program.join("main.bn");
     fs::write(&source, SANDBOX_PROGRAM).expect("source");
 
-    let mut interpreted = bni();
-    interpreted
-        .args(["run", "--sandbox"])
-        .arg(&source)
-        .arg("--");
-    let mut runs = vec![interpreted];
-    for (name, flags) in [("static", None), ("dynamic", Some("--dynamic-libraries"))] {
-        let artifact = program.join(name);
-        let built = bnc()
-            .arg("--sandbox")
-            .args(flags)
-            .arg(&source)
-            .arg("-o")
-            .arg(&artifact)
-            .output()
-            .expect("run bnc");
-        assert!(built.status.success(), "{name}: {built:?}");
-        runs.push(Command::new(artifact));
-    }
-    for mut command in runs {
-        command.args([&below, &outside, &linked]);
-        let output = run(&mut command, None, PROCESS_TIMEOUT).expect("run");
-        assert_eq!(
-            stdout(&output, "sandbox"),
-            "read ok\nwrite ok\nexec 3\n\
-             read TRUE\nwrite TRUE\nexec TRUE\n\
-             read TRUE\nwrite TRUE\nexec TRUE\n",
-            "{command:?}"
-        );
-        assert!(!outside.join("new.txt").exists());
-        fs::remove_file(below.join("new.txt")).expect("the program wrote it");
+    // A root opens another directory to files, never to `HOST.Exec`.
+    let root = outside.to_str().expect("UTF-8 path");
+    let roots = ["--sandbox", "--read-root", root, "--write-root", root];
+    let closed = "read TRUE\nwrite TRUE\nexec TRUE\n";
+    let files_only = "read ok\nwrite ok\nexec TRUE\n";
+    for (label, flags, other, refused) in [
+        ("alone", &roots[..1], closed, linked.as_path()),
+        ("roots", &roots, files_only, directory.path()),
+    ] {
+        let mut interpreted = bni();
+        interpreted.arg("run").args(flags).arg(&source).arg("--");
+        let mut runs = vec![interpreted];
+        for (mode, linking) in [("static", None), ("dynamic", Some("--dynamic-libraries"))] {
+            let artifact = program.join(format!("{label}-{mode}"));
+            let built = bnc()
+                .args(flags)
+                .args(linking)
+                .arg(&source)
+                .arg("-o")
+                .arg(&artifact)
+                .output()
+                .expect("run bnc");
+            assert!(built.status.success(), "{label} {mode}: {built:?}");
+            runs.push(Command::new(artifact));
+        }
+        for mut command in runs {
+            // A relative path is taken from the working directory.
+            command
+                .current_dir(&below)
+                .arg(".")
+                .args([outside.as_path(), refused]);
+            let output = run(&mut command, None, PROCESS_TIMEOUT).expect("run");
+            assert_eq!(
+                stdout(&output, "sandbox"),
+                format!("read ok\nwrite ok\nexec 3\n{other}{closed}"),
+                "{command:?}"
+            );
+            fs::remove_file(below.join("new.txt")).expect("the program wrote it");
+            let wrote = fs::remove_file(outside.join("new.txt")).is_ok();
+            assert_eq!(wrote, label == "roots", "{command:?}");
+        }
     }
 }

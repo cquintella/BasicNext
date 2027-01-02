@@ -48,6 +48,7 @@ pub fn assert_matches_ledger(target: &str) {
         "bn::test/execute::host_exec::host_exec_e11_signal_termination_negative_return_code",
         "bn::test/programs::compress_policy::bncompress_never_writes_through_a_symlink_on_both_backends",
         "bn::test/programs::fs_directories_policy::directory_operations_obey_every_policy_on_both_backends",
+        "bn::test/programs::fs_directories_policy::sandbox_is_the_directory_of_the_program_on_every_backend",
         "bn::test/programs::host_registry::host_config_registry_set_checks_the_resolved_symlink_target",
         "bn::test/programs::closed_pipe::a_program_whose_output_nobody_reads_ends_on_both_backends",
         "bn::test/programs::closed_pipe::a_write_to_a_pipe_without_reader_is_an_error_under_bnc",
