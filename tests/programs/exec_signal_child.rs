@@ -11,7 +11,8 @@
 
 #![cfg(unix)]
 
-use super::support::{TestDir, bni, compile_native, workspace_root};
+use super::pty;
+use super::support::{TestDir, bnc, bni, compile_native, workspace_root};
 use std::fs;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -177,5 +178,106 @@ fn reset_ending_signals() {
     for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT] {
         // SAFETY: `signal` is async-signal-safe and touches no memory of ours.
         unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+}
+
+/// Starts a child that writes its pid to `HOST.Args[1]`, and uses the keyboard
+/// before it or, as `HOST.Args[2]` says, after it.
+const WITH_KEYBOARD: &str = r#"IMPORT HOST.Exec AS Exec
+IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Keyboard AS Keyboard
+
+FUNCTION Work(path AS STRING) AS INTEGER OR Error
+    LET args AS STRING[2]
+    args[0] = "-c"
+    args[1] = "echo $$ > '" + path + "'; exec sleep 50"
+    LET result AS Exec.Result OR Error = Exec.Run("/bin/sh", args)
+    RETURN 0
+END FUNCTION
+
+FUNCTION Start() AS VOID
+    IF HOST.Args[2] = "keyboard" THEN
+        LET first AS BOOLEAN OR Error = Keyboard.KeyAvailable()
+    END IF
+    LET work AS Task OR Error = ASYNC(Work, HOST.Args[1])
+    LET waiting AS BOOLEAN = TRUE
+    WHILE waiting
+        LET found AS BOOLEAN OR Error = FS.Exists(HOST.Args[1])
+        IF found IS BOOLEAN THEN
+            waiting = NOT found
+        END IF
+    END WHILE
+    LET later AS BOOLEAN OR Error = Keyboard.KeyAvailable()
+    IF work IS Task THEN
+        LET done AS INTEGER OR Error = AWAIT(work, 30000)
+    END IF
+END FUNCTION
+"#;
+
+/// The keyboard and `HOST.Exec` both act on an ending signal: whichever was used
+/// first, the child ends and the terminal is given back.
+#[test]
+fn a_signal_restores_the_terminal_and_ends_the_exec_child() {
+    let directory = TestDir::new("exec-signal-keyboard").expect("directory");
+    let source = directory.join("main.bn");
+    fs::write(&source, WITH_KEYBOARD).expect("source");
+    let artifact = compile_native(&source, &directory);
+    let dynamic = directory.join("dynamic");
+    let built = bnc()
+        .arg("--dynamic-libraries")
+        .arg(&source)
+        .arg("-o")
+        .arg(&dynamic)
+        .output()
+        .expect("run bnc");
+    assert!(built.status.success(), "{built:?}");
+    let pid_file = directory.join("child.pid");
+    for first in ["keyboard", "exec"] {
+        for signal in [libc::SIGTERM, libc::SIGQUIT] {
+            let mut interpreted = bni();
+            interpreted.arg("run").arg(&source).arg("--");
+            for mut command in [interpreted, Command::new(&artifact), Command::new(&dynamic)] {
+                let _ = fs::remove_file(&pid_file);
+                let (_master, slave) = pty::open_pair();
+                #[allow(unsafe_code, reason = "reset signal dispositions in the child")]
+                // SAFETY: as in `check`.
+                unsafe {
+                    command.pre_exec(|| {
+                        reset_ending_signals();
+                        Ok(())
+                    });
+                }
+                let mut program = command
+                    .arg(&pid_file)
+                    .arg(first)
+                    .stdin(Stdio::from(slave.try_clone().expect("terminal")))
+                    .stdout(Stdio::null())
+                    .spawn()
+                    .expect("start the program");
+                let started = wait_for(
+                    || {
+                        fs::read_to_string(&pid_file).is_ok_and(|text| text.ends_with('\n'))
+                            && !pty::is_canonical_with_echo(&slave)
+                    },
+                    START_GRACE,
+                );
+                kill(&[&format!("-{signal}"), &program.id().to_string()]);
+                let status = program.wait().expect("the program's status");
+                let child = fs::read_to_string(&pid_file).unwrap_or_default();
+                let child = child.trim();
+                let child_gone = wait_for(|| !alive(child), END_GRACE);
+                if !child_gone {
+                    let _ = Command::new("kill").args(["-KILL", child]).status();
+                }
+                let label = format!("{first} first, signal {signal}, {command:?}");
+                assert!(started, "{label}: the child or the keyboard never started");
+                assert_eq!(status.signal(), Some(signal), "{label}");
+                assert!(child_gone, "{label}: the child went on");
+                assert!(
+                    pty::is_canonical_with_echo(&slave),
+                    "{label}: the terminal was not restored"
+                );
+            }
+        }
     }
 }

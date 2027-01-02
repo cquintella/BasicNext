@@ -13,6 +13,8 @@ use std::mem::MaybeUninit;
 use std::sync::Once;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicUsize, Ordering};
 
+use bn_os_process::SavedErrno;
+
 use super::{KITTY_POP_EVENTS, KITTY_PUSH_EVENTS};
 
 /// No terminal mode is saved.
@@ -103,42 +105,6 @@ fn transition(from: &[u8], to: u8) -> bool {
     transition_from(from, to).is_some()
 }
 
-/// The calling thread's `errno` (async-signal-safe), so a handler that returns
-/// to the interrupted code can give it back unchanged.
-fn errno_location() -> *mut libc::c_int {
-    #[cfg(any(target_os = "linux", target_os = "redox"))]
-    // SAFETY: returns the calling thread's errno slot; no other effect.
-    let location = unsafe { libc::__errno_location() };
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "dragonfly"
-    ))]
-    // SAFETY: returns the calling thread's errno slot; no other effect.
-    let location = unsafe { libc::__error() };
-    #[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
-    // SAFETY: returns the calling thread's errno slot; no other effect.
-    let location = unsafe { libc::__errno() };
-    location
-}
-
-/// Saves `errno` on creation and puts it back when dropped.
-struct SavedErrno(libc::c_int);
-
-impl SavedErrno {
-    fn new() -> Self {
-        // SAFETY: the calling thread's errno slot is valid for the thread's life.
-        Self(unsafe { *errno_location() })
-    }
-}
-
-impl Drop for SavedErrno {
-    fn drop(&mut self) {
-        // SAFETY: as in `new`.
-        unsafe { *errno_location() = self.0 };
-    }
-}
-
 /// Resets `sig` to its default action, unblocks it and raises it, so the
 /// default action happens now (async-signal-safe).
 fn raise_default(sig: libc::c_int) {
@@ -146,6 +112,14 @@ fn raise_default(sig: libc::c_int) {
     set_blocked(sig, libc::SIG_UNBLOCK);
     // SAFETY: `raise` is async-signal-safe; `sig` now has its default action.
     let _ = unsafe { libc::raise(sig) };
+}
+
+/// Ends the processes of `HOST.Exec`, then the program by `sig`. While a child is
+/// being started, its start does both once the child can be reached.
+fn end_program(sig: libc::c_int) {
+    if bn_os_process::end_children(sig) {
+        raise_default(sig);
+    }
 }
 
 /// The saved modes. Callers hold a state in which `SAVED` is initialized.
@@ -226,7 +200,7 @@ fn set_blocked(sig: libc::c_int, how: libc::c_int) {
 }
 
 extern "C" fn handle_termination_signal(sig: libc::c_int) {
-    let _errno = SavedErrno::new();
+    let _errno = SavedErrno::save();
     // Written before the transition: a stop handler reads it only after it
     // sees `TERMINATING`, so it can never find the state final and this slot
     // still empty.
@@ -249,7 +223,7 @@ extern "C" fn handle_termination_signal(sig: libc::c_int) {
         let kitty = KITTY_ACTIVE.swap(false, Ordering::AcqRel);
         leave(&saved_modes(), kitty);
     }
-    raise_default(sig);
+    end_program(sig);
 }
 
 /// Called by the stop handler once it sees `TERMINATING`: restores the
@@ -259,7 +233,7 @@ fn finish_deferred_termination(modes: &Modes, kitty: bool) {
     KITTY_ACTIVE.store(false, Ordering::Release);
     let sig = DEFERRED_TERMINATION.swap(0, Ordering::AcqRel);
     if sig != 0 {
-        raise_default(sig);
+        end_program(sig);
     }
 }
 
@@ -267,7 +241,7 @@ fn finish_deferred_termination(modes: &Modes, kitty: bool) {
 /// action, and on `SIGCONT` re-apply keyboard mode, discarding the input
 /// typed while the process was stopped.
 extern "C" fn handle_stop_signal(sig: libc::c_int) {
-    let _errno = SavedErrno::new();
+    let _errno = SavedErrno::save();
     let held = transition(&[ACTIVE], SUSPENDED);
     let kitty = held && KITTY_ACTIVE.load(Ordering::Acquire);
     let modes = held.then(saved_modes);
@@ -310,13 +284,14 @@ extern "C" fn handle_stop_signal(sig: libc::c_int) {
     }
 }
 
-/// Installs a handler for `sig` only where its disposition is the default.
+/// Installs a handler for `sig` only where its disposition is the default, or the
+/// handler of `HOST.Exec`, whose work [`end_program`] does too.
 fn install_if_default(sig: libc::c_int, handler: extern "C" fn(libc::c_int), flags: libc::c_int) {
     // SAFETY: `libc::sigaction` is a C POD struct whose all-zero state is valid.
     let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
     // SAFETY: queries the current disposition into stack-local `old`.
     if unsafe { libc::sigaction(sig, std::ptr::null(), &raw mut old) } == 0
-        && old.sa_sigaction == libc::SIG_DFL
+        && (old.sa_sigaction == libc::SIG_DFL || bn_os_process::is_ending_handler(old.sa_sigaction))
     {
         let mut masked = [libc::SIGTSTP; TERMINATION_SIGNALS.len() + 1];
         masked
@@ -339,6 +314,8 @@ pub(super) fn publish(original: libc::termios, keyboard: libc::termios) {
     KITTY_ACTIVE.store(false, Ordering::Release);
     STATE.store(ACTIVE, Ordering::Release);
     INSTALLED.call_once(|| {
+        // First, so that `HOST.Exec` used later does not install over these.
+        bn_os_process::install_end_of_children();
         for sig in TERMINATION_SIGNALS {
             install_if_default(sig, handle_termination_signal, libc::SA_RESETHAND);
         }

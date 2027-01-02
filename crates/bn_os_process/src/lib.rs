@@ -177,6 +177,8 @@ mod descriptors {
 
 #[cfg(unix)]
 mod spawn_gate;
+#[cfg(unix)]
+pub use unix::{SavedErrno, end_children, install_end_of_children, is_ending_handler};
 
 #[cfg(unix)]
 mod unix {
@@ -213,17 +215,79 @@ mod unix {
         [const { AtomicU64::new(NO_GROUP) }; LIVE_GROUPS_MAX];
     static INSTALL: Once = Once::new();
 
+    /// The calling thread's `errno` (async-signal-safe), so a handler that returns
+    /// to the interrupted code can give it back unchanged.
+    #[allow(unsafe_code)]
+    fn errno_location() -> *mut libc::c_int {
+        #[cfg(any(target_os = "linux", target_os = "redox"))]
+        // SAFETY: returns the calling thread's errno slot; no other effect.
+        let location = unsafe { libc::__errno_location() };
+        #[cfg(any(
+            target_vendor = "apple",
+            target_os = "freebsd",
+            target_os = "dragonfly"
+        ))]
+        // SAFETY: returns the calling thread's errno slot; no other effect.
+        let location = unsafe { libc::__error() };
+        #[cfg(any(target_os = "android", target_os = "netbsd", target_os = "openbsd"))]
+        // SAFETY: returns the calling thread's errno slot; no other effect.
+        let location = unsafe { libc::__errno() };
+        location
+    }
+
+    /// For a signal handler: saves `errno` on creation and puts it back when dropped.
+    #[derive(Debug)]
+    pub struct SavedErrno(libc::c_int);
+
+    impl SavedErrno {
+        #[allow(unsafe_code)]
+        #[must_use]
+        pub fn save() -> Self {
+            // SAFETY: the calling thread's errno slot is valid for the thread's life.
+            Self(unsafe { *errno_location() })
+        }
+    }
+
+    impl Drop for SavedErrno {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            // SAFETY: As in `save`.
+            unsafe { *errno_location() = self.0 };
+        }
+    }
+
+    /// Ends every live group because `signal` is ending the program. `false` while a
+    /// child is being started: that start ends the groups and raises the signal.
+    /// Async-signal-safe.
+    #[must_use]
+    pub fn end_children(signal: libc::c_int) -> bool {
+        if SPAWN_GATE.on_ending_signal(signal) == Verdict::Held {
+            return false;
+        }
+        kill_live_groups();
+        true
+    }
+
+    /// Whether `disposition` is the handler that ends the groups with the program.
+    #[must_use]
+    pub fn is_ending_handler(disposition: libc::sighandler_t) -> bool {
+        disposition == (end_groups_then_reraise as *const ()).addr()
+    }
+
+    /// Installs, once, what ends the live groups with the program.
+    pub fn install_end_of_children() {
+        INSTALL.call_once(install_handlers);
+    }
+
     /// The child leads its own group, so the terminal's Ctrl-C reaches the
     /// program and not the child. This handler ends every live group and then
     /// lets the signal end the program as it would have: default action,
     /// raised again. It calls only async-signal-safe functions.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_reraise(signal: libc::c_int) {
-        if SPAWN_GATE.on_ending_signal(signal) == Verdict::Held {
-            // A child is being started: the window ends it and re-raises.
+        if !end_children(signal) {
             return;
         }
-        kill_live_groups();
         // SAFETY: `signal` and `raise` are async-signal-safe; the signal is
         // blocked while this handler runs, so it is delivered with its
         // default action as soon as the handler returns.
@@ -427,6 +491,7 @@ mod unix {
     /// running work to stop, and the program goes on. Async-signal-safe.
     #[allow(unsafe_code)]
     extern "C" fn end_groups_then_cancel(_signal: libc::c_int) {
+        let _errno = SavedErrno::save();
         // First the flag, then the windows, then the scan. A window that
         // opens after the gate saw no window sees the flag and refuses; a
         // window already open ends its child on close; a child named after

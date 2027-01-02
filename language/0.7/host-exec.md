@@ -108,7 +108,8 @@ leads a group of its own.
   included; on POSIX a forced end (`SIGKILL`) or an abort leaves the children running.
 - **A signal that ends the program.** `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT`, on
   POSIX, with their default action, also end the tree of every call still running. A
-  handler that the host of the program installed for them is kept.
+  handler that the host of the program installed for them is kept; the one of
+  `HOST.Keyboard` restores the terminal and ends the trees, whichever was used first.
 - **A session and the debugger.** The program of a session (`bnr`) is the session: a
   call in a task goes on from one turn to the next, Ctrl-C ends every call running,
   and the end of the session ends what is left. Under `bni dap`, what a program left
