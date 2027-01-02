@@ -29,6 +29,7 @@ const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 fn run(program: &str, args: &[&str], timeout: Duration) -> Result<String, String> {
     let policy = Policy {
         allowed: true,
+        folder: None,
         timeout,
         capture_limit: CAPTURE_LIMIT,
     };

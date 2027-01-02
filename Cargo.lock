@@ -102,6 +102,7 @@ dependencies = [
  "bn_frontend",
  "bn_ir",
  "bn_native_loader",
+ "bn_os_process",
  "bn_source",
  "libc",
  "serde_json",

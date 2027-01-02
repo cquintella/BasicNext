@@ -186,8 +186,8 @@ contract between a program and a native library. `bn_abi.h` is installed in
 A native library is **trusted code**. It runs inside the process, with the
 rights of the process, and nothing isolates it: the `uses` records are what the
 library states about itself, and they bind the host services below, not calls
-that the library makes to the operating system. `--sandbox` therefore loads the
-libraries of the toolchain only.
+that the library makes to the operating system. `--sandbox` confines
+Basic Next code, not native code.
 
 ### ABI versions
 
@@ -210,7 +210,7 @@ handle belongs to the library that opened it.
 | `console_write` | bytes, length | none | `Console` | status |
 | `console_flush` | none | none | `Console` | status |
 | `file_write` | file, bytes, length | none | checked at the open | status |
-| `file_close` | file | ends the handle | none | status |
+| `file_close` | file | ends the handle | a staged file: the write policy, again | status |
 | `timestamp_ms` | none | none | none | none |
 | `arc_register` | class, payload, destructor | the program holds one reference | none | 0 |
 | `arc_resolve` | handle, class | the library's own payload | none | null |
@@ -255,7 +255,7 @@ Interpret and compile must agree on these observables for the support subset.
 - How **`RELEASE`** (and scope/reassignment) affects binding and handle validity.
 - When using a handle after delete / move is a **language trap** vs undefined/internal failure.
 - Interaction with HOST resources (files, sockets) if a handle wraps them — deny/use-after-close rules.
-- **Library host files** (BDFL decision, 2026-12-11). A file a native library opens through the host table (`file_open` of `bn_host_v1`) stays open until the library closes it with `file_close`, across library calls and on both backends; the host closes every file still open when the program ends. A handle belongs to the library that opened it: the native library a binding names, identified by its archive (BDFL decision, 2026-12-11); every member of that library, in any call and in any task, may use it. A handle that is unknown, already closed or opened by another library is refused alike: `file_write` and `file_read` return `HOST_ERR_BROKEN_PIPE`, `file_close` returns a non-zero status, and the file stays as it was. A program holds at most 256 open library files, all libraries together (BDFL decision, 2026-12-11): `file_open` and `file_open_mode` past that bound return `HOST_ERR_OTHER` with no handle in the out slot, before any file is opened or created; closing a file frees its place. A call to these slots that belongs to no library call, as from a thread a library started, owns no file: it opens none (`HOST_ERR_PERMISSION_DENIED`) and every handle is unknown to it.
+- **Library host files** (BDFL decision, 2026-12-11). A file a native library opens through the host table (`file_open` of `bn_host_v1`) stays open until the library closes it with `file_close`, across library calls and on both backends; the host closes every file still open when the program ends. A handle belongs to the library that opened it: the native library a binding names, identified by its archive (BDFL decision, 2026-12-11); every member of that library, in any call and in any task, may use it. A handle that is unknown, already closed or opened by another library is refused alike: `file_write` and `file_read` return `HOST_ERR_BROKEN_PIPE`, `file_close` returns `HOST_ERR_BROKEN_PIPE`, and the file stays as it was. A program holds at most 256 open library files, all libraries together (BDFL decision, 2026-12-11): `file_open` and `file_open` past that bound return `HOST_ERR_OTHER` with no handle in the out slot, before any file is opened or created; closing a file frees its place. A call to these slots that belongs to no library call, as from a thread a library started, owns no file: it opens none (`HOST_ERR_PERMISSION_DENIED`) and every handle is unknown to it.
 - **Library private files** (BDFL decision, 2026-12-17). The slots `file_create_private` and `file_discard` let a native library build an output privately and take it back if the work fails. Publication occurs on close (BDFL decision, 2026-12-19).
   - `file_create_private(host, path, out_file) -> i32` prepares a new regular file in owner-only storage on the destination filesystem. It does not create the destination entry. An existing entry at the destination, a symbolic link included, is `HOST_ERR_ALREADY_EXISTS`. A path the write policy refuses, or any path under a read-only policy, is `HOST_ERR_PERMISSION_DENIED`. A null, empty or invalid path or a null `out_file` is `HOST_ERR_INVALID_INPUT`. `*out_file` is set to `0` before any check. The handle is open for `file_write` and `file_read`, belongs to the calling library and counts in the bound of 256. Past that bound the call returns `HOST_ERR_OTHER` before the file is created.
   - An explicit successful `file_close` publishes the completed file atomically without replacing any destination entry. A destination that appears before publication is `HOST_ERR_ALREADY_EXISTS`. An unsuccessful close consumes the handle and takes back only the private output. If the host cannot establish private storage or guarantee publication without replacement, the operation fails with the applicable `HOST_ERR_*` status.
@@ -263,7 +263,7 @@ Interpret and compile must agree on these observables for the support subset.
   - A library checks the table's `abi_version` and readable `size` for each slot before calling it.
 - **Library path authorization** (BDFL decision, 2026-12-19). One slot appended to `bn_host_v1` after `file_discard` lets a native library that opens a file itself, with its own engine (an embedded database that keeps its own journal and lock files), ask the host whether the file policy allows that file before it opens it.
   - `path_authorize(host, path, write) -> i32` answers with the live file policy for `path`, read access when `write` is `0` and write access when `write` is `1`: `BN_OK` when the policy allows it; `HOST_ERR_PERMISSION_DENIED` when the program has no file-system access, when the read or write roots exclude the path, or, for `write` `1`, under a read-only policy. The path is resolved as `HOST.FileSystem` resolves it, the current directory and symbolic links in its directories included. A null, empty or invalid path, or a `write` other than `0` or `1`, is `HOST_ERR_INVALID_INPUT`. The slot opens, creates and keeps nothing, and an answer is not a handle: the file is not counted in the bound of 256.
-  - The answer holds for the moment of the call. A library that opens the file afterwards passes the same resolved path, opens it without following a final symbolic link, and accepts that the file system may change between the two steps; a library that needs no such window uses `file_open`, `file_open_mode` or `file_create_private` instead.
+  - The answer holds for the moment of the call. A library that opens the file afterwards passes the same resolved path, opens it without following a final symbolic link, and accepts that the file system may change between the two steps; a library that needs no such window uses `file_open` or `file_create_private` instead.
   - A library checks the table's `abi_version` and readable `size` before calling the slot.
 - **Library file seeking, directory creation, and staged replacement** (BDFL decision, 2026-12-21). Three slots appended to `bn_host_v1` after `path_authorize` let a native library stream random-access formats (such as ZIP archives) and extract directory trees entirely through the host policy without buffering files in memory or bypassing `HOST.FileSystem`:
   - `file_seek(host, file, offset, whence, out_pos) -> i32` repositions an open library file handle: `whence` is `BN_SEEK_START` (`0`), `BN_SEEK_CURRENT` (`1`), or `BN_SEEK_END` (`2`). `*out_pos` is set to `0` before any check. A null or unaligned `out_pos`, a `whence` outside `0..=2`, or a negative `offset` with `BN_SEEK_START` returns `HOST_ERR_INVALID_INPUT`. An unknown, closed, or another library's handle returns `HOST_ERR_BROKEN_PIPE`. On success, `*out_pos` receives the new byte offset from the start of the file and the call returns `BN_OK`.
@@ -355,12 +355,12 @@ One rule holds for every such member: **a non-zero status is never data**
   (`stop<TAB>Member`) the member still crosses with a status: its failures
   stop with `LIBRARY_CONTRACT_BROKEN`, so a provider never has to answer a
   failure with a value (BDFL decision, 2026-12-16). Its result word in the
-  `bn-interface-2` hash is `T|stop:` with no ids. A `VOID` member with a `stop` record
+  `bn-interface-3` hash is `T|stop:` with no ids. A `VOID` member with a `stop` record
   crosses with the status alone, no out-parameter; its result word is
   `void|stop:` followed by its declared ids.
 - Both backends and both loading modes (static archive, shared object)
   apply the same reading. The result word of a `FLOAT OR NA` member in the
-  `bn-interface-2` hash is `f64|na|stop:` followed by its declared stop ids
+  `bn-interface-3` hash is `f64|na|stop:` followed by its declared stop ids
   joined by `+` (possibly none), so a provider built for an earlier result
   layout fails the interface check when it loads.
 

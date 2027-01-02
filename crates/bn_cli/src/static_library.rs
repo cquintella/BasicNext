@@ -148,8 +148,18 @@ pub fn search_library_archive(
     prefer_release: bool,
     crate_dir: Option<&str>,
 ) -> Result<ArchiveSearch, String> {
-    require_archive_name(archive)?;
-    let setting = archive_setting(archive);
+    if archive.is_empty()
+        || !archive
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(bn_catalog::fill(
+            "cli",
+            "msg.native_archive_invalid",
+            &[("archive", &archive)],
+        ));
+    }
+    let setting = format!("{}_LIB", archive.to_ascii_uppercase());
     if let Some(path) = env::var_os(&setting) {
         let path = PathBuf::from(path);
         if path.is_file() {
@@ -170,55 +180,6 @@ pub fn search_library_archive(
         }
         searched.push(path);
     }
-    match search_toolchain_archive(archive, prefer_release, crate_dir)? {
-        ArchiveSearch::Missing {
-            setting,
-            searched: rest,
-        } => {
-            searched.extend(rest);
-            Ok(ArchiveSearch::Missing { setting, searched })
-        }
-        found @ ArchiveSearch::Found(_) => Ok(found),
-    }
-}
-
-/// The `<ARCHIVE>_LIB` setting that names an archive.
-fn archive_setting(archive: &str) -> String {
-    format!("{}_LIB", archive.to_ascii_uppercase())
-}
-
-/// Refuses an archive name that would escape the searched directories.
-fn require_archive_name(archive: &str) -> Result<(), String> {
-    let valid = !archive.is_empty()
-        && archive
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-    if valid {
-        return Ok(());
-    }
-    Err(bn_catalog::fill(
-        "cli",
-        "msg.native_archive_invalid",
-        &[("archive", &archive)],
-    ))
-}
-
-/// [`search_library_archive`] without what the user names for one library
-/// (`<ARCHIVE>_LIB`, `--library-path`): only the archives of the toolchain,
-/// the ones `--sandbox` links.
-///
-/// # Errors
-///
-/// A catalog message when the archive name is not `[A-Za-z0-9_]+`.
-pub fn search_toolchain_archive(
-    archive: &str,
-    prefer_release: bool,
-    crate_dir: Option<&str>,
-) -> Result<ArchiveSearch, String> {
-    require_archive_name(archive)?;
-    let setting = archive_setting(archive);
-    let file_name = archive_file_name(archive);
-    let mut searched = Vec::new();
     if let Some(home) = bn_home() {
         let path = home.join("share/bn/lib").join(&file_name);
         if path.is_file() {

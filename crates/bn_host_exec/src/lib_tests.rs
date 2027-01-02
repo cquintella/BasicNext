@@ -65,6 +65,7 @@ impl ProcessControl for FailingWaitControl {
 fn default_policy() -> Policy {
     Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(5),
         capture_limit: 4096,
     }
@@ -221,6 +222,7 @@ fn run_captures_stdout_stderr_exit_code_and_maps_missing_program() {
 fn run_enforces_capture_limit_invalid_utf8_containment_and_wait_failures() {
     let tight = Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(5),
         capture_limit: 8,
     };
@@ -276,6 +278,7 @@ fn run_timeout_kills_child_and_drains_reader_threads() {
     let before = live_reader_threads();
     let short = Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_millis(80),
         capture_limit: 1024,
     };

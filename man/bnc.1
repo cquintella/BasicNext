@@ -122,14 +122,18 @@ Record the filesystem policy in the artifact. The compiled program applies it
 at start (through
 .BR bn_rt_policy_init )
 and re-checks every HOST call; the process environment can only narrow it.
-Native libraries load only from the toolchain, and a program that imports one
-that runs native code of its choice is refused with
-.BR LIBRARY_LOAD_REFUSED .
-.B --library-path
+Confine the program to its own directory (of the
+.I .bn
+file, or of the executable) and the directories below it: it reads, writes and
+starts with
+.B HOST.Exec
+only what is there.
+.B --read-root
 and
-.IB ARCHIVE _LIB
-name no library under
-.BR --sandbox .
+.B --write-root
+add directories for files.
+Native libraries are trusted code and are not confined.
+It guards against mistakes, not against hostile code.
 .TP
 .BI --warnings " errors" ", " "--allow " CODE ", " "--warn " CODE ", " "--deny " CODE
 Warning policy, as in
@@ -171,7 +175,7 @@ unavailable toolchains
 .RB ( BUILD_TOOLCHAIN_UNAVAILABLE ),
 failed external tools
 .RB ( BUILD_EMISSION_FAILED )
-and unsupported lowering exit 2.
+and unsupported lowering exit 2, and so does output that cannot be written.
 .PP
 .B BUILD_LOWERING_UNAVAILABLE
 and

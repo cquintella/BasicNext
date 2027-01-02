@@ -18,6 +18,7 @@ const ENTRIES: &[&str] = &[
     "crates/bn_copy_abi/src",
     "crates/bn_rt/src",
     "crates/bn_interp/src",
+    "crates/bn_os_process/src",
 ];
 
 /// What enters the boundary: `guarded` and its two forms, `catch_unwind`
@@ -60,7 +61,19 @@ const OUTSIDE: &[(&str, &str)] = &[
         RELEASE_QUEUE,
     ),
     (
-        "crates/bn_rt/src/console.rs: note",
+        "crates/bn_os_process/src/lib.rs: end_groups_then_cancel",
+        SIGNAL_HANDLER,
+    ),
+    (
+        "crates/bn_os_process/src/lib.rs: end_groups_then_reraise",
+        SIGNAL_HANDLER,
+    ),
+    (
+        "crates/bn_os_process/src/lib.rs: on_console_event",
+        SIGNAL_HANDLER,
+    ),
+    (
+        "crates/bn_os_process/src/standard_stream.rs: note",
         "runs before main: system calls and an atomic, no part of the Rust runtime",
     ),
     (

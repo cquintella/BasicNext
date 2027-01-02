@@ -139,8 +139,6 @@ loader.error.missing_library_info = native provider `{archive}` does not export 
 loader.error.unserved_abi = native provider `{archive}` `{symbol}` reports ABI {found}; expected {expected} (host serves ABI {host})
 loader.error.interface_hash_mismatch = native provider `{archive}` `{symbol}` interface hash does not match ({found} != {expected})
 loader.error.missing_symbol = native provider `{archive}` does not export required symbol `{symbol}`
-loader.error.sandbox_origin = --sandbox loads native libraries only from the `lib` folder of the toolchain or of the executable, and `{archive}` is not there: native code reaches the system without the sandbox; run without --sandbox only if you trust the library
-loader.error.sandbox_native_code = --sandbox refuses `{library}`: it runs native code that the program chooses, which the sandbox cannot confine; run without --sandbox only if you trust the program
 msg.host_function_unavailable = host function '{name}' is not available
 
 # Invalid IR the interpreter refuses.

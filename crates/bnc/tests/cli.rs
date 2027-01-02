@@ -155,7 +155,10 @@ END FUNCTION\n",
     )
     .expect("write sandbox fixture");
 
-    let artifact = base.join("sandbox");
+    // The directory of the program is open to it: the other files are not there.
+    let folder = base.join("program");
+    fs::create_dir(&folder).expect("create the directory of the program");
+    let artifact = folder.join("sandbox");
     let built = bnc()
         .args([
             "--sandbox",
@@ -225,23 +228,26 @@ END FUNCTION\n",
         ));
     }
 
-    let deny_all_artifact = base.join("sandbox-deny-all");
-    let deny_all_build = bnc()
+    // With no root, the directory of the program is all it reaches.
+    let own_directory_artifact = folder.join("own-directory");
+    let own_directory_build = bnc()
         .args([
             "--sandbox",
             fixture.to_str().expect("fixture path"),
             "-o",
-            deny_all_artifact.to_str().expect("deny-all artifact path"),
+            own_directory_artifact
+                .to_str()
+                .expect("own-directory artifact path"),
         ])
         .output()
-        .expect("build deny-all sandbox fixture");
+        .expect("build own-directory sandbox fixture");
     assert_eq!(
-        deny_all_build.status.code(),
+        own_directory_build.status.code(),
         Some(0),
         "{}",
-        String::from_utf8_lossy(&deny_all_build.stderr)
+        String::from_utf8_lossy(&own_directory_build.stderr)
     );
-    let deny_all = Command::new(&deny_all_artifact)
+    let own_directory = Command::new(&own_directory_artifact)
         .args([
             "read",
             read_root
@@ -250,10 +256,10 @@ END FUNCTION\n",
                 .expect("allowed path"),
         ])
         .output()
-        .expect("run deny-all sandbox artifact");
+        .expect("run own-directory sandbox artifact");
     assert!(
-        String::from_utf8_lossy(&deny_all.stdout)
-            .contains("open-error the execution policy denies file access")
+        String::from_utf8_lossy(&own_directory.stdout)
+            .contains("open-error the path is outside the directories the execution policy allows")
     );
 
     let _ = fs::remove_dir_all(base);

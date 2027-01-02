@@ -23,6 +23,7 @@
 
 use std::{
     io::{self, Read},
+    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
         Mutex, MutexGuard, PoisonError,
@@ -152,9 +153,11 @@ pub trait ProcessControl {
 
 /// The execution policy in force for one call. The interpreter reads it from
 /// `HostEnv`; the native runtime from its policy ceiling.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Policy {
     pub allowed: bool,
+    /// When present, the only directory whose programs may run (`--sandbox`).
+    pub folder: Option<PathBuf>,
     /// Wall-clock ceiling. Policy may reduce; never exceeds 60 s.
     pub timeout: Duration,
     /// Per-stream capture ceiling in bytes. Policy may reduce; never exceeds 16 MiB.
@@ -310,6 +313,24 @@ pub fn run(
     })
 }
 
+/// The program to start. Under `--sandbox` it is the real path of `program`,
+/// which must be inside the folder; the name is not searched on `PATH`.
+fn permitted(program: &str, policy: &Policy) -> Result<PathBuf, Failure> {
+    let path = PathBuf::from(program);
+    let Some(folder) = &policy.folder else {
+        return Ok(path);
+    };
+    path.canonicalize()
+        .ok()
+        .filter(|real| real.starts_with(folder))
+        .ok_or_else(|| {
+            Failure::new(
+                POLICY_DENIED,
+                bn_catalog::text("exec", "policy.outside_folder"),
+            )
+        })
+}
+
 /// Policy and argument rules, before any process exists.
 fn check(program: &str, args: &[&str], policy: &Policy) -> Result<(), Failure> {
     if !policy.allowed {
@@ -443,7 +464,7 @@ fn run_checked(
     control: &dyn ProcessControl,
 ) -> Result<Output, Failure> {
     check(program, args, policy)?;
-    let mut command = Command::new(program);
+    let mut command = Command::new(permitted(program, policy)?);
     command
         .args(args)
         .stdin(Stdio::null())

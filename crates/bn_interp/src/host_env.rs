@@ -10,6 +10,13 @@ use std::sync::atomic::AtomicU64;
 use crate::{HostEnv, LibraryFiles, provider};
 
 impl HostEnv {
+    /// Names the program file as the user wrote it; `HOST.Args` has its real path.
+    #[must_use]
+    pub fn with_program_file(mut self, file: &std::path::Path) -> Self {
+        self.policy.set_program_file(Some(file));
+        self
+    }
+
     /// Filesystem policy in force for this host.
     #[must_use]
     pub fn filesystem(&self) -> &bn_rt::FsPolicy {

@@ -1503,7 +1503,7 @@ fn run_policy_case(
         for arg in extra_bni_args {
             command.arg(arg);
         }
-        command.arg(directory.join("main.bn"));
+        command.arg(artifact.with_file_name("main.bn"));
         command
     } else {
         Command::new(artifact)
@@ -1668,7 +1668,9 @@ fn sdk_file_operations_obey_the_host_policy() {
     let root = directory.path();
     compile_c_without_implicit_declarations(&header, &shapes_source(), &root.join("shapes.o"));
     fs::write(root.join("main.bn"), FILE_POLICY_PROGRAM).expect("write policy program");
-    let allowed_dir = root.join("allowed");
+    // Under `--sandbox` the directory of the program is open to it, so the files are in another.
+    let files = TestDir::new("abi-c-policy-files").expect("create the directory of the files");
+    let allowed_dir = files.join("allowed");
     fs::create_dir_all(&allowed_dir).expect("create allowed directory");
 
     let artifact = compile_policy_binary(root, "program", &[]);
@@ -1693,7 +1695,7 @@ fn sdk_file_operations_obey_the_host_policy() {
         } else {
             &[]
         };
-        assert_policy_case(&directory, &allowed_dir, bin, extra, case);
+        assert_policy_case(&files, &allowed_dir, bin, extra, case);
     }
 }
 

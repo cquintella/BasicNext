@@ -34,7 +34,7 @@ pub fn handle_meta_command(
     options: &Options,
     interpreter: &InterpreterOptions,
 ) -> CommandAction {
-    let mut out = io::stdout();
+    let mut out = bn_cli::output::RequestedOutput;
     let mut err = io::stderr();
     handle_meta_command_to(line, session, options, interpreter, &mut out, &mut err)
 }

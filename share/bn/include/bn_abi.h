@@ -1,11 +1,10 @@
 /* Generated from crates/bn_abi_layout/src/lib.rs. Do not edit. */
+#ifndef BN_ABI_H
+#define BN_ABI_H
+
 #include <stddef.h>
 #include <stdint.h>
 
-#define BN_ABI_VERSION 0u
-#define BN_FILE_OPEN_READ 0
-#define BN_FILE_OPEN_WRITE 1
-#define BN_FILE_OPEN_APPEND 2
 #define BN_HOST_ERR_NOT_FOUND (-1)
 #define BN_HOST_ERR_PERMISSION_DENIED (-2)
 #define BN_HOST_ERR_INVALID_INPUT (-3)
@@ -16,6 +15,19 @@
 #define BN_HOST_ERR_INTERRUPTED (-8)
 #define BN_HOST_ERR_WRITE_ZERO (-9)
 #define BN_HOST_ERR_OTHER (-10)
+#define BN_FILE_OPEN_READ (0)
+#define BN_FILE_OPEN_WRITE (1)
+#define BN_FILE_OPEN_APPEND (2)
+#define BN_ABI_VERSION 0u
+#define BN_OK (0)
+#define BN_NULL_ARGUMENT (1)
+#define BN_TEXT_UNTERMINATED (2)
+#define BN_PANICKED (2)
+#define BN_STOP (3)
+#define BN_REPORT_FALLBACK_CODE (1)
+#define BN_SEEK_START (0)
+#define BN_SEEK_CURRENT (1)
+#define BN_SEEK_END (2)
 
 typedef void (*BnLibraryDestructor)(void *);
 typedef void (*BnCopyEndAction)(uint64_t);
@@ -145,3 +157,5 @@ struct bn_align_bn_ctx { char byte; bn_ctx value; };
     (uint32_t)offsetof(bn_ctx, host_context), \
     (uint32_t)offsetof(bn_ctx, copy), \
     (uint32_t)offsetof(bn_ctx, report)
+
+#endif

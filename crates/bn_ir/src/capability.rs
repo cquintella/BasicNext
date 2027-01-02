@@ -67,16 +67,8 @@ pub fn capability_ceiling(module: &Module) -> CapabilitySet {
     tables.sort_by_key(|(id, _)| id.0);
     for (_, table) in tables {
         for capability in &table.uses {
-            match capability.as_str() {
-                "Clock" => ceiling = ceiling.with(Capability::Clock),
-                "Console" => ceiling = ceiling.with(Capability::Console),
-                "Keyboard" => ceiling = ceiling.with(Capability::Keyboard),
-                "FileSystem" => ceiling = ceiling.with(Capability::FileSystem),
-                "Net" => ceiling = ceiling.with(Capability::Net),
-                "Random" => ceiling = ceiling.with(Capability::Random),
-                "Exec" => ceiling = ceiling.with(Capability::Exec),
-                "Env" => ceiling = ceiling.with(Capability::Env),
-                _ => {}
+            if let Some(capability) = declared_capability(capability) {
+                ceiling = ceiling.with(capability);
             }
         }
     }
@@ -84,4 +76,19 @@ pub fn capability_ceiling(module: &Module) -> CapabilitySet {
         ceiling = ceiling.with(Capability::LibraryDispatch);
     }
     ceiling
+}
+
+/// The `HOST` capability that the word of a `uses` record names.
+pub(crate) fn declared_capability(word: &str) -> Option<Capability> {
+    Some(match word {
+        "Clock" => Capability::Clock,
+        "Console" => Capability::Console,
+        "Keyboard" => Capability::Keyboard,
+        "FileSystem" => Capability::FileSystem,
+        "Net" => Capability::Net,
+        "Random" => Capability::Random,
+        "Exec" => Capability::Exec,
+        "Env" => Capability::Env,
+        _ => return None,
+    })
 }

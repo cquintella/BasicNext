@@ -114,4 +114,16 @@ fn closed_output_of_a_tool_is_a_failure_of_the_tool() {
         command.arg("--help");
         assert_eq!(status(command, None, Lost::Output), 2);
     }
+    #[cfg(unix)]
+    for command in [bni(), bnc(), bnr()] {
+        // The descriptor itself is closed: no pipe, no null device.
+        let mut shell = Command::new("/bin/sh");
+        shell
+            .args(["-c", "exec \"$0\" --version >&-"])
+            .arg(command.get_program());
+        assert_eq!(status(shell, None, Lost::Nothing), 2, "{command:?}");
+    }
+    for turn in ["PRINT 1\n", "1+1\n", ":help\n"] {
+        assert_eq!(status(bnr(), Some(turn), Lost::Output), 2, "{turn}");
+    }
 }

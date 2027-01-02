@@ -84,6 +84,7 @@ pub fn host_env(
         HostEnv::system(arguments)
             .with_default_providers()
             .with_ffi_paths(&interpreter.ffi_paths)
+            .with_program_file(std::path::Path::new(&options.path))
             .with_filesystem_roots(options.read_roots.clone(), options.write_roots.clone())?
     } else if interpreter.filesystem {
         HostEnv::system(arguments)

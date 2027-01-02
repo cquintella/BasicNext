@@ -54,15 +54,6 @@ impl LoadedProvider {
     }
 }
 
-/// Where a native library may be loaded from.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LibraryOrigin {
-    /// The native home, then `host.libraries.native_roots`.
-    HomeAndConfigured,
-    /// The native home only, as under `--sandbox`.
-    HomeOnly,
-}
-
 /// Why loading a native provider shared object was refused before `Start`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum LoadRefusal {
@@ -110,14 +101,6 @@ pub enum LoadRefusal {
     MissingSymbol {
         archive: String,
         symbol: String,
-    },
-    /// Under `--sandbox`, a library that is not in the native home.
-    SandboxOrigin {
-        archive: String,
-    },
-    /// Under `--sandbox`, a library that runs native code the program chooses.
-    SandboxNativeCode {
-        library: String,
     },
 }
 
@@ -209,16 +192,6 @@ impl fmt::Display for LoadRefusal {
                 "loader.error.missing_symbol",
                 &[("archive", archive), ("symbol", symbol)],
             ),
-            Self::SandboxOrigin { archive } => bn_catalog::fill(
-                "modules",
-                "loader.error.sandbox_origin",
-                &[("archive", archive)],
-            ),
-            Self::SandboxNativeCode { library } => bn_catalog::fill(
-                "modules",
-                "loader.error.sandbox_native_code",
-                &[("library", library)],
-            ),
         };
         formatter.write_str(&message)
     }
@@ -288,8 +261,7 @@ pub fn bnc_native_home() -> Option<PathBuf> {
 }
 
 /// Resolves, verifies, and loads one native provider shared object before
-/// `Start` executes. [`LibraryOrigin::HomeOnly`] leaves the
-/// configured roots out: native code reaches the system without the sandbox.
+/// `Start` executes.
 ///
 /// # Errors
 ///
@@ -300,7 +272,6 @@ pub fn bnc_native_home() -> Option<PathBuf> {
 pub fn load_provider(
     native_home: Option<&Path>,
     configured_roots: &[PathBuf],
-    origin: LibraryOrigin,
     request: &ProviderRequest<'_>,
 ) -> Result<LoadedProvider, LoadRefusal> {
     let env_key = bn_catalog::text("modules", "loader.env_library_path");
@@ -334,19 +305,13 @@ pub fn load_provider(
     {
         roots.push(canonical);
     }
-    if origin == LibraryOrigin::HomeAndConfigured {
-        roots.extend(configured_roots.iter().cloned());
-    }
+    roots.extend(configured_roots.iter().cloned());
 
     let Some((root, arch_dir, candidate)) =
         find_candidate(&roots, request.archive, &target_dir, &file_name)?
     else {
         let archive = request.archive.to_owned();
-        return Err(if origin == LibraryOrigin::HomeOnly {
-            LoadRefusal::SandboxOrigin { archive }
-        } else {
-            LoadRefusal::Missing { archive }
-        });
+        return Err(LoadRefusal::Missing { archive });
     };
 
     let prepared = os::verify_and_prepare(&root, &arch_dir, &candidate, request.archive)?;

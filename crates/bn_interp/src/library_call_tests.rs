@@ -787,7 +787,7 @@ fn a_program_directory_is_that_of_the_entry_file() {
         entry(&file.display().to_string())
             .policy()
             .program_directory(),
-        Some(directory.canonicalize().expect("canonical").as_path())
+        Some(directory.as_path())
     );
     assert_eq!(entry("<eval>").policy().program_directory(), None);
     assert_eq!(

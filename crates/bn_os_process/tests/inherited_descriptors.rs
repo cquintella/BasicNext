@@ -26,6 +26,7 @@ const CREATORS: usize = 4;
 fn descriptors_of_a_program() -> String {
     let policy = Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(30),
         capture_limit: 4096,
     };

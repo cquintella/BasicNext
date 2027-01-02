@@ -14,3 +14,4 @@ run.wait_cleanup_failed = {wait} (process cleanup: {cleanup})
 
 run.operation = HOST.Exec.Run
 run.table_exhausted = exec result table exhausted
+policy.outside_folder = --sandbox runs only the programs in the directory of this program

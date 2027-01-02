@@ -19,6 +19,9 @@ pub const LANGUAGE_ERROR_STATUS: u8 = 1;
 /// command line.
 pub const TOOL_ERROR_STATUS: u8 = 2;
 
+/// The descriptor of standard output.
+const STANDARD_OUTPUT: i32 = 1;
+
 /// The program or its configuration is invalid in the language's terms.
 #[must_use]
 pub fn language_error() -> ExitCode {
@@ -90,21 +93,41 @@ pub fn write_error(text: &str, ends_line: bool) {
 /// Writes `text`, the output the command was asked for, to standard output.
 /// When it cannot be written the command has failed: the process ends with
 /// [`TOOL_ERROR_STATUS`].
+pub fn write_output(text: &str) {
+    write_output_bytes(text.as_bytes());
+}
+
 #[expect(
     clippy::exit,
     reason = "a command whose output is lost has nothing left to do"
 )]
-pub fn write_output(text: &str) {
+fn write_output_bytes(bytes: &[u8]) {
     let mut stream = io::stdout().lock();
-    if let Err(error) = stream
-        .write_all(text.as_bytes())
-        .and_then(|()| stream.flush())
-    {
+    let written = bn_os_process::standard_stream::check_open(STANDARD_OUTPUT)
+        .and_then(|()| stream.write_all(bytes))
+        .and_then(|()| stream.flush());
+    if let Err(error) = written {
         error_line!(
             "{}",
             bn_catalog::fill("cli", "msg.output_failed", &[("error", &error)])
         );
         std::process::exit(i32::from(TOOL_ERROR_STATUS));
+    }
+}
+
+/// Standard output as a [`Write`](io::Write) for output the command was asked
+/// for: a write that fails ends the process, as in [`write_output`].
+#[derive(Clone, Copy, Debug)]
+pub struct RequestedOutput;
+
+impl io::Write for RequestedOutput {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        write_output_bytes(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

@@ -32,6 +32,7 @@ const ANY_PROGRAM: &str = "/bin/echo";
 fn echo(program: &str) -> Result<String, String> {
     let policy = Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(30),
         capture_limit: 64,
     };

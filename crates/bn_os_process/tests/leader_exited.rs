@@ -23,6 +23,7 @@ use std::time::Duration;
 fn timeout_after_the_leader_exited_is_timeout() {
     let policy = Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_millis(300),
         capture_limit: 1024,
     };

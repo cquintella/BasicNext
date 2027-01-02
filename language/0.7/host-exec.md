@@ -11,6 +11,8 @@ The interpreter applies a 60-second wall-clock timeout and a 16 MiB capture
 ceiling per stream. Invalid arguments, spawn/wait failures, policy denial,
 invalid UTF-8, timeout, and capture overflow return `Error` with the stable
 codes 1–11 listed in the [0.5 language specification](0.7.md#hostexec-051)
+Under `--sandbox` only a program in the directory of the running program, or
+below it, runs; any other call is a policy denial.
 Policy is checked before
 spawning and re-checked by `bn_rt` at the spawn boundary on the compiled
 path. Both the interpreter and the native (LLVM) backend implement the

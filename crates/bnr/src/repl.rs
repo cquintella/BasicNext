@@ -455,7 +455,7 @@ fn run_non_interactive(session: &mut ReplSession, options: &Options) -> ExitCode
         session,
         options,
         io::stdin().lock(),
-        &mut io::stdout(),
+        &mut bn_cli::output::RequestedOutput,
         &mut io::stderr(),
     );
     if failed {

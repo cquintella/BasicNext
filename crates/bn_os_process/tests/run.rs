@@ -32,6 +32,7 @@ fn run(program: &str, args: &[&str], policy: &Policy) -> Result<Output, bn_host_
 fn policy() -> Policy {
     Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(5),
         capture_limit: 64,
     }

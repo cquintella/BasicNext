@@ -704,7 +704,9 @@ END FUNCTION\n",
     assert!(String::from_utf8_lossy(&compiled_read_only.stdout).contains("denied"));
     assert!(!writable.exists());
 
-    let sandbox_artifact = base.join("filesystem-policy-sandbox");
+    // Under `--sandbox` the directory of the program is open to it, so the file to read is in another.
+    let folder = TestDir::new("filesystem-policy-sandbox").expect("directory");
+    let sandbox_artifact = folder.join("program");
     let sandbox_build = bnc()
         .args([
             "--sandbox",
@@ -1106,6 +1108,35 @@ fn exec_errors_match_across_backends() {
          Error 1 in HOST.Exec.Run: cannot run \"\" (cause: the program must be non-empty and contain no NUL)\n"
     );
     native_matches_interpreter(path);
+
+    // Only the programs in the directory of the program may start.
+    let directory = TestDir::new("exec-sandbox").expect("directory");
+    let mut runs = Vec::new();
+    let mut interpret = bni();
+    interpret.args(["run", "--sandbox", path]);
+    runs.push(interpret);
+    for (name, flags) in [("static", None), ("dynamic", Some("--dynamic-libraries"))] {
+        let artifact = directory.join(name);
+        let built = bnc()
+            .args(["--sandbox", path, "-o"])
+            .arg(&artifact)
+            .args(flags)
+            .output()
+            .expect("build fixture");
+        assert!(built.status.success(), "{name}: {built:?}");
+        runs.push(Command::new(artifact));
+    }
+    for mut run in runs {
+        let output = run.output().expect("run under --sandbox");
+        assert_eq!(output.status.code(), Some(0), "{run:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            text,
+            "11 HOST.Exec.Run cannot run \"bn-exec-errors-no-such-program\"\n\
+             Error 1 in HOST.Exec.Run: cannot run \"\" (cause: the program must be non-empty and contain no NUL)\n",
+            "{run:?}"
+        );
+    }
 }
 
 /// A byte count past the BN buffer stops both backends before any I/O; the

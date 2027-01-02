@@ -402,7 +402,7 @@ pub struct BindingTable {
     pub destroy_overrides: BTreeMap<String, String>,
     /// Descriptor `stop` exceptions (`Class.Member` or free function → declarable stops).
     pub stop_overrides: BTreeMap<String, Vec<bn_diag::DiagId>>,
-    /// Canonical `bn-interface-2` SHA-256 digest computed once the descriptor is
+    /// Canonical `bn-interface-3` SHA-256 digest computed once the descriptor is
     /// resolved against its `.bn` module.
     pub interface_hash: Option<[u8; 32]>,
     /// The `HOST` capabilities the library writes through (`Console`), so

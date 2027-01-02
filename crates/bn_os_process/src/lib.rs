@@ -33,6 +33,8 @@
     reason = "third-tier lint"
 )]
 
+pub mod standard_stream;
+
 use std::io;
 use std::process::Child;
 

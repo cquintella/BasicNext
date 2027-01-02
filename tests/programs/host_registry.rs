@@ -59,7 +59,9 @@ fn host_config_registry_set_requires_explicit_selection_and_write_permission() {
         }
     }
 
-    let sandbox = directory.join(format!("sandbox{}", std::env::consts::EXE_SUFFIX));
+    // Under `--sandbox` the directory of the program is open to it, so the registry is in another.
+    let folder = TestDir::new("registry-sandbox").expect("create directory");
+    let sandbox = folder.join(format!("sandbox{}", std::env::consts::EXE_SUFFIX));
     let built = run(
         bnc().arg("--sandbox").arg(&source).arg("-o").arg(&sandbox),
         None,

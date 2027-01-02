@@ -25,7 +25,7 @@ function show(line) {
 /<ul>/ { list = 1 }
 list { if (/<\/ul>/) list = 0; next }
 /<h3/ { package = plain($0); sub(/^[^A-Za-z0-9]*/, "", package); show(""); show("== " package); show(""); next }
-/<summary>/ { name = plain($0) }
+/<summary>/ { name = plain($0); sub(/^[ \t]+/, "", name) }
 /<pre>/ { inside = 1; text = "" }
 inside {
     line = plain($0)

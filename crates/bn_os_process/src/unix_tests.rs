@@ -243,6 +243,7 @@ fn a_child_does_not_inherit_a_descriptor_with_a_high_number() {
     let inheritable = unsafe { OwnedFd::from_raw_fd(number) };
     let policy = bn_host_exec::Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_secs(30),
         capture_limit: 4096,
     };

@@ -295,7 +295,9 @@ directory and then applies the execution policy to the result.
 
 **Execution policy.** `IsDirectory`, `GetCurrentDirectory`,
 `SetCurrentDirectory` (the directory entered) and the source of `Copy` are
-reads: the path must sit inside a `--read-root`, the root itself included.
+reads: under `--sandbox` the path must sit inside a `--read-root`, the root itself included.
+The directory of the running program (the `.bn` file, or the executable) is always a read and a
+write root (BDFL decision, 2027-01-02).
 `CreateDirectory`, `OpenNew`, `RemoveDirectory`, the destination of `Copy`,
 and both paths of `Move` are writes: the path must sit inside a
 `--write-root`. A root itself is never a write target: `CreateDirectory` of a

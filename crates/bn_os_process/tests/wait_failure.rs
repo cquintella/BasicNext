@@ -34,6 +34,7 @@ fn a_wait_failure_ends_the_process_group() {
         ],
         &Policy {
             allowed: true,
+            folder: None,
             timeout: Duration::from_secs(5),
             capture_limit: 1024,
         },

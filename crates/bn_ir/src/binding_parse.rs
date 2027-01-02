@@ -13,6 +13,7 @@ use super::{
     RECORD_LINK, RECORD_NATIVE, RECORD_STOP, RECORD_STOP_WITHOUT_IDS, RECORD_SYMBOL, RECORD_USES,
     Receiver, RecordShape, ResultConvention, VOID_RESULT, WordCategory,
 };
+use crate::capability::declared_capability;
 
 pub(super) fn parse_descriptor(text: &str) -> Result<BindingTable, BindingError> {
     if text.len() > MAX_BINDING_BYTES {
@@ -166,6 +167,9 @@ impl Reader {
 
     fn uses(&mut self, fields: &[&str]) -> RecordResult {
         let capability = identifier(fields[1], WordCategory::Capability)?;
+        if declared_capability(&capability).is_none() {
+            return Err(unknown_word(fields[1], WordCategory::Capability));
+        }
         self.table.uses.push(capability);
         Ok(())
     }

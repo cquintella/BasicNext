@@ -11,10 +11,7 @@ use std::{
 use bn_cli::{
     diagnostics::{emit_frontend_warnings, present_diagnostic},
     frontend::load_frontend,
-    native_archive::{
-        PreparedArchive, check_used_native_archives, prepare_used_native_archives,
-        refuse_archive_outside_toolchain, refuse_chosen_native_code, report_load_refusal,
-    },
+    native_archive::{PreparedArchive, check_used_native_archives, prepare_used_native_archives},
     options::Options,
     output::{language_error, tool_error},
     process_log::{LogLevel, LogTarget, ProcessLog, companion_log},
@@ -137,11 +134,6 @@ fn build_inner(
             return code;
         }
     };
-    if options.sandbox
-        && let Err(refusal) = refuse_chosen_native_code(&frontend)
-    {
-        return report_load_refusal(&refusal);
-    }
     let prefer_release = build_options.optimization.prefers_release();
     let emit_llvm = options.emit == Some(bn_cli::options::Emit::Llvm);
     let mut build_dir = None;
@@ -178,11 +170,6 @@ fn build_inner(
                 Some(&providers_dir),
             ) {
                 Ok(prepared) => {
-                    if options.sandbox
-                        && let Err(refusal) = refuse_archive_outside_toolchain(&prepared)
-                    {
-                        return report_load_refusal(&refusal);
-                    }
                     prepared_archives = prepared;
                     build_dir = Some(dir);
                 }

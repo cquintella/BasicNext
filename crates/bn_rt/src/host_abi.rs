@@ -101,9 +101,7 @@ impl HostServices for ProgramHost {
     }
 
     fn program_directory(&self) -> Option<std::path::PathBuf> {
-        std::env::current_exe()
-            .ok()
-            .and_then(|path| path.parent().map(Path::to_owned))
+        executable_directory()
     }
 
     fn with_files<T>(&mut self, body: impl FnOnce(&mut HostFiles, &[u8]) -> T) -> T {
@@ -587,7 +585,6 @@ pub extern "C" fn bn_rt_native_load_provider(
         let loaded = match bn_native_loader::load_provider(
             native_home.as_deref(),
             policy.native_roots(),
-            policy.library_origin(),
             &request,
         ) {
             Ok(loaded) => loaded,
@@ -807,3 +804,20 @@ mod tests;
 #[cfg(test)]
 #[path = "host_abi_library_tests.rs"]
 mod library_tests;
+
+/// The directory of the running executable, the program when it is compiled.
+pub(crate) fn executable_directory() -> Option<std::path::PathBuf> {
+    program_directory(&std::env::current_exe().ok()?)
+}
+
+/// The directory of `program`, as the user wrote it when that names the same
+/// place: a path the user writes the same way is then inside it, where the
+/// system has another name for it (`/private/var` for `/var`, `\\?\C:` for `C:`).
+pub(crate) fn program_directory(program: &Path) -> Option<std::path::PathBuf> {
+    let real = program.canonicalize().ok()?;
+    let real = real.parent()?;
+    let written = std::path::absolute(program).ok()?;
+    let written = written.parent()?;
+    let same = written.canonicalize().is_ok_and(|folder| folder == real);
+    Some(if same { written } else { real }.to_owned())
+}

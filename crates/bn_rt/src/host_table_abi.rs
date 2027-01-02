@@ -21,7 +21,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_OTHER, bn_host_v1};
+use bn_abi::{BN_OK, BnLibraryDestructor, HOST_ERR_BROKEN_PIPE, HOST_ERR_OTHER, bn_host_v1};
 
 use crate::ffi_boundary_abi::guarded;
 use bn_core_fs::NO_FILE;
@@ -643,7 +643,7 @@ extern "C" fn file_close<S: HostServices>(host: *mut c_void, file: u64) -> i32 {
         let Some(mut opened) = with_services::<S, _>(host, |services| {
             services.with_files(|files, owner| files.remove_for(owner, file))
         }) else {
-            return HOST_REFUSED;
+            return HOST_ERR_BROKEN_PIPE;
         };
         let file = opened.take_file();
         let outcome = match opened.take_private() {

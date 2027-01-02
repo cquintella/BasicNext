@@ -21,7 +21,6 @@ use std::{
 use super::secure_fs::{Anchor, EntryKind, OpenMode, RootedDir, anchor_unrooted, denied};
 use bn_core_config::LibraryDirectories;
 pub use bn_core_fs::FsEntryPolicy;
-use bn_native_loader::LibraryOrigin;
 
 use bn_capability::CapabilitySet;
 pub(crate) use bn_capability::{
@@ -210,16 +209,10 @@ impl FsPolicy {
             None => {
                 let mut options = OpenOptions::new();
                 match mode {
-                    OpenMode::Read => {
-                        options.read(true);
-                    }
-                    OpenMode::Write => {
-                        options.write(true).create(true).truncate(true);
-                    }
-                    OpenMode::Append => {
-                        options.append(true).create(true);
-                    }
-                }
+                    OpenMode::Read => options.read(true),
+                    OpenMode::Write => options.write(true).create(true).truncate(true),
+                    OpenMode::Append => options.append(true).create(true),
+                };
                 options.open(path)
             }
         }
@@ -343,7 +336,8 @@ pub struct Policy {
     config_path: Option<PathBuf>,
     registry_write_enabled: bool,
     libraries: LibraryDirectories,
-    library_origin: LibraryOrigin,
+    /// Under `--sandbox`, the directory whose programs `HOST.Exec` may start.
+    exec_folder: Option<PathBuf>,
     /// `--ffi-path` directories, searched before the configured ones.
     ffi_option_paths: Vec<PathBuf>,
     /// Of an interpreted program with a file: the directory of that file.
@@ -365,7 +359,7 @@ impl Policy {
             config_path: None,
             registry_write_enabled: false,
             libraries: LibraryDirectories::none(),
-            library_origin: LibraryOrigin::HomeAndConfigured,
+            exec_folder: None,
             ffi_option_paths: Vec::new(),
             program_directory: None,
         }
@@ -385,8 +379,9 @@ impl Policy {
 
     /// The HOST.Exec policy for one call.
     #[must_use]
-    pub const fn exec(&self) -> bn_host_exec::Policy {
+    pub fn exec(&self) -> bn_host_exec::Policy {
         bn_host_exec::Policy {
+            folder: self.exec_folder.clone(),
             allowed: self.allows(POLICY_EXEC),
             timeout: self.exec_timeout,
             capture_limit: self.exec_capture_limit,
@@ -465,16 +460,20 @@ impl Policy {
         }
     }
 
-    /// `--sandbox`: files under `fs`, native libraries of the native home.
+    /// `--sandbox`: the program reaches the files and starts the programs of
+    /// its own directory, and reaches the files of the roots in `fs`.
     pub fn sandbox(&mut self, fs: FsPolicy) {
         let read_only = self.fs.read_only || fs.read_only;
         self.fs = FsPolicy { read_only, ..fs };
-        self.library_origin = LibraryOrigin::HomeOnly;
-    }
-
-    #[must_use]
-    pub const fn library_origin(&self) -> LibraryOrigin {
-        self.library_origin
+        let folder = self.program_directory();
+        self.exec_folder = folder.and_then(|folder| folder.canonicalize().ok());
+        let Some(Ok(folder)) = self.program_directory().map(RootedDir::new) else {
+            return self.deny_exec();
+        };
+        if !self.startup_filesystem_denied {
+            self.fs.add_root(false, folder.clone());
+            self.fs.add_root(true, folder);
+        }
     }
 
     /// Validated native library roots configured by `host.libraries.native_roots`.
@@ -508,9 +507,7 @@ impl Policy {
     /// exist (source given on the command line) leaves the program without a
     /// directory.
     pub fn set_program_file(&mut self, file: Option<&Path>) {
-        self.program_directory = file
-            .and_then(|file| file.canonicalize().ok())
-            .and_then(|file| file.parent().map(Path::to_owned));
+        self.program_directory = file.and_then(crate::host_abi::program_directory);
     }
 
     /// The directory of the interpreted program, if it has a file.
@@ -727,7 +724,9 @@ pub extern "C" fn bn_rt_policy_check(status: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn bn_rt_policy_filesystem_sandboxed() -> i32 {
     crate::ffi_boundary_abi::guarded(POLICY_INVALID, || {
-        current_mut().sandbox(FsPolicy::denied());
+        let mut policy = current_mut();
+        policy.program_directory = crate::host_abi::executable_directory();
+        policy.sandbox(FsPolicy::denied());
         POLICY_OK
     })
 }

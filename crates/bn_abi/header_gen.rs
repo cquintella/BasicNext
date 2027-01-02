@@ -29,22 +29,10 @@ fn generate_header(source: &str) -> String {
     );
     let mut header =
         String::from("/* Generated from crates/bn_abi_layout/src/lib.rs. Do not edit. */\n");
+    header.push_str("#ifndef BN_ABI_H\n#define BN_ABI_H\n\n");
     header.push_str("#include <stddef.h>\n");
     header.push_str("#include <stdint.h>\n\n");
-    header.push_str("#define BN_ABI_VERSION 0u\n");
-    header.push_str("#define BN_FILE_OPEN_READ 0\n");
-    header.push_str("#define BN_FILE_OPEN_WRITE 1\n");
-    header.push_str("#define BN_FILE_OPEN_APPEND 2\n");
-    header.push_str("#define BN_HOST_ERR_NOT_FOUND (-1)\n");
-    header.push_str("#define BN_HOST_ERR_PERMISSION_DENIED (-2)\n");
-    header.push_str("#define BN_HOST_ERR_INVALID_INPUT (-3)\n");
-    header.push_str("#define BN_HOST_ERR_ALREADY_EXISTS (-4)\n");
-    header.push_str("#define BN_HOST_ERR_IS_A_DIRECTORY (-5)\n");
-    header.push_str("#define BN_HOST_ERR_BROKEN_PIPE (-6)\n");
-    header.push_str("#define BN_HOST_ERR_TIMED_OUT (-7)\n");
-    header.push_str("#define BN_HOST_ERR_INTERRUPTED (-8)\n");
-    header.push_str("#define BN_HOST_ERR_WRITE_ZERO (-9)\n");
-    header.push_str("#define BN_HOST_ERR_OTHER (-10)\n\n");
+    write_constants(&mut header, source);
     header.push_str("typedef void (*BnLibraryDestructor)(void *);\ntypedef void (*BnCopyEndAction)(uint64_t);\n\n");
     for record in &records {
         write_header(
@@ -75,7 +63,34 @@ fn generate_header(source: &str) -> String {
         write_header(&mut header, format_args!("{function};\n"));
     }
     write_layout_macros(&mut header, &records);
+    header.push_str("\n#endif\n");
     header
+}
+
+/// The ABI version and the `i32` constants of the ABI, with the value the Rust
+/// source gives them. A name without the `BN_` prefix gets it.
+fn write_constants(header: &mut String, source: &str) {
+    for line in source.lines() {
+        let Some((name, rest)) = line
+            .strip_prefix("pub const ")
+            .and_then(|rest| rest.split_once(": "))
+        else {
+            continue;
+        };
+        let Some((ty, value)) = rest
+            .strip_suffix(';')
+            .and_then(|rest| rest.split_once(" = "))
+        else {
+            continue;
+        };
+        if name == "ABI_VERSION" {
+            write_header(header, format_args!("#define BN_ABI_VERSION {value}u\n"));
+        } else if ty == "i32" {
+            let prefix = if name.starts_with("BN_") { "" } else { "BN_" };
+            write_header(header, format_args!("#define {prefix}{name} ({value})\n"));
+        }
+    }
+    header.push('\n');
 }
 
 fn records(source: &str) -> Vec<Record> {

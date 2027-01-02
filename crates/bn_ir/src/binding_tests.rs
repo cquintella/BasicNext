@@ -642,6 +642,16 @@ fn binding_reads_the_capabilities_a_library_uses() {
             category: WordCategory::Capability,
         }
     );
+    // A name that nobody knows is a mistake of the author.
+    let error = parse_error("binding\t2\narchive\tbn_log\nuses\tnativecode\n");
+    assert_eq!(error.line, 3);
+    assert_eq!(
+        error.reason,
+        BindingErrorReason::UnknownWord {
+            word: "nativecode".to_owned(),
+            category: WordCategory::Capability,
+        }
+    );
 }
 
 /// A one-member descriptor whose result field is `result`.

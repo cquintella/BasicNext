@@ -3,7 +3,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
-//! Native symbol naming rules and canonical `bn-interface-2` SHA-256 hashing
+//! Native symbol naming rules and canonical `bn-interface-3` SHA-256 hashing
 //! shared by the frontend, `bn_thunk_build`, `bni` and `bnc`.
 
 use std::fmt::Write as _;
@@ -14,10 +14,10 @@ use super::{
     AbiType, BindingTable, HandleBinding, MemberBinding, NativeBinding, Receiver, ResultConvention,
 };
 
-/// Prefix line of the canonical interface hash input (`bn-interface-2`). Its
+/// Prefix line of the canonical interface hash input (`bn-interface-3`). Its
 /// number changes with the layout of any record that crosses the boundary, so a
 /// library built for another layout is refused when it loads.
-pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-2";
+pub const INTERFACE_HASH_PREFIX: &str = "bn-interface-3";
 
 /// Converts a Basic Next identifier (`AddInt32`, `ArcHandleBox`, `TOHOUR`) to
 /// its deterministic lowercase `snake_case` C symbol component.
@@ -88,10 +88,6 @@ pub const TASK_SUBMIT_MEMBER: &str = "Queue.Async";
 const TASK_HANDLE_CLASS: &str = "Ticket";
 const TASK_AWAIT_OPERATION: &str = "Await";
 
-/// The `uses` name of a library that runs native code the program chooses,
-/// which no sandbox confines.
-pub const NATIVE_CODE_USE: &str = "NativeCode";
-
 /// The symbols through which a library runs tasks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TaskSymbols<'a> {
@@ -100,13 +96,6 @@ pub struct TaskSymbols<'a> {
 }
 
 impl BindingTable {
-    /// Whether the library runs native code that the program chooses
-    /// ([`NATIVE_CODE_USE`]).
-    #[must_use]
-    pub fn runs_chosen_native_code(&self) -> bool {
-        self.uses.iter().any(|used| used == NATIVE_CODE_USE)
-    }
-
     /// The task symbols of a library that takes a callback in
     /// [`TASK_SUBMIT_MEMBER`]; `None` for a library that runs no task.
     #[must_use]
@@ -191,13 +180,12 @@ fn stop_ids(stops: &[bn_diag::DiagId]) -> String {
         .join("+")
 }
 
-/// Canonical `bn-interface-2` text hashed for `bn_<lib>_library_info`.
+/// Canonical `bn-interface-3` text hashed for `bn_<lib>_library_info`.
 ///
 /// Includes the ABI version, sorted exported constants `(name, type, value)`,
 /// sorted native handle destroy symbols, and sorted native member shapes;
 /// excludes BN bodies, comments, layout, link requirements, and `HOST`
-/// capabilities. [`NATIVE_CODE_USE`] is included: a copy of the descriptor
-/// without the record does not match the library.
+/// capabilities.
 #[must_use]
 pub fn canonical_interface_text(
     table: &BindingTable,
@@ -212,10 +200,6 @@ pub fn canonical_interface_text(
     constants.sort();
     for (name, ty, value) in constants {
         let _ = writeln!(text, "const\t{name}\t{ty}\t{value}");
-    }
-
-    if table.runs_chosen_native_code() {
-        let _ = writeln!(text, "uses\t{NATIVE_CODE_USE}");
     }
 
     for (class, handle) in &table.handles {
@@ -309,3 +293,7 @@ pub fn typed_overload_declared_parameters(member: &str, parameters: &[AbiType]) 
         })
         .collect()
 }
+
+#[cfg(test)]
+#[path = "binding_interface_tests.rs"]
+mod tests;

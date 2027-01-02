@@ -39,7 +39,7 @@ When reading a pipe, an invalid UTF-8 line also cancels the pending turn.
 The next line starts a new turn with prior bindings available.
 An incomplete turn at end of input or an unrecoverable read failure
 exits with status 2. In piped mode, a recovered error also gives status 2
-at end of input.
+at end of input. Output that cannot be written ends the session with status 2.
 .SH META-COMMANDS
 The following interactive commands begin with a colon:
 .TP
@@ -111,10 +111,10 @@ Show pipeline stages (repeat for token stream output: -v -v).
 Add an ordered import search directory (repeatable).
 .TP
 .B --sandbox
-Opt into filesystem root restrictions.
-Native libraries load only from the toolchain, and a program that imports one
-that runs native code of its choice is refused with
-.BR LIBRARY_LOAD_REFUSED .
+Confine the session: it reads and writes files only below the roots given, and
+.B HOST.Exec
+starts no program.
+Native libraries are trusted code and are not confined.
 .TP
 .BI --read-root " dir"
 Allow filesystem reads below a sandbox root (repeatable).

@@ -57,6 +57,7 @@ Start-Sleep 60
 fn policy() -> Policy {
     Policy {
         allowed: true,
+        folder: None,
         timeout: Duration::from_millis(TIMEOUT_MS),
         capture_limit: CAPTURE_LIMIT_BYTES,
     }

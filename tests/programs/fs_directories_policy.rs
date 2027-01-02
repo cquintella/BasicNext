@@ -195,9 +195,10 @@ fn interpreted(policy: &Policy, layout: &Layout, source: &Path) -> String {
 }
 
 fn compiled(policy: &Policy, layout: &Layout, source: &Path) -> String {
-    let artifact = layout
-        .directory
-        .join(format!("program{}", std::env::consts::EXE_SUFFIX));
+    // A folder of its own: `--sandbox` lets the program into its directory.
+    let folder = layout.directory.join("program");
+    fs::create_dir(&folder).expect("program folder");
+    let artifact = folder.join("program");
     let mut compiler = bnc();
     if policy.sandbox {
         compiler.args(layout.sandbox_flags());
@@ -292,5 +293,89 @@ fn directory_operations_obey_every_policy_on_both_backends() {
             policy.name
         );
         check_layout(policy, &layout, "bnc");
+    }
+}
+
+/// Reads a file, writes one and starts a program for each pair of arguments.
+const SANDBOX_PROGRAM: &str = "IMPORT HOST.FileSystem AS FS
+IMPORT HOST.Exec AS Exec
+
+FUNCTION Start() AS VOID
+    LET none AS STRING[0]
+    FOR i AS INTEGER = 1 TO 3
+        LET folder AS STRING = HOST.Args[i]
+        LET read AS FS.File OR Error = FS.Open(folder + \"/data.txt\", FS.READ)
+        IF read IS Error THEN
+            PRINT \"read\", read.Code = FS.POLICY_DENIED
+        ELSE
+            PRINT \"read ok\"
+        END IF
+        LET written AS FS.File OR Error = FS.Open(folder + \"/new.txt\", FS.WRITE)
+        IF written IS Error THEN
+            PRINT \"write\", written.Code = FS.POLICY_DENIED
+        ELSE
+            PRINT \"write ok\"
+        END IF
+        LET started AS Exec.Result OR Error = Exec.Run(folder + \"/tool\", none)
+        IF started IS Error THEN
+            PRINT \"exec\", started.Code = Exec.POLICY_DENIED
+        ELSE
+            PRINT \"exec\", started.ReturnCode
+        END IF
+    END FOR
+END FUNCTION
+";
+
+/// `--sandbox`: the directory of the program and below it, and nothing else,
+/// a link to another directory included.
+#[test]
+fn sandbox_is_the_directory_of_the_program_on_every_backend() {
+    let directory = TestDir::new("sandbox-directory").expect("directory");
+    let program = directory.join("program");
+    let outside = directory.join("outside");
+    let below = program.join("below");
+    let linked = program.join("linked");
+    for folder in [&program, &outside, &below] {
+        fs::create_dir(folder).expect("folder");
+        fs::write(folder.join("data.txt"), "data").expect("data");
+        let tool = folder.join("tool");
+        fs::write(&tool, "#!/bin/sh\nexit 3\n").expect("tool");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(PRIVATE_DIRECTORY)).expect("mode");
+    }
+    symlink(&outside, &linked).expect("link");
+    let source = program.join("main.bn");
+    fs::write(&source, SANDBOX_PROGRAM).expect("source");
+
+    let mut interpreted = bni();
+    interpreted
+        .args(["run", "--sandbox"])
+        .arg(&source)
+        .arg("--");
+    let mut runs = vec![interpreted];
+    for (name, flags) in [("static", None), ("dynamic", Some("--dynamic-libraries"))] {
+        let artifact = program.join(name);
+        let built = bnc()
+            .arg("--sandbox")
+            .args(flags)
+            .arg(&source)
+            .arg("-o")
+            .arg(&artifact)
+            .output()
+            .expect("run bnc");
+        assert!(built.status.success(), "{name}: {built:?}");
+        runs.push(Command::new(artifact));
+    }
+    for mut command in runs {
+        command.args([&below, &outside, &linked]);
+        let output = run(&mut command, None, PROCESS_TIMEOUT).expect("run");
+        assert_eq!(
+            stdout(&output, "sandbox"),
+            "read ok\nwrite ok\nexec 3\n\
+             read TRUE\nwrite TRUE\nexec TRUE\n\
+             read TRUE\nwrite TRUE\nexec TRUE\n",
+            "{command:?}"
+        );
+        assert!(!outside.join("new.txt").exists());
+        fs::remove_file(below.join("new.txt")).expect("the program wrote it");
     }
 }
